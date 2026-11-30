@@ -50,7 +50,7 @@
     if (TV.stremio) TV.stremio.bonus = bonus;
     /* From the title's page (js/detail.js): its TMDB details say Telugu, or it is this tab's, or of your Telugu categories */
     TV.teluguMark = function (it, m) {
-        var te = (m && m.lang === "te") || it.isTeluguTmdb || (it.cat && teCats()[it.cat]);
+        var te = (m && m.olang === "te") || it.isTeluguTmdb || (it.cat && teCats()[it.cat]);
         if (!te) return;
         markTe(m && m.imdbId);
         if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
@@ -154,11 +154,12 @@
         var cat = D.catalog && D.catalog(), out = [], seen = {};
         if (!cat || !cat[kind]) return out;
         cat[kind].cats.forEach(function (c) {
-            if (c.off || c.media || !TE_CAT.test(c.raw || c.name || "")) return;
+            if (c.off || c.media || !TE_CAT.test(c.raw || c.name || "") || (kind === "movies" && DUB.test(c.raw || c.name || ""))) return;
             D.itemsIn(kind, c.id).forEach(function (x) { if (!seen[x.id] && !CAM.test(x.name || x.title || "")) { seen[x.id] = 1; out.push(x); } });
         });
         // newest first: added to the playlist, then year
         out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
+        if (kind === "movies") out = out.slice(0, 120).filter(function (x) { return !hollywood(x); });
         return out.slice(0, 60);
     }
     /* ids of your playlist's Telugu categories (cat id -> 1), for the Continue Watching row */
@@ -183,6 +184,39 @@
         });
         out.sort(function (a, b) { return b.y - a.y || a.i - b.i; });
         return out.slice(0, 80).map(function (o) { return o.x; });
+    }
+
+    /* ---------- no Hollywood dubs among the movies ----------
+       Your playlist's Telugu categories often hold English movies dubbed in Telugu: a category or a title named
+       "dubbed" is left out at once, any other movie once TMDB says its original language is English (asked in the
+       background, two at a time, kept on the screen). The TMDB rows are Telugu-made already (with_original_language=te). */
+    var DUB = /\bdub(?:bed|s)?\b/i, OLANG = "telugu_olang_v1", ol = null, olWait = [], olBusy = 0, olAsked = {};
+    var keepOl = TV.debounce(function () {
+        var k = Object.keys(ol);
+        if (k.length > 3000) k.slice(0, k.length - 3000).forEach(function (x) { delete ol[x]; });
+        try { global.localStorage.setItem(OLANG, JSON.stringify(ol)); } catch (e) {}
+    }, 2000);
+    function olStore() {
+        if (!ol) { try { ol = JSON.parse(global.localStorage.getItem(OLANG) || "{}") || {}; } catch (e) { ol = {}; } }
+        return ol;
+    }
+    function olKey(x) { return String(x.title || x.name || "").toLowerCase() + "|" + (x.year || ""); }
+    function askOl(x) {
+        olBusy++;
+        TV.meta.lookup(x).then(null, function () { return null; }).then(function (m) {
+            olBusy--;
+            olStore()[olKey(x)] = m && m.olang ? m.olang : "?";
+            keepOl();
+            if (m && m.olang === "en") probed();
+            pumpOl();
+        });
+    }
+    function pumpOl() { while (olBusy < 2 && olWait.length) askOl(olWait.shift()); }
+    function hollywood(x) {
+        if (DUB.test(x.name || x.title || "")) return true;
+        var l = olStore()[olKey(x)];
+        if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
+        return l === "en";
     }
 
     /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ----------
