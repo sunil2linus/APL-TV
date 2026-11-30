@@ -43,7 +43,7 @@
         <!-- APL Launcher's Top Shelf: what you were watching and your last channel, for APL Launcher only -->
         <provider
             android:name=".ShelfProvider"
-            android:authorities="com.knikt.apltv.shelf"
+            android:authorities="${applicationId}.shelf"
             android:exported="true" />
     </application>
 </manifest>
