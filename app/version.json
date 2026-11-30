@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.15",
+ "version": "1.4.17.16",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "The Telugu tab is now VOD, with a Latest Hindi Movies row; English and other foreign movies dubbed in Telugu are left out more reliably.",
+ "notes": "VOD tab: Recommended for You, from what you watch (Telugu, Tamil, Kannada, Malayalam and Hindi titles).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

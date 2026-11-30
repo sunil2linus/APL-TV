@@ -244,6 +244,63 @@
         return !l || l === "hi";
     }
 
+    /* ---------- Recommended for You ----------
+       From what you watched lately (8 movies or series, from any tab): TMDB's recommendations for each, the ones found
+       for several first, only Telugu, Tamil, Kannada, Malayalam or Hindi films and shows, none you have watched. Asked
+       again every 12 hours, or when you watch something new; each card is your playlist's copy or the Stremio title. */
+    var REC = "telugu_rec_v1", REC_TTL = 12 * 3600 * 1000, REC_LANG = { te: 1, ta: 1, kn: 1, ml: 1, hi: 1 }, recBusy = false;
+    function recSeeds() {
+        var out = [];
+        ["movies", "series"].forEach(function (k) { D.recentlyWatched(k).slice(0, 6).forEach(function (it) { out.push(it); }); });
+        out.sort(function (a, b) { var ra = D.resumeOf(a.id), rb = D.resumeOf(b.id); return ((rb && rb.at) || 0) - ((ra && ra.at) || 0); });
+        return out.slice(0, 8);
+    }
+    function tmdbOf(it) {
+        var id = it.tmdb || (it._ref && it._ref.id);
+        if (id) return Promise.resolve(+id);
+        return TV.meta && TV.meta.enabled() ? TV.meta.lookup(it).then(function (m) { return m && m.tmdbId; }, function () { return 0; }) : Promise.resolve(0);
+    }
+    function readRec() { try { return JSON.parse(global.localStorage.getItem(REC) || "null"); } catch (e) { return null; } }
+    function loadRec(changed) {
+        var seeds = recSeeds(), sig = seeds.map(function (x) { return x.id; }).join(","), c = readRec();
+        if (c && c.list) { lists.recm = c.list.filter(function (r) { return r.k === "m"; }); lists.recs = c.list.filter(function (r) { return r.k === "s"; }); }
+        if ((c && c.sig === sig && Date.now() - c.at < REC_TTL) || recBusy || !key() || !seeds.length) return;
+        recBusy = true;
+        Promise.all(seeds.map(function (it) {
+            var kind = it.kind === "series" ? "tv" : "movie";
+            return tmdbOf(it).then(function (id) {
+                if (!id) return { kind: kind, id: 0, list: [] };
+                return TV.fetchJSON(API + "/" + kind + "/" + id + "/recommendations?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&page=1", { timeout: 15000, noProxy: true })
+                    .then(function (j) { return { kind: kind, id: id, list: (j && j.results) || [] }; }, function () { return { kind: kind, id: id, list: [] }; });
+            });
+        })).then(function (all) {
+            var score = {}, byKey = {}, seen = {};
+            all.forEach(function (a) { if (a.id) seen[(a.kind === "tv" ? "s" : "m") + a.id] = 1; });
+            all.forEach(function (a) {
+                a.list.forEach(function (r, i) {
+                    var k = (a.kind === "tv" ? "s" : "m") + r.id;
+                    if (!r.id || seen[k] || !REC_LANG[r.original_language]) return;
+                    if (!byKey[k]) { byKey[k] = ref(r); byKey[k].k = k.charAt(0); }
+                    score[k] = (score[k] ? score[k] + 15 : 0) + 20 - i * 0.5;   // found for two titles: well above the rest
+                });
+            });
+            var list = Object.keys(score).sort(function (a, b) { return score[b] - score[a]; }).slice(0, 40).map(function (k) { return byKey[k]; });
+            try { global.localStorage.setItem(REC, JSON.stringify({ at: Date.now(), sig: sig, list: list })); } catch (e) {}
+            recBusy = false;
+            changed();
+        }, function (e) { recBusy = false; TV.log("telugu: recommendations: " + e.message); });
+    }
+    /* The cards, in the recommendations' order, watched ones left out */
+    function recItems() {
+        var order = {}, c = readRec();
+        ((c && c.list) || []).forEach(function (r, i) { order[r.k + r.id] = i; });
+        return Promise.all([itemsOf({ key: "recm", kind: "movies" }), itemsOf({ key: "recs", kind: "series" })]).then(function (l) {
+            function rank(x) { var id = (x._ref && x._ref.id) || x.tmdb, k = (x.kind === "series" ? "s" : "m") + id; return order[k] === undefined ? 999 : order[k]; }
+            return l[0].concat(l[1]).filter(function (x) { var r = D.resumeOf(x.id); return !r || (!r.done && !(r.pos > 0)); })
+                .sort(function (a, b) { return rank(a) - rank(b); });
+        });
+    }
+
     /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ----------
        Your playlist's (or your Stremio addons') episode list, asked again every 3 hours for the shows you watched in
        the last 60 days; the card is the episode itself and plays it. */
@@ -398,7 +455,8 @@
                     return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
                 }
             });
-            rows.forEach(function (l) { addRow(l.title, l.items, "poster", { sub: l.kind === "series" ? T("Series") : T("Movies") }); });
+            rows.forEach(function (l) { if (l.underCw) addRow(l.title, l.items, "poster", { sub: "From what you watch" }); });
+            rows.forEach(function (l) { if (!l.underCw) addRow(l.title, l.items, "poster", { sub: l.kind === "series" ? T("Series") : T("Movies") }); });
             if (zone >= strips.length) zone = strips.length - 1;
             if (!featured.length && zone === -1) zone = 0;
             rotate();
@@ -408,8 +466,9 @@
             if (!page) build();
             var mine = ++token;
             loadAll(changed);
-            Promise.all(FEEDS.map(function (f) { return itemsOf(f); })).then(function (l) {
-                var by = {};
+            loadRec(changed);
+            Promise.all(FEEDS.map(function (f) { return itemsOf(f); }).concat([recItems()])).then(function (l) {
+                var by = {}, rec = l[FEEDS.length] || [];
                 FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
                 // the rows, in this order (Continue Watching above them): latest movies from your IPTV and Stremio together,
                 // latest series, your IPTV's new series, then the popular ones
@@ -419,7 +478,9 @@
                     { title: "Latest Telugu Series on IPTV", kind: "series", items: iptvRow("series") },
                     { title: "Latest Hindi Movies", kind: "movies", items: mergeLatest(iptvRow("movies", "hi"), by.lh) },
                     { title: "Popular Telugu Movies", kind: "movies", items: by.pm },
-                    { title: "Popular Telugu Series", kind: "series", items: by.ps }
+                    { title: "Popular Telugu Series", kind: "series", items: by.ps },
+                    // drawn right under Continue Watching
+                    { title: "Recommended for You", kind: "mixed", items: rec, underCw: true }
                 ];
                 if (mine !== token) return;
                 var z = zone;
