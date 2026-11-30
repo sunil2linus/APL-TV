@@ -35,7 +35,7 @@
           q: function () { return "sort_by=popularity.desc&vote_count.gte=2"; } }
     ];
     var lists = {}, loading = {}, view = null;
-    var CAM = /\b(cam|camrip|hdcam|ts|telesync|hdts|tc|hdtc|pre-?dvd|scr|screener)\b/i;
+    var CAM = /\b(cam|camrip|hdcam|ts|telesync|hdts|tc|hdtc|pre-?dvd|(?:dvd|hd|web|bd)?scr|screener|(?:hd)?tc|(?:hd)?ts)\b/i;
 
     function today() { return new Date().toISOString().slice(0, 10); }
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
