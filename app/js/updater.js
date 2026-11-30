@@ -91,7 +91,8 @@
     function restartWhenIdle() {
         setTimeout(function wait() {
             var hidden = document.hidden;
-            var idle = TV.shell && TV.shell.current() === "home" && TV.topNav && TV.topNav() === TV.shell.screen &&
+            var idle = TV.shell && (TV.shell.current() === "home" || TV.shell.current() === "telugu") &&   // fork: the Telugu tab too
+                       TV.topNav && TV.topNav() === TV.shell.screen &&
                        !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
             if (!hidden && !idle) { setTimeout(wait, 20000); return; }
             global.location.reload();

@@ -2,7 +2,7 @@
  "version": "1.4.17.12",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Telugu tab: New Episodes row that plays the new episode, Telugu streams first, Continue Watching from 10 seconds.",
+ "notes": "Opens on the Telugu tab. Telugu tab: New Episodes row that plays the new episode, Telugu streams first, Continue Watching from 10 seconds.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
