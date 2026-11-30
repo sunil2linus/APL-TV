@@ -337,7 +337,7 @@
                 if (!v || !v.id) return;
                 var s = v.season !== undefined && v.season !== null ? +v.season : 1, e = +(v.episode || v.number || 0);
                 (seasons[s] = seasons[s] || []).push({ id: v.id, season: s, episode: e, title: v.title || v.name || "", url: "stremio:" + src.id + ":series:" + encodeURIComponent(v.id),
-                    image: v.thumbnail || "", plot: v.overview || v.description || "" });
+                    image: v.thumbnail || "", plot: v.overview || v.description || "", released: v.released || "" });   // fork: released, for js/telugu.js New Episodes
             });
             Object.keys(seasons).forEach(function (s) { seasons[s].sort(function (a, b) { return a.episode - b.episode; }); });
             if (!Object.keys(seasons).length) throw new Error(T("No episodes for this series in your Stremio addons."));

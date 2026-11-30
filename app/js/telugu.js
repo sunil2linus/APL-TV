@@ -185,6 +185,54 @@
         return out.slice(0, 80).map(function (o) { return o.x; });
     }
 
+    /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ----------
+       Your playlist's (or your Stremio addons') episode list, asked again every 3 hours for the shows you watched in
+       the last 60 days; the card is the episode itself and plays it. */
+    var NEWEP = "telugu_newep_v1", NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
+    function newEpStore() {
+        if (!newEp) { try { newEp = JSON.parse(global.localStorage.getItem(NEWEP) || "{}") || {}; } catch (e) { newEp = {}; } }
+        return newEp;
+    }
+    function keepNewEp() {
+        var k = Object.keys(newEp);
+        if (k.length > 60) k.sort(function (a, b) { return newEp[a].at - newEp[b].at; }).slice(0, k.length - 60).forEach(function (x) { delete newEp[x]; });
+        try { global.localStorage.setItem(NEWEP, JSON.stringify(newEp)); } catch (e) {}
+    }
+    function epAfter(it, r, seasons) {
+        var all = [], now = Date.now();
+        Object.keys(seasons || {}).forEach(function (k) { all = all.concat(seasons[k] || []); });
+        all = all.filter(function (e) { return +e.season > 0 && !(e.released && Date.parse(e.released) > now); });
+        all.sort(function (a, b) { return a.season - b.season || a.episode - b.episode; });
+        var w = all.filter(function (e) { return String(e.id) === String(r.ep); })[0], m;
+        if (!w && (m = String(r.ep || "").match(/:(\d+):(\d+)$/))) w = { season: +m[1], episode: +m[2] };
+        if (!w) return null;
+        return all.filter(function (e) { return (+e.season > +w.season || (+e.season === +w.season && +e.episode > +w.episode)) && !D.watched(it, e); })[0] || null;
+    }
+    function checkNew(it, r, found) {
+        if (checking[it.id]) return;
+        checking[it.id] = true;
+        function keep(ep) {
+            checking[it.id] = false;
+            var had = newEpStore()[it.id];
+            newEp[it.id] = { at: Date.now(), last: r.at, ep: ep ? { season: +ep.season, episode: +ep.episode, title: ep.title || "" } : null };
+            keepNewEp();
+            if (ep && !(had && had.ep && had.last === r.at && had.ep.season === +ep.season && had.ep.episode === +ep.episode)) found();
+        }
+        D.seriesInfo(it).then(function (info) { keep(epAfter(it, r, info && info.seasons)); }, function () { keep(null); });
+    }
+    /* The shows (that pass mine) with a new episode: what is known now; the rest asked in the background (found: when one is) */
+    function newEpisodes(mine, found) {
+        var out = [], now = Date.now(), store = newEpStore();
+        D.recentlyWatched("series").slice(0, 20).forEach(function (it) {
+            var r = D.resumeOf(it.id);
+            if (!mine(it) || !r || !r.series || !r.done || r.upNext || r.manual || now - r.at > NEW_DAYS * 864e5) return;
+            var c = store[it.id];
+            if (!c || c.last !== r.at || now - c.at > NEW_TTL) checkNew(it, r, found);
+            if (c && c.last === r.at && c.ep) out.push({ item: it, resume: r, newEp: c.ep });
+        });
+        return out;
+    }
+
     /* ---------- the tab (like a media server's, js/library.js) ---------- */
     function makeView() {
         var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
@@ -276,11 +324,16 @@
             heroEl.style.display = ""; rowsEl.style.paddingTop = "0";
             drawHero(featured[heroIndex]);
             var ids = known(), te = teCats();
-            // first: what you watch here (this tab's titles and your playlist's Telugu categories)
-            addRow(T("Continue Watching"), D.continueWatching().filter(function (x) {
-                var it = x.item;
-                return it.isTeluguTmdb || te[it.cat] || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]);
-            }), "wide", {
+            // what you watch here: this tab's titles and your playlist's Telugu categories
+            function mine(it) { return it.isTeluguTmdb || te[it.cat] || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]); }
+            // first: the new episodes of the shows you watch, each card the episode itself (OK plays it)
+            addRow("New Episodes", newEpisodes(mine, probed), "wide", {
+                make: function (x) {
+                    var e = x.newEp;
+                    return TV.card.wide(x.item, { sub: "New · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
+                }
+            });
+            addRow(T("Continue Watching"), D.continueWatching().filter(function (x) { return mine(x.item); }), "wide", {
                 make: function (x) {
                     var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
                     return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
@@ -333,6 +386,7 @@
         }
         function activate(it) {
             if (!it) return;
+            if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
             if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
             TV.detail.open(it);
         }
@@ -363,7 +417,7 @@
             canHold: function () { return zone >= 0 && !!strips[zone] && !!strips[zone].current(); },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();
-                if (it) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item });
+                if (it) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
             },
             refresh: function () { refresh(changed); }
         };
