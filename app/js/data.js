@@ -1570,4 +1570,5 @@
         xApi: xApi, parseM3U: parseM3U, pack: pack, unpack: unpack, findTitles: findTitles, titleIndex: titleIndex, genreItems: genreItems,
         genreReady: function (kind, gid) { return !!genreLists[kind + ":" + gid]; }, topReady: function (kind) { return !!topLists[kind]; }
     };
+    TV.data.addVirtual = function (x) { if (!virt[x.id]) virt[x.id] = x; return virt[x.id]; };   // fork: js/telugu.js's Stremio titles
 })(window);

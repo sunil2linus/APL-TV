@@ -29,6 +29,7 @@
     /* The tabs, with one per media server (Plex, Jellyfin, Emby: js/library.js) after Series */
     function buildTabs() {
         var media = TV.library ? TV.library.tabs() : [];
+        if (global.TeluguModule) media = global.TeluguModule.tabs().concat(media);   // fork: the Telugu tab (js/telugu.js)
         mediaIds = media.map(function (t) { return t.id + "=" + t.label; }).join(",");
         // Settings > Display > Sports Tab off (#25): no Sports tab, and nothing of Sports ever loads (it loads when shown)
         var base = BASE.filter(function (t) { return t.id !== "sports" || TV.pref("sportsTab") !== false; });

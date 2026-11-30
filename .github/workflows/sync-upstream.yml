@@ -1,0 +1,105 @@
+name: Sync upstream
+
+# Fork only: merges Knikt/APL-TV's main into this fork's main every 6 hours, so the TVs (which read
+# app/version.json from this fork: app/js/boot.js REPO) get upstream's updates with the Telugu tab kept.
+#
+# - app/version.json and app/js/build.js are generated (tools/make-build.py): when they conflict,
+#   upstream's are taken and made again, so they list js/telugu.js too.
+# - Any other conflict, or tools/check.py failing, stops here: nothing is pushed (no broken update
+#   reaches the TVs) and the run fails, so GitHub emails you to merge by hand.
+# - When the merge touches android/, the APK workflow is started (a new .apk to install).
+#
+# Secret (optional): SYNC_TOKEN, a token with "contents" and "workflows" write access to this fork.
+# Without it the push uses GITHUB_TOKEN, which GitHub refuses when upstream changed .github/workflows/.
+on:
+  schedule:
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Fetch upstream
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/Knikt/APL-TV.git
+          git fetch --no-tags upstream main
+          if git merge-base --is-ancestor upstream/main HEAD; then
+            echo "Already up to date with upstream."
+            echo "SYNC=none" >> "$GITHUB_ENV"
+          else
+            echo "SYNC=merge" >> "$GITHUB_ENV"
+          fi
+
+      - name: Merge upstream/main
+        if: env.SYNC == 'merge'
+        run: |
+          before="$(git rev-parse HEAD)"
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
+          if ! git merge upstream/main --no-edit --no-ff; then
+            # Generated files: take upstream's, they are made again below
+            for f in app/version.json app/js/build.js; do
+              if git diff --name-only --diff-filter=U | grep -qx "$f"; then
+                git checkout --theirs -- "$f"
+                git add -- "$f"
+              fi
+            done
+            left="$(git diff --name-only --diff-filter=U)"
+            if [ -n "$left" ]; then
+              echo "::error::Upstream conflicts with the fork in: $left"
+              git merge --abort
+              exit 1
+            fi
+            git commit --no-edit
+          fi
+
+      - name: Make the update files again (js/telugu.js included)
+        if: env.SYNC == 'merge'
+        run: |
+          notes="$(git show upstream/main:app/version.json | python3 -c 'import json,sys; print(json.load(sys.stdin).get("notes", ""))')"
+          python3 tools/make-build.py --notes "$notes"
+          rm -rf tools/__pycache__
+          if ! git diff --quiet; then
+            git add -A app/version.json app/js/build.js app/css
+            git commit -m "Update files made again after merging upstream"
+          fi
+
+      - name: Checks
+        if: env.SYNC == 'merge'
+        run: python3 tools/check.py
+
+      - name: Push
+        if: env.SYNC == 'merge'
+        run: git push origin HEAD:main
+
+      - name: New APK when android/ changed
+        if: env.SYNC == 'merge'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git diff --name-only "$BEFORE" HEAD | grep -q '^android/'; then
+            gh workflow run build-android-apk.yml --ref main
+          fi
