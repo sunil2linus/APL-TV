@@ -35,6 +35,7 @@
           q: function () { return "sort_by=popularity.desc&vote_count.gte=2"; } }
     ];
     var lists = {}, loading = {}, view = null;
+    var CAM = /\b(cam|camrip|hdcam|ts|telesync|hdts|tc|hdtc|pre-?dvd|scr|screener)\b/i;
 
     function today() { return new Date().toISOString().slice(0, 10); }
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
@@ -109,7 +110,8 @@
         if (!refs.length) return Promise.resolve([]);
         return D.findTitles(f.kind, refs, true).then(null, function () { return []; }).then(function (hits) {
             var mine = {}, used = {}, out = [];
-            hits.forEach(function (x) { if (x._ref && !mine[x._ref.id]) mine[x._ref.id] = x; });
+            // a playlist copy named as a camera copy is left out: the Stremio title (Full HD / 4K) is shown instead
+            hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
             refs.forEach(function (r) {
                 var x = mine[r.id] || virtual(f.kind, r);
                 if (x && !used[x.id]) { used[x.id] = 1; out.push(x); }
