@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.16",
+ "version": "1.4.17.17",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "VOD tab: Recommended for You, from what you watch (Telugu, Tamil, Kannada, Malayalam and Hindi titles).",
+ "notes": "Telugu sound by default for Telugu, Tamil, Kannada and Malayalam titles; Play takes the best-quality Telugu stream; recommendations skip anything you ever watched.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

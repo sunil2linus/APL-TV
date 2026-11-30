@@ -546,6 +546,7 @@
     }
     /* Play: the playlist's version, unless a Stremio one was chosen for this title, or the playlist has none */
     function playUrl(it) {
+        if (TV.teluguPlayUrl && TV.teluguPlayUrl(it, playlistVersions(it))) return it._sUrl;   // fork: a better Telugu stream (js/telugu.js)
         if (it._sUrl && (TV.stremio.prefers(it._sUrl) || !playlistVersions(it).length)) return it._sUrl;
         return D.vodUrl(it);
     }

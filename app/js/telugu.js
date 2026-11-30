@@ -47,12 +47,28 @@
     function markTe(imdb) { if (imdb) TE_IDS[String(imdb).split(":")[0]] = 1; }
     function bonus(text, id) {
         if (!TE_IDS[String(id || "").split(":")[0]]) return 0;
-        return TE_LANG.test(text) ? 40 : OTHER_LANG.test(text) ? -40 : 0;
+        // a Telugu stream, the 4K one before the Full HD one (Play takes the best quality with Telugu sound)
+        return TE_LANG.test(text) ? 40 + (/\b(2160p|4k|uhd)\b/i.test(text) ? 8 : 0) : OTHER_LANG.test(text) ? -40 : 0;
     }
     if (TV.stremio) TV.stremio.bonus = bonus;
+    /* Play on a movie in your playlist and at your Stremio addons (js/detail.js playUrl): the Stremio stream when it has
+       Telugu sound and a better quality than the playlist's copy (4K over Full HD; a playlist copy says nothing: Full HD) */
+    function qualityOf(t) { t = String(t || ""); return /\b(2160p?|4k|uhd)\b/i.test(t) ? 2160 : /\b(1440p?|2k)\b/i.test(t) ? 1440 : /\b(1080p?|fhd)\b/i.test(t) ? 1080 : /\b(720p?|hd)\b/i.test(t) ? 720 : /\b(sd|480p?|576p?)\b/i.test(t) ? 480 : 0; }
+    TV.teluguPlayUrl = function (it, playlist) {
+        var st = it._streams || [], best = st[0];
+        if (!it._sUrl || !best || !(best.te > 0) || TV.stremio.prefers(it._sUrl)) return "";
+        var mine = 0;
+        playlist.forEach(function (v) { var c = D.catOf ? D.catOf(v) : {}; mine = Math.max(mine, qualityOf((v.name || v.title || "") + " " + (c.tag || "") + " " + (c.raw || c.name || "")) || 1080); });
+        return qualityOf(best.label) > mine ? it._sUrl : "";
+    };
+    /* The sound a video starts in (js/osd.js applyTrackPrefs): Telugu for a Telugu, Tamil, Kannada or Malayalam film
+       or show that has a Telugu track; English and Hindi ones keep your Settings > Audio Language */
+    TV.teluguAudio = function (item) { return item && (SOUND_TE[item.id] || item.isTeluguTmdb || (item.cat && teCats()[item.cat])) ? "te" : ""; };
     /* From the title's page (js/detail.js): its TMDB details say Telugu, or it is this tab's, or of your Telugu categories */
+    var SOUND_TE = {};   // titles to start in Telugu sound: made in Telugu, Tamil, Kannada or Malayalam (item id -> 1)
     TV.teluguMark = function (it, m) {
         var te = (m && m.olang === "te") || it.isTeluguTmdb || (it.cat && teCats()[it.cat]);
+        if (te || (m && OK_LANG[m.olang])) SOUND_TE[it.id] = 1;
         if (!te) return;
         markTe(m && m.imdbId);
         if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
@@ -262,6 +278,7 @@
     }
     function readRec() { try { return JSON.parse(global.localStorage.getItem(REC) || "null"); } catch (e) { return null; } }
     function loadRec(changed) {
+        noteSeen();
         var seeds = recSeeds(), sig = seeds.map(function (x) { return x.id; }).join(","), c = readRec();
         if (c && c.list) { lists.recm = c.list.filter(function (r) { return r.k === "m"; }); lists.recs = c.list.filter(function (r) { return r.k === "s"; }); }
         if ((c && c.sig === sig && Date.now() - c.at < REC_TTL) || recBusy || !key() || !seeds.length) return;
@@ -274,12 +291,12 @@
                     .then(function (j) { return { kind: kind, id: id, list: (j && j.results) || [] }; }, function () { return { kind: kind, id: id, list: [] }; });
             });
         })).then(function (all) {
-            var score = {}, byKey = {}, seen = {};
-            all.forEach(function (a) { if (a.id) seen[(a.kind === "tv" ? "s" : "m") + a.id] = 1; });
+            var score = {}, byKey = {}, seeds0 = {};
+            all.forEach(function (a) { if (a.id) seeds0[(a.kind === "tv" ? "s" : "m") + a.id] = 1; });
             all.forEach(function (a) {
                 a.list.forEach(function (r, i) {
                     var k = (a.kind === "tv" ? "s" : "m") + r.id;
-                    if (!r.id || seen[k] || !REC_LANG[r.original_language]) return;
+                    if (!r.id || seeds0[k] || !REC_LANG[r.original_language] || watchedBefore(k.charAt(0), r.id, [r.title || r.name, r.original_title || r.original_name])) return;
                     if (!byKey[k]) { byKey[k] = ref(r); byKey[k].k = k.charAt(0); }
                     score[k] = (score[k] ? score[k] + 15 : 0) + 20 - i * 0.5;   // found for two titles: well above the rest
                 });
@@ -290,13 +307,39 @@
             changed();
         }, function (e) { recBusy = false; TV.log("telugu: recommendations: " + e.message); });
     }
+    /* Everything you ever watched (kept here: the app's own history keeps the last ones only), by TMDB id and by name */
+    var SEEN = "telugu_seen_v1", seen = null;
+    function seenStore() { if (!seen) { try { seen = JSON.parse(global.localStorage.getItem(SEEN) || "{}") || {}; } catch (e) { seen = {}; } } return seen; }
+    function bare(t) { return String(t || "").toLowerCase().replace(/[^a-z0-9\u0c00-\u0c7f]+/g, ""); }
+    function noteSeen() {
+        var s = seenStore(), n = Object.keys(s).length;
+        ["movies", "series"].forEach(function (k) {
+            D.recentlyWatched(k).forEach(function (it) {
+                var id = it.tmdb || (it._ref && it._ref.id), nm = bare(clean(it).name);
+                if (id) s[(k === "series" ? "s" : "m") + id] = 1;
+                if (nm) s["n:" + nm] = 1;
+            });
+        });
+        if (Object.keys(s).length !== n) { try { global.localStorage.setItem(SEEN, JSON.stringify(s)); } catch (e) {} }
+        return s;
+    }
+    function watchedBefore(kind, id, names) {
+        var s = seenStore();
+        if (id && s[(kind === "series" || kind === "s" ? "s" : "m") + id]) return true;
+        return names.some(function (t) { var b = t && bare(clean({ name: t }).name); return b && s["n:" + b]; });
+    }
     /* The cards, in the recommendations' order, watched ones left out */
     function recItems() {
         var order = {}, c = readRec();
         ((c && c.list) || []).forEach(function (r, i) { order[r.k + r.id] = i; });
         return Promise.all([itemsOf({ key: "recm", kind: "movies" }), itemsOf({ key: "recs", kind: "series" })]).then(function (l) {
             function rank(x) { var id = (x._ref && x._ref.id) || x.tmdb, k = (x.kind === "series" ? "s" : "m") + id; return order[k] === undefined ? 999 : order[k]; }
-            return l[0].concat(l[1]).filter(function (x) { var r = D.resumeOf(x.id); return !r || (!r.done && !(r.pos > 0)); })
+            noteSeen();
+            return l[0].concat(l[1]).filter(function (x) {
+                var r = D.resumeOf(x.id);
+                if (r && (r.done || r.pos > 0)) return false;
+                return !watchedBefore(x.kind, (x._ref && x._ref.id) || x.tmdb, [x.name || x.title, x._ref && x._ref.t, x._ref && x._ref.o]);
+            })
                 .sort(function (a, b) { return rank(a) - rank(b); });
         });
     }
