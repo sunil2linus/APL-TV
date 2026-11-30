@@ -27,6 +27,12 @@ AND = os.path.join(ROOT, "android")
 MAIN = os.path.join(AND, "app", "src", "main")
 
 release = "--release" in sys.argv
+# fork: --variant world builds APL TV World (its own app id and name, installed beside APL TV; js/world.js's VOD tab)
+VARIANTS = {"": ("com.sunil2linus.apltv", "APL TV", ""), "world": ("com.sunil2linus.apltv.world", "APL TV World", "World")}
+variant = sys.argv[sys.argv.index("--variant") + 1] if "--variant" in sys.argv else ""
+if variant not in VARIANTS:
+    sys.exit("--variant: one of " + ", ".join(v for v in VARIANTS if v))
+app_id, app_label, banner_sub = VARIANTS[variant]
 dev = "--dev" in sys.argv and not release
 out = os.path.join(ROOT, "dist")
 
@@ -63,6 +69,11 @@ html = re.sub(r'\s*<!-- Samsung API[^>]*-->\s*<script src="\$WEBAPIS/webapis/web
 if "$WEBAPIS" in html:
     sys.exit("index.html: Samsung's script line was not found, update tools/make-android.py")
 open(os.path.join(app_dir, "index.html"), "w", encoding="utf-8", newline="\n").write(html)
+# fork: the variant, in boot.js (never changed by an automatic update, so it stays this app's for good)
+if variant:
+    boot = os.path.join(app_dir, "js", "boot.js")
+    src = open(boot, encoding="utf-8").read()
+    open(boot, "w", encoding="utf-8", newline="\n").write('window.TV_VARIANT = "%s";   /* tools/make-android.py --variant */\n' % variant + src)
 keys_src = os.path.join(A, "js", "keys.example.js" if release else "keys.local.js")
 if not os.path.exists(keys_src):
     keys_src = os.path.join(A, "js", "keys.example.js")
@@ -110,8 +121,10 @@ draw = ImageDraw.Draw(banner)
 font = None
 for f in (os.path.join(A, "fonts", "SFPRODISPLAYBOLD.OTF"), "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
     if os.path.exists(f):
-        font = ImageFont.truetype(f, 46); break
-draw.text((156, 62), "APL TV", fill=(255, 255, 255), font=font or ImageFont.load_default())
+        font = ImageFont.truetype(f, 36 if banner_sub else 46); break   # fork: smaller for two lines
+draw.text((156, 62 if not banner_sub else 46), "APL TV", fill=(255, 255, 255), font=font or ImageFont.load_default())
+if banner_sub:   # fork: the variant's name under it, so the two apps differ on the home screen
+    draw.text((157, 92), banner_sub, fill=(255, 92, 92), font=font or ImageFont.load_default())
 os.makedirs(os.path.join(MAIN, "res", "drawable"), exist_ok=True)
 banner.save(os.path.join(MAIN, "res", "drawable", "banner.png"))
 
@@ -133,7 +146,7 @@ keytool = os.path.join(java, "bin", "keytool") if java else "keytool"
 # ---- the signing key: always the same one (see the top of this file). A key made by mistake would
 # sign packages that cannot update the installed app, so a new key is only made with --new-key.
 unsigned = "--unsigned" in sys.argv
-args = [gradle, "-p", AND, "--no-daemon", "-q", "assembleRelease", "-PaplVersion=" + version] + (["-PaplDebuggable=1"] if dev else [])
+args = [gradle, "-p", AND, "--no-daemon", "-q", "assembleRelease", "-PaplVersion=" + version, "-PaplAppId=" + app_id, "-PaplLabel=" + app_label] + (["-PaplDebuggable=1"] if dev else [])
 if not unsigned:
     jks, pw = os.environ.get("APL_KEYSTORE_FILE"), os.environ.get("APL_KEYSTORE_PASS")
     if not jks:
@@ -169,15 +182,15 @@ if not unsigned:
     env["APL_KEYSTORE_PASS"] = pw
     args += ["-PaplKeystore=" + jks, "-PaplKeyAlias=apltv"]
 
-print("APL TV", version, "for Android:", "release" if release else ("dev" if dev else "personal"), "(unsigned)" if unsigned else "")
+print(app_label, version, "for Android:", "release" if release else ("dev" if dev else "personal"), "(unsigned)" if unsigned else "")
 if subprocess.call(args, env=env, shell=False) != 0:
     sys.exit("the Android build failed (see above)")
 apk = os.path.join(AND, "app", "build", "outputs", "apk", "release", "app-release-unsigned.apk" if unsigned else "app-release.apk")
 os.makedirs(out, exist_ok=True)
-final = os.path.join(out, "apl-tv-v%s%s.apk" % (version, ("-android" if release else ("-dev" if dev else "-personal")) + ("-unsigned" if unsigned else "")))
+final = os.path.join(out, "apl-tv-%sv%s%s.apk" % (variant + "-" if variant else "", version, ("-android" if release else ("-dev" if dev else "-personal")) + ("-unsigned" if unsigned else "")))
 shutil.copy2(apk, final)
 print("package:", final, os.path.getsize(final), "bytes")
 if release and not unsigned:
     import hashlib
     h = hashlib.sha256(open(final, "rb").read()).hexdigest()
-    open(os.path.join(out, "SHA256SUMS-apk.txt"), "w", encoding="utf-8", newline="\n").write("%s  %s\n" % (h, os.path.basename(final)))
+    open(os.path.join(out, "SHA256SUMS-%sapk.txt" % (variant + "-" if variant else "")), "w", encoding="utf-8", newline="\n").write("%s  %s\n" % (h, os.path.basename(final)))

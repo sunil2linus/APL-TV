@@ -1,7 +1,10 @@
 name: Android APK (fork)
 
-# Fork only: builds this fork's Android TV app (app id com.sunil2linus.apltv) and publishes it as
-# apl-tv-android.apk: always as a workflow artifact, and in the "android-latest" GitHub Release when signed.
+# Fork only: builds this fork's two Android TV apps and publishes them: always as a workflow artifact, and in
+# the "android-latest" GitHub Release when signed.
+#   apl-tv-android.apk        APL TV (app id com.sunil2linus.apltv): the Telugu VOD tab (js/telugu.js)
+#   apl-tv-world-android.apk  APL TV World (com.sunil2linus.apltv.world): English, Korean, Indonesian horror (js/world.js)
+# Both are signed with the same key and update themselves from this repository's main branch.
 #
 # Signing (one key, always the same, or the TV cannot update the installed app): repository secrets
 #   ANDROID_KEYSTORE_B64   the .jks keystore in base64 (key alias "apltv", tools/make-android.py)
@@ -58,13 +61,18 @@ jobs:
           GRADLE: gradle
         run: |
           python3 tools/check.py
-          if [ -n "$APL_KEYSTORE_FILE" ]; then python3 tools/make-android.py --release; else python3 tools/make-android.py --release --unsigned; fi
+          sign=""; if [ -z "$APL_KEYSTORE_FILE" ]; then sign="--unsigned"; fi
+          python3 tools/make-android.py --release $sign
           cp dist/apl-tv-v*-android*.apk dist/apl-tv-android.apk
+          python3 tools/make-android.py --release --variant world $sign
+          cp dist/apl-tv-world-v*-android*.apk dist/apl-tv-world-android.apk
 
       - uses: actions/upload-artifact@v4
         with:
           name: apl-tv-android
-          path: dist/apl-tv-android.apk
+          path: |
+            dist/apl-tv-android.apk
+            dist/apl-tv-world-android.apk
 
       - name: GitHub Release "android-latest"
         if: env.APL_KEYSTORE_FILE != ''
@@ -75,5 +83,5 @@ jobs:
           if ! gh release view android-latest > /dev/null 2>&1; then
             gh release create android-latest --title "APL TV for Android TV (fork)" --notes "Latest build of this fork. Install apl-tv-android.apk." --latest
           fi
-          gh release edit android-latest --notes "APL TV $version for Android TV, with the Telugu tab. Built from $GITHUB_SHA."
-          gh release upload android-latest dist/apl-tv-android.apk --clobber
+          gh release edit android-latest --notes "APL TV $version for Android TV. apl-tv-android.apk: APL TV with the Telugu VOD tab. apl-tv-world-android.apk: APL TV World (English, Korean and Indonesian horror), installed beside it. Built from $GITHUB_SHA."
+          gh release upload android-latest dist/apl-tv-android.apk dist/apl-tv-world-android.apk --clobber

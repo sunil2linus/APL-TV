@@ -20,6 +20,8 @@
 (function (global) {
     "use strict";
 
+    if (global.TV_VARIANT === "world") return;   // APL TV World: js/world.js makes its VOD tab
+
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";
     var CACHE = "telugu_cache_v1_", TTL = 6 * 3600 * 1000, PAGES = 2;

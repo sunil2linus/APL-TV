@@ -16,7 +16,7 @@
     </queries>
 
     <application
-        android:label="APL TV"
+        android:label="${aplLabel}"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
         android:allowBackup="false"

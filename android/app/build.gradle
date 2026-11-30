@@ -13,7 +13,9 @@ android {
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.sunil2linus.apltv"   // fork: installs beside the official app
+        // fork: installs beside the official app; tools/make-android.py --variant world: APL TV World, beside this one
+        applicationId project.findProperty("aplAppId") ?: "com.sunil2linus.apltv"
+        manifestPlaceholders = [aplLabel: project.findProperty("aplLabel") ?: "APL TV"]
         minSdk 21
         targetSdk 35
         versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
