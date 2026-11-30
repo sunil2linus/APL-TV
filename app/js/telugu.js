@@ -61,6 +61,14 @@
         playlist.forEach(function (v) { var c = D.catOf ? D.catOf(v) : {}; mine = Math.max(mine, qualityOf((v.name || v.title || "") + " " + (c.tag || "") + " " + (c.raw || c.name || "")) || 1080); });
         return qualityOf(best.label) > mine ? it._sUrl : "";
     };
+    /* Subtitles off for every video (once, as you asked: Settings > Subtitles turns them on again; the subtitles button
+       during a video shows them for that video) */
+    try {
+        if (!global.localStorage.getItem("telugu_subs_off_v1")) {
+            TV.setPref("subLang", "off");
+            global.localStorage.setItem("telugu_subs_off_v1", "1");
+        }
+    } catch (e) {}
     /* The sound a video starts in (js/osd.js applyTrackPrefs): Telugu for a Telugu, Tamil, Kannada or Malayalam film
        or show that has a Telugu track; English and Hindi ones keep your Settings > Audio Language */
     TV.teluguAudio = function (item) { return item && (SOUND_TE[item.id] || item.isTeluguTmdb || (item.cat && teCats()[item.cat])) ? "te" : ""; };

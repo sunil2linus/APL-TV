@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.17",
+ "version": "1.4.17.18",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Telugu sound by default for Telugu, Tamil, Kannada and Malayalam titles; Play takes the best-quality Telugu stream; recommendations skip anything you ever watched.",
+ "notes": "Subtitles off by default (Settings > Subtitles turns them back on).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
