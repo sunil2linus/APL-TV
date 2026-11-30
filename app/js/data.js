@@ -1123,7 +1123,7 @@
             var e = r[k];
             if (!e || !e.item || e.manual) return;
             // a series whose episode is over: its next episode waits here ("up next")
-            if (!e.upNext && (e.pos < 60 || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) return;
+            if (!e.upNext && (e.pos < 10 || e.done || finished(e.pos, e.dur, !e.series && !e.ep))) return;   // fork: from 10 s watched (was a minute)
             var it = (merged && (merged.movies.byId[e.item] || merged.series.byId[e.item])) || virtualById(e.item);
             if (it && !isHidden(it)) out.push({ item: it, resume: e, key: k });
         });
