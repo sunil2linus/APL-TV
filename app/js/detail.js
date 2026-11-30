@@ -473,6 +473,7 @@
        IMDb id from TMDB. A series: kept for its episodes (the IMDb id of the show). */
     function stremioFor(it, m, my) {
         if (!TV.stremio || !TV.stremio.account() || it !== item) return;
+        if (TV.teluguMark) TV.teluguMark(it, m);   // fork: a Telugu title's Telugu streams first (js/telugu.js)
         if (it.kind === "series") {
             var sid = it.seriesId && /^tt\d+$/.test(it.seriesId) && isStremioSrc(it) ? it.seriesId : (m && m.imdbId) || "";
             if (sid && it._imdb !== sid) { it._imdb = sid; if (Object.keys(seasons).length) addStremioEps(it, my); }
@@ -504,7 +505,8 @@
         var Q = { "4K": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "576p": 576, "480p": 480, "360p": 360 };
         function q(x) { var m = String(x.label || "").match(/^(4K|\d{3,4}p)\b/); return m ? Q[m[1]] || 0 : 0; }
         function g(x) { var m = String(x.label || "").match(/(\d+(?:\.\d+)?) (GB|MB)\b/); return m ? (m[2] === "MB" ? +m[1] / 1024 : +m[1]) : 0; }
-        return list.slice().sort(function (a, b) { return q(b) - q(a) || g(b) - g(a) || (b.score || 0) - (a.score || 0); });
+        return list.slice().sort(function (a, b) { return (b.te || 0) - (a.te || 0) || q(b) - q(a) ||   // fork: a Telugu title's Telugu streams first
+            g(b) - g(a) || (b.score || 0) - (a.score || 0); });
     }
     function versionsMenu(it, pl, st, others) {
         others = others || [];

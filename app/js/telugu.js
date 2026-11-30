@@ -37,6 +37,25 @@
     var lists = {}, loading = {}, view = null, probed = function () {};
     var CAM = /\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
 
+    /* ---------- a Telugu title plays in Telugu ----------
+       A film out in Telugu, Tamil, Hindi… has a stream per language at your addons, often with the same quality:
+       for a Telugu title (IMDb ids below), the streams named Telugu ("Telugu", "Tel", "Tel+Tam+Hin") come first, the
+       ones named only in another Indian language last. Play takes the first; Versions shows them in that order. */
+    var TE_IDS = {}, TE_LANG = /\btel(?:ugu)?\b/i, OTHER_LANG = /\b(tamil|tam|hindi|hin|kannada|malayalam|bengali|marathi)\b/i;
+    function markTe(imdb) { if (imdb) TE_IDS[String(imdb).split(":")[0]] = 1; }
+    function bonus(text, id) {
+        if (!TE_IDS[String(id || "").split(":")[0]]) return 0;
+        return TE_LANG.test(text) ? 40 : OTHER_LANG.test(text) ? -40 : 0;
+    }
+    if (TV.stremio) TV.stremio.bonus = bonus;
+    /* From the title's page (js/detail.js): its TMDB details say Telugu, or it is this tab's, or of your Telugu categories */
+    TV.teluguMark = function (it, m) {
+        var te = (m && m.lang === "te") || it.isTeluguTmdb || (it.cat && teCats()[it.cat]);
+        if (!te) return;
+        markTe(m && m.imdbId);
+        if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
+    };
+
     function today() { return new Date().toISOString().slice(0, 10); }
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
 
@@ -119,7 +138,8 @@
                     // a Stremio title only once your addons have a Full HD / 4K stream for it (asked in the background, kept a day or more)
                     var known = S2.knownHas(type, r.id);
                     if (known === false) return;
-                    if (known === null) S2.wantHas(type, r.id, function (v) { if (!v) probed(); });
+                    if (known === null) S2.wantHas(type, r.id, function (v) { if (!v) probed(); else S2.imdbOf(type, r.id).then(markTe); });
+                    else S2.imdbOf(type, r.id).then(markTe);   // known by now: no question to TMDB
                 }
                 x = x || virtual(f.kind, r);
                 if (x && !used[x.id]) { used[x.id] = 1; out.push(x); }

@@ -518,7 +518,8 @@
     function languagesOf(t) {
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
-         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i]].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
+         ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i],
+         ["TEL", /\btel(ugu)?\b/i], ["TAM", /\b(tamil|tam)\b/i], ["HIN", /\b(hindi|hin)\b/i], ["KAN", /\bkannada\b/i], ["MAL", /\bmalayalam\b/i]]   // fork: Indian languages shown in Versions.forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
         flags(t).forEach(function (c) { if (out.indexOf(c) < 0 && !(fr && c === "FR")) out.push(c); });
@@ -568,9 +569,10 @@
     function hqOnly(l) { return (l || []).filter(goodQ); }
     function finish(r, type, id, src) {
         r.playable = hqOnly(r.playable); r.others = hqOnly(r.others);
-        r.playable.forEach(function (x) { x.score = score(x); x.label = describe(x); });
+        var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
+        r.playable.forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
         r.playable.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
-        (r.others || []).forEach(function (x) { x.score = score(x); x.label = describe(x); });
+        (r.others || []).forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
         (r.others || []).sort(function (a, b) { return b.score - a.score || a.order - b.order; });
         r.showKey = type === "series" ? id.split(":")[0] : "";
         r.noServer = !serverOf(src);
