@@ -188,7 +188,7 @@
             if (s === "auto") { if (heard && heard !== TV.lang) picked = first(full, TV.lang) || first(forced, TV.lang); continue; }
             picked = first(full, s) || first(forced, s);
         }
-        if (!picked && forced.length) {
+        if (!picked && forced.length && TV.pref("subLang") !== "off") {   // fork: Off means none at all
             picked = first(forced, heard || TV.lang) || (heard ? null : first(forced, TV.lang));
             if (picked) TV.log("subtitles: the forced ones (" + (picked.lang || "?") + ") on by themselves");
         }
