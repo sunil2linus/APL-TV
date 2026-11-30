@@ -29,7 +29,6 @@
     /* The tabs, with one per media server (Plex, Jellyfin, Emby: js/library.js) after Series */
     function buildTabs() {
         var media = TV.library ? TV.library.tabs() : [];
-        if (global.TeluguModule) media = global.TeluguModule.tabs().concat(media);   // fork: the Telugu tab (js/telugu.js)
         mediaIds = media.map(function (t) { return t.id + "=" + t.label; }).join(",");
         // Settings > Display > Sports Tab off (#25): no Sports tab, and nothing of Sports ever loads (it loads when shown)
         var base = BASE.filter(function (t) { return t.id !== "sports" || TV.pref("sportsTab") !== false; });
@@ -37,6 +36,7 @@
         if (TV.SMALL && TV.pref("tvGuide") === false) base = base.filter(function (t) { return t.id !== "guide"; });
         // Settings > Display > Guide Tab off (#48)
         if (TV.pref("guideTab") === false) base = base.filter(function (t) { return t.id !== "guide"; });
+        if (global.TeluguModule) base = global.TeluguModule.tabs().concat(base);   // fork: the Telugu tab first (js/telugu.js)
         var after = base.map(function (t) { return t.id; }).indexOf("series") + 1;
         TABS = base.slice(0, after).concat(media, base.slice(after));
         var nav = TV.$("tabs");
