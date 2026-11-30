@@ -187,10 +187,12 @@
     }
 
     /* ---------- no Hollywood dubs among the movies ----------
-       Your playlist's Telugu categories often hold English movies dubbed in Telugu: a category or a title named
-       "dubbed" is left out at once, any other movie once TMDB says its original language is English (asked in the
-       background, two at a time, kept on the screen). The TMDB rows are Telugu-made already (with_original_language=te). */
-    var DUB = /\bdub(?:bed|s)?\b/i, OLANG = "telugu_olang_v1", ol = null, olWait = [], olBusy = 0, olAsked = {};
+       Your playlist's Telugu categories hold movies dubbed in Telugu: the English and Hindi ones are left out (you watch
+       those in their own language), the Tamil, Kannada and Malayalam ones stay. A category or a title named as an English
+       or Hindi dub ("Hollywood Dubbed", "Hindi Dubbed"…) at once, any other movie once TMDB says its original language
+       is English or Hindi (asked in the background, two at a time, kept on the screen). The TMDB rows are Telugu-made
+       already (with_original_language=te). */
+    var DUB = /(\b(hollywood|bollywood|english|eng|hindi|hin)\b.*\bdub)|(\bdub\w*\b.*\b(hollywood|bollywood|english|eng|hindi|hin)\b)/i, NO_LANG = { en: 1, hi: 1 }, OLANG = "telugu_olang_v1", ol = null, olWait = [], olBusy = 0, olAsked = {};
     var keepOl = TV.debounce(function () {
         var k = Object.keys(ol);
         if (k.length > 3000) k.slice(0, k.length - 3000).forEach(function (x) { delete ol[x]; });
@@ -207,7 +209,7 @@
             olBusy--;
             olStore()[olKey(x)] = m && m.olang ? m.olang : "?";
             keepOl();
-            if (m && m.olang === "en") probed();
+            if (m && NO_LANG[m.olang]) probed();
             pumpOl();
         });
     }
@@ -216,7 +218,7 @@
         if (DUB.test(x.name || x.title || "")) return true;
         var l = olStore()[olKey(x)];
         if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
-        return l === "en";
+        return !!NO_LANG[l];
     }
 
     /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ----------
