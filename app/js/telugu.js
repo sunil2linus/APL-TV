@@ -128,6 +128,20 @@
         });
     }
 
+    /* Your playlist's own Telugu categories ("TE | Telugu Movies", "Telugu 2025"…): their newest titles, whatever TMDB says */
+    var TE_CAT = /telugu|tollywood|(^|[^a-z])(te|tel)([^a-z]|$)/i;
+    function iptvRow(kind) {
+        var cat = D.catalog && D.catalog(), out = [], seen = {};
+        if (!cat || !cat[kind]) return out;
+        cat[kind].cats.forEach(function (c) {
+            if (c.off || c.media || !TE_CAT.test(c.raw || c.name || "")) return;
+            D.itemsIn(kind, c.id).forEach(function (x) { if (!seen[x.id] && !CAM.test(x.name || x.title || "")) { seen[x.id] = 1; out.push(x); } });
+        });
+        // newest first: added to the playlist, then year
+        out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
+        return out.slice(0, 60);
+    }
+
     /* ---------- the tab (like a media server's, js/library.js) ---------- */
     function makeView() {
         var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
@@ -212,7 +226,7 @@
                       "Link your Stremio account (with your TorBox addon) in Settings to play these titles.");
                 return;
             }
-            var first = (rows[0] && rows[0].items) || [], second = (rows[2] && rows[2].items) || [];
+            var first = (rows[2] && rows[2].items) || [], second = (rows[4] && rows[4].items) || [];
             featured = first.slice(0, 5).concat(second.slice(0, 3)).filter(function (x) { return x.backdrop; });
             if (featured.length < 3) featured = all.slice(0, 8);
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
@@ -239,6 +253,8 @@
             var mine = ++token;
             loadAll(changed);
             Promise.all(FEEDS.map(function (f) { return itemsOf(f).then(function (items) { return { title: f.title, kind: f.kind, items: items }; }); })).then(function (rows) {
+                // your IPTV's own Telugu titles first (new releases TMDB has barely heard of are often only there)
+                rows = [{ title: "New Telugu Movies on IPTV", kind: "movies", items: iptvRow("movies") }, { title: "New Telugu Series on IPTV", kind: "series", items: iptvRow("series") }].concat(rows);
                 if (mine !== token) return;
                 var z = zone;
                 draw(rows);
