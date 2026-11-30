@@ -441,8 +441,8 @@
         if (st.length || others.length) items.push({ header: "Stremio" });
         if (st.length) {
             var cur = TV.stremio.chosen(sUrl);
-            st.forEach(function (x, i) {
-                var on = pref && (cur ? x.link === cur : i === 0);
+            byQuality(st).forEach(function (x) {
+                var on = pref && (cur ? x.link === cur : x === st[0]);
                 items.push({ label: x.label, check: on, focus: on, run: function () {
                     TV.stremio.choose(sUrl, x);
                     if (fromPl) setSeriesPrefers(it, true);
@@ -451,7 +451,7 @@
                 } });
             });
         }
-        items = items.concat(othersItems(others));
+        items = items.concat(othersItems(byQuality(others)));
         TV.menu(T("Versions"), items);
     }
     function hide(it) {
@@ -499,6 +499,13 @@
             } };
         });
     }
+    /* fork: the Versions list, best quality first, then the biggest file (Play still takes the best-scored one) */
+    function byQuality(list) {
+        var Q = { "4K": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "576p": 576, "480p": 480, "360p": 360 };
+        function q(x) { var m = String(x.label || "").match(/^(4K|\d{3,4}p)\b/); return m ? Q[m[1]] || 0 : 0; }
+        function g(x) { var m = String(x.label || "").match(/(\d+(?:\.\d+)?) (GB|MB)\b/); return m ? (m[2] === "MB" ? +m[1] / 1024 : +m[1]) : 0; }
+        return list.slice().sort(function (a, b) { return q(b) - q(a) || g(b) - g(a) || (b.score || 0) - (a.score || 0); });
+    }
     function versionsMenu(it, pl, st, others) {
         others = others || [];
         var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url);
@@ -522,8 +529,8 @@
         });
         if (st.length || others.length) items.push({ header: "Stremio" });
         if (st.length) {
-            st.forEach(function (x, i) {
-                var on = pref ? TV.stremio.isPick(url, x) : !pl.length && i === 0;
+            byQuality(st).forEach(function (x) {
+                var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
                 items.push({ label: x.label, check: on, focus: on, run: function () {
                     // chosen, not played: Play then plays it (and next time too)
                     TV.stremio.choose(url, x);
@@ -532,7 +539,7 @@
                 } });
             });
         }
-        items = items.concat(othersItems(others));
+        items = items.concat(othersItems(byQuality(others)));
         TV.menu(T("Versions"), items);
     }
     /* Play: the playlist's version, unless a Stremio one was chosen for this title, or the playlist has none */
