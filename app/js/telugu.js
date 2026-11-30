@@ -34,7 +34,7 @@
         { key: "ps", kind: "series", title: "Popular Telugu Series", path: "/discover/tv",
           q: function () { return "sort_by=popularity.desc&vote_count.gte=2"; } }
     ];
-    var lists = {}, loading = {}, view = null;
+    var lists = {}, loading = {}, view = null, probed = function () {};
     var CAM = /\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
 
     function today() { return new Date().toISOString().slice(0, 10); }
@@ -112,8 +112,16 @@
             var mine = {}, used = {}, out = [];
             // a playlist copy named as a camera copy is left out: the Stremio title (Full HD / 4K) is shown instead
             hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
+            var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
-                var x = mine[r.id] || virtual(f.kind, r);
+                var x = mine[r.id];
+                if (!x && S2 && S2.account()) {
+                    // a Stremio title only once your addons have a Full HD / 4K stream for it (asked in the background, kept a day or more)
+                    var known = S2.knownHas(type, r.id);
+                    if (known === false) return;
+                    if (known === null) S2.wantHas(type, r.id, function (v) { if (!v) probed(); });
+                }
+                x = x || virtual(f.kind, r);
                 if (x && !used[x.id]) { used[x.id] = 1; out.push(x); }
             });
             return out;
@@ -261,11 +269,14 @@
         }
         var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
         D.onChange(changed);
+        // titles found to have no Full HD / 4K stream leave the rows, but never under the focus while you browse them
+        var settle = TV.debounce(function () { if (dirty && visible && (zone === -1 || TV.shell.focusOn() !== "view") && TV.topNav() === TV.shell.screen) render(); }, 3000);
+        probed = function () { dirty = true; settle(); };
         return {
             show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
             hide: function () { visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
-            blur: function () { if (featured.length) zone = -1; paint(false); },
+            blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
                 var K = TV.KEY;
                 if (!strips.length && !heroNav) return false;

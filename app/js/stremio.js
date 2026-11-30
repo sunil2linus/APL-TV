@@ -227,7 +227,7 @@
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++];
                 return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
-                    return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st); }) || next();
+                    return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st) && goodQ({ s: st }); }) || next();   // fork: a Full HD / 4K one
                 }, next);
             }
             return next();
