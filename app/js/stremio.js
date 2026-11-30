@@ -563,9 +563,9 @@
         return { src: src0(m[1]), type: m[2], id: decodeURIComponent(m[3]) };
     }
     /* A title's versions, the best first (asked again after 10 minutes: a debrid link does not last) */
-    /* fork: only Full HD and 4K, never a camera copy (when the addons found any such stream; otherwise everything stays) */
+    /* fork: only Full HD and 4K, never a camera or screener copy (nothing else is listed or played) */
     function goodQ(x) { var t = textOf(x), q = qualityOf(t); return (q === "2160p" || q === "1440p" || q === "1080p") && !/\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i.test(t); }
-    function hqOnly(l) { var g = (l || []).filter(goodQ); return g.length ? g : l || []; }
+    function hqOnly(l) { return (l || []).filter(goodQ); }
     function finish(r, type, id, src) {
         r.playable = hqOnly(r.playable); r.others = hqOnly(r.others);
         r.playable.forEach(function (x) { x.score = score(x); x.label = describe(x); });
