@@ -99,6 +99,7 @@ def write_compat():
 def build(notes=""):
     config = open(os.path.join(A, "config.xml"), encoding="utf-8").read()
     version = re.search(r'<widget[^>]*\sversion="([^"]+)"', config).group(1)
+    if os.path.exists(os.path.join(A, "fork-version.txt")): version += "." + open(os.path.join(A, "fork-version.txt"), encoding="utf-8").read().strip()   # fork: app/fork-version.txt, raised for the fork's own updates
     for s in SCRIPTS + STYLES:
         if ".local." not in s and not os.path.exists(os.path.join(A, s)):
             sys.exit("missing file: " + s)

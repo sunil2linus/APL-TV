@@ -248,8 +248,14 @@
             }
         }
         var plVers = playlistVersions(it), stVers = it.kind === "movie" ? it._streams || [] : [], stOthers = it.kind === "movie" ? it._others || [] : [];
-        if (plVers.length + stVers.length + stOthers.length > 1) {
-            add("", TV.icon("quality", 28) + esc(T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () { versionsMenu(it, plVers, stVers, stOthers); });
+        // fork: a Stremio movie always shows Versions (while its addons answer, and with a single stream), so a stream can be chosen
+        var stWait = it.kind === "movie" && !!it._sUrl && !it._streams;
+        if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl)) {
+            add("", TV.icon("quality", 28) + esc(stWait ? T("Versions") : T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () {
+                if (stWait) { TV.toast(T("Loading…")); return; }
+                if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
+                versionsMenu(it, plVers, stVers, stOthers);
+            });
         }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
