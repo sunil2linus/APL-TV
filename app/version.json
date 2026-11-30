@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.13",
+ "version": "1.4.17.14",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Opens on the Telugu tab, and updates install from it too.",
+ "notes": "Telugu tab: no English or Hindi movies dubbed in Telugu (Tamil, Kannada, Malayalam dubs stay). Opens on the Telugu tab.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

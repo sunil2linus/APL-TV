@@ -130,7 +130,7 @@
                     cast: (d.credits && d.credits.cast || []).slice(0, 20).map(function (c) { return { id: c.id, name: c.name, role: c.character || "", photo: img(c.profile_path, "w185") }; }),
                     director: director, seasons: d.number_of_seasons || 0, trailer: trailer ? trailer.key : "",
                     collection: d.belongs_to_collection ? { id: d.belongs_to_collection.id, name: d.belongs_to_collection.name || "" } : null,
-                    genreIds: (d.genres || []).map(function (g) { return g.id; }), lang: d.original_language || "",
+                    genreIds: (d.genres || []).map(function (g) { return g.id; }), lang: d.original_language || "", olang: d.original_language || "",   // fork: lang becomes the screen's below; olang keeps the original
                     kw: (d.keywords && (d.keywords.keywords || d.keywords.results) || []).map(function (k) { return k.id; }),
                     companies: (d.production_companies || []).slice(0, 3).map(function (c) { return c.id; }),
                     directors: directors.map(function (c) { return { id: c.id, name: c.name }; }),
@@ -150,7 +150,7 @@
         var p = TV.idb.get("meta:" + key).then(function (saved) {
             /* Kept in the language it was asked in: an app in Italian showed the French descriptions it kept from before
                (Reddit); one in another language is asked again */
-            if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || saved.lang === TV.lang)) return saved;
+            if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;   // fork: kept before olang: asked again
             var t = S.title(item.name || item.title);
             var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);
             return id.then(function (r) {
