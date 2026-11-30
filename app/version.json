@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.14",
+ "version": "1.4.17.15",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Telugu tab: no English or Hindi movies dubbed in Telugu (Tamil, Kannada, Malayalam dubs stay). Opens on the Telugu tab.",
+ "notes": "The Telugu tab is now VOD, with a Latest Hindi Movies row; English and other foreign movies dubbed in Telugu are left out more reliably.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

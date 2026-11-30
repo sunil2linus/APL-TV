@@ -32,7 +32,9 @@
         { key: "ls", kind: "series", title: "Latest Telugu Series", path: "/discover/tv",
           q: function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + today(); } },
         { key: "ps", kind: "series", title: "Popular Telugu Series", path: "/discover/tv",
-          q: function () { return "sort_by=popularity.desc&vote_count.gte=2"; } }
+          q: function () { return "sort_by=popularity.desc&vote_count.gte=2"; } },
+        { key: "lh", kind: "movies", title: "Latest Hindi Movies", path: "/discover/movie", lang: "hi",
+          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } }
     ];
     var lists = {}, loading = {}, view = null, probed = function () {};
     var CAM = /\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
@@ -73,7 +75,7 @@
                  p: r.poster_path || "", b: r.backdrop_path || "", ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0 };
     }
     function fetchFeed(f) {
-        var base = API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=te&" + f.q();
+        var base = API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + (f.lang || "te") + "&" + f.q();
         var pages = [];
         for (var p = 1; p <= PAGES; p++) pages.push(p);
         return Promise.all(pages.map(function (n) {
@@ -150,16 +152,19 @@
 
     /* Your playlist's own Telugu categories ("TE | Telugu Movies", "Telugu 2025"…): their newest titles, whatever TMDB says */
     var TE_CAT = /telugu|tollywood|(^|[^a-z])(te|tel)([^a-z]|$)/i;
-    function iptvRow(kind) {
-        var cat = D.catalog && D.catalog(), out = [], seen = {};
+    var HI_CAT = /hindi|bollywood|(^|[^a-z])(hi|hin)([^a-z]|$)/i;
+    /* lang "hi": your Hindi categories' movies, Hindi-made only (no category or title named dubbed, nothing TMDB says is from elsewhere) */
+    function iptvRow(kind, lang) {
+        var cat = D.catalog && D.catalog(), out = [], seen = {}, re = lang === "hi" ? HI_CAT : TE_CAT;
         if (!cat || !cat[kind]) return out;
         cat[kind].cats.forEach(function (c) {
-            if (c.off || c.media || !TE_CAT.test(c.raw || c.name || "") || (kind === "movies" && DUB.test(c.raw || c.name || ""))) return;
+            var n = c.raw || c.name || "";
+            if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "hi" ? /\bdub/i.test(n) : DUB.test(n)))) return;
             D.itemsIn(kind, c.id).forEach(function (x) { if (!seen[x.id] && !CAM.test(x.name || x.title || "")) { seen[x.id] = 1; out.push(x); } });
         });
         // newest first: added to the playlist, then year
         out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
-        if (kind === "movies") out = out.slice(0, 120).filter(function (x) { return !hollywood(x); });
+        if (kind === "movies") out = out.slice(0, 120).filter(function (x) { return lang === "hi" ? hindiMade(x) : !hollywood(x); });
         return out.slice(0, 60);
     }
     /* ids of your playlist's Telugu categories (cat id -> 1), for the Continue Watching row */
@@ -187,12 +192,12 @@
     }
 
     /* ---------- no Hollywood dubs among the movies ----------
-       Your playlist's Telugu categories hold movies dubbed in Telugu: the English and Hindi ones are left out (you watch
-       those in their own language), the Tamil, Kannada and Malayalam ones stay. A category or a title named as an English
-       or Hindi dub ("Hollywood Dubbed", "Hindi Dubbed"…) at once, any other movie once TMDB says its original language
-       is English or Hindi (asked in the background, two at a time, kept on the screen). The TMDB rows are Telugu-made
-       already (with_original_language=te). */
-    var DUB = /(\b(hollywood|bollywood|english|eng|hindi|hin)\b.*\bdub)|(\bdub\w*\b.*\b(hollywood|bollywood|english|eng|hindi|hin)\b)/i, NO_LANG = { en: 1, hi: 1 }, OLANG = "telugu_olang_v1", ol = null, olWait = [], olBusy = 0, olAsked = {};
+       Your playlist's Telugu categories hold movies dubbed in Telugu: only Telugu, Tamil, Kannada and Malayalam films
+       stay (English, Hindi, Korean… you watch in their own language). A category or a title named as an English or Hindi
+       dub ("Hollywood Dubbed", "Hindi Dubbed"…) at once, any other movie once TMDB says where it is from (asked in the
+       background, two at a time, kept on the screen), its name cleaned first: "TE - The Child (2025) Telugu Dubbed"
+       is looked up as "The Child", 2025. The TMDB rows are Telugu-made already (with_original_language=te). */
+    var DUB = /(\b(hollywood|bollywood|english|eng|hindi|hin)\b.*\bdub)|(\bdub\w*\b.*\b(hollywood|bollywood|english|eng|hindi|hin)\b)/i, OK_LANG = { te: 1, ta: 1, kn: 1, ml: 1 }, OLANG = "telugu_olang_v2", ol = null, olWait = [], olBusy = 0, olAsked = {};
     var keepOl = TV.debounce(function () {
         var k = Object.keys(ol);
         if (k.length > 3000) k.slice(0, k.length - 3000).forEach(function (x) { delete ol[x]; });
@@ -203,13 +208,24 @@
         return ol;
     }
     function olKey(x) { return String(x.title || x.name || "").toLowerCase() + "|" + (x.year || ""); }
+    // the playlist's name without its language, dub and prefix words, for TMDB's search
+    var JUNK = /\b(telugu|tel|tamil|tam|hindi|hin|kannada|kan|malayalam|mal|english|eng|dubbed|dubs?|dual|multi|audio|hq|hd|org|original|uncut|fhd|uhd|4k|1080p|720p|480p)\b/ig;
+    function clean(x) {
+        var t = TV.smart.title(x.name || x.title || ""), n = String(t.title || "");
+        n = n.replace(/^\s*[a-z]{2,3}\s*[-|:]\s*/i, "").replace(/[\[(][^\])]*[\])]/g, " ").replace(JUNK, " ").replace(/\b(19|20)\d\d\b/, " ");
+        n = n.replace(/[-|:+_.]+\s*$/, "").replace(/\s+/g, " ").trim();
+        var y = t.year || x.year || 0;
+        if (!y) { var m = String(x.name || x.title || "").match(/\b(19[5-9]\d|20[0-4]\d)\b/); if (m) y = +m[1]; }
+        return { id: x.id, kind: "movie", name: n, title: n, year: y };
+    }
     function askOl(x) {
         olBusy++;
-        TV.meta.lookup(x).then(null, function () { return null; }).then(function (m) {
+        var c = clean(x);
+        (c.name ? TV.meta.lookup(c) : Promise.resolve(null)).then(null, function () { return null; }).then(function (m) {
             olBusy--;
-            olStore()[olKey(x)] = m && m.olang ? m.olang : "?";
-            keepOl();
-            if (m && NO_LANG[m.olang]) probed();
+            // not found: asked again next time the app starts (never kept as known)
+            if (m && m.olang) { olStore()[olKey(x)] = m.olang; keepOl(); }
+            if (m && m.olang && m.olang !== "te") probed();
             pumpOl();
         });
     }
@@ -218,7 +234,14 @@
         if (DUB.test(x.name || x.title || "")) return true;
         var l = olStore()[olKey(x)];
         if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
-        return !!NO_LANG[l];
+        return !!l && !OK_LANG[l];
+    }
+    /* A Hindi row's movie: none named dubbed, none TMDB says is from elsewhere */
+    function hindiMade(x) {
+        if (/\bdub/i.test(x.name || x.title || "")) return false;
+        var l = olStore()[olKey(x)];
+        if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
+        return !l || l === "hi";
     }
 
     /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ----------
@@ -282,7 +305,7 @@
         function drawHero(item) {
             heroEl.innerHTML = "";
             if (!item) return;
-            heroEl.appendChild(el("div", "hero__kicker", esc("Telugu")));
+            heroEl.appendChild(el("div", "hero__kicker", esc("VOD")));
             var title = el("div", "hero__title", esc(item.title || item.name));
             heroEl.appendChild(title);
             var bits = [];
@@ -338,7 +361,7 @@
             heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
             var e = el("div", "empty");
             e.style.top = "300px";
-            e.innerHTML = "<div class='empty__title'>Telugu</div><div class='empty__text'>" + esc(text) + "</div>";
+            e.innerHTML = "<div class='empty__title'>VOD</div><div class='empty__text'>" + esc(text) + "</div>";
             page.appendChild(e);
         }
         function draw(rows) {
@@ -394,6 +417,7 @@
                     { title: "Latest Telugu Movies", kind: "movies", items: mergeLatest(iptvRow("movies"), by.lm) },
                     { title: "Latest Telugu Series", kind: "series", items: by.ls },
                     { title: "Latest Telugu Series on IPTV", kind: "series", items: iptvRow("series") },
+                    { title: "Latest Hindi Movies", kind: "movies", items: mergeLatest(iptvRow("movies", "hi"), by.lh) },
                     { title: "Popular Telugu Movies", kind: "movies", items: by.pm },
                     { title: "Popular Telugu Series", kind: "series", items: by.ps }
                 ];
@@ -469,7 +493,7 @@
             TV.views = TV.views || {};
             view = TV.views[ID] = makeView();
         }
-        return [{ id: ID, label: "Telugu" }];
+        return [{ id: ID, label: "VOD" }];
     }
 
     global.TeluguModule = { tabs: tabs, refresh: function () { if (view) view.refresh(); }, feeds: FEEDS };
