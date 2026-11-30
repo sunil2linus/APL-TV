@@ -141,6 +141,29 @@
         out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
         return out.slice(0, 60);
     }
+    /* ids of your playlist's Telugu categories (cat id -> 1), for the Continue Watching row */
+    function teCats() {
+        var cat = D.catalog && D.catalog(), out = {};
+        if (!cat) return out;
+        ["movies", "series"].forEach(function (kind) {
+            ((cat[kind] && cat[kind].cats) || []).forEach(function (c) { if (!c.media && TE_CAT.test(c.raw || c.name || "")) out[c.id] = 1; });
+        });
+        return out;
+    }
+    /* Latest movies from both: your IPTV's new Telugu titles and TMDB's, newest year first, each title once */
+    function norm(x) { return String(x.title || x.name || "").toLowerCase().replace(/\(\d{4}\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9]+/g, ""); }
+    function mergeLatest(iptv, tmdb) {
+        var now = new Date().getFullYear(), seen = {}, out = [];
+        iptv.concat(tmdb).forEach(function (x, i) {
+            if (!x || seen[x.id]) return;
+            var bare = norm(x), k = bare + "|" + (x.year || "");
+            if (bare && seen[k]) return;
+            seen[x.id] = 1; if (bare) seen[k] = 1;
+            out.push({ x: x, y: x.year || now, i: i });
+        });
+        out.sort(function (a, b) { return b.y - a.y || a.i - b.i; });
+        return out.slice(0, 80).map(function (o) { return o.x; });
+    }
 
     /* ---------- the tab (like a media server's, js/library.js) ---------- */
     function makeView() {
@@ -226,16 +249,17 @@
                       "Link your Stremio account (with your TorBox addon) in Settings to play these titles.");
                 return;
             }
-            var first = (rows[2] && rows[2].items) || [], second = (rows[4] && rows[4].items) || [];
+            var first = (rows[0] && rows[0].items) || [], second = (rows[1] && rows[1].items) || [];
             featured = first.slice(0, 5).concat(second.slice(0, 3)).filter(function (x) { return x.backdrop; });
             if (featured.length < 3) featured = all.slice(0, 8);
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
             heroEl.style.display = ""; rowsEl.style.paddingTop = "0";
             drawHero(featured[heroIndex]);
-            var ids = known();
+            var ids = known(), te = teCats();
+            // first: what you watch here (this tab's titles and your playlist's Telugu categories)
             addRow(T("Continue Watching"), D.continueWatching().filter(function (x) {
                 var it = x.item;
-                return it.isTeluguTmdb || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]);
+                return it.isTeluguTmdb || te[it.cat] || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]);
             }), "wide", {
                 make: function (x) {
                     var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
@@ -252,9 +276,18 @@
             if (!page) build();
             var mine = ++token;
             loadAll(changed);
-            Promise.all(FEEDS.map(function (f) { return itemsOf(f).then(function (items) { return { title: f.title, kind: f.kind, items: items }; }); })).then(function (rows) {
-                // your IPTV's own Telugu titles first (new releases TMDB has barely heard of are often only there)
-                rows = [{ title: "New Telugu Movies on IPTV", kind: "movies", items: iptvRow("movies") }, { title: "New Telugu Series on IPTV", kind: "series", items: iptvRow("series") }].concat(rows);
+            Promise.all(FEEDS.map(function (f) { return itemsOf(f); })).then(function (l) {
+                var by = {};
+                FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
+                // the rows, in this order (Continue Watching above them): latest movies from your IPTV and Stremio together,
+                // latest series, your IPTV's new series, then the popular ones
+                var rows = [
+                    { title: "Latest Telugu Movies", kind: "movies", items: mergeLatest(iptvRow("movies"), by.lm) },
+                    { title: "Latest Telugu Series", kind: "series", items: by.ls },
+                    { title: "Latest Telugu Series on IPTV", kind: "series", items: iptvRow("series") },
+                    { title: "Popular Telugu Movies", kind: "movies", items: by.pm },
+                    { title: "Popular Telugu Series", kind: "series", items: by.ps }
+                ];
                 if (mine !== token) return;
                 var z = zone;
                 draw(rows);
