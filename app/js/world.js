@@ -61,9 +61,9 @@
     // the genre and top rated lists: nothing older than 5 years (you keep up with what is new)
     var RECENT_DAYS = 5 * 365 + 1;
     /* A movie only once out to watch at home: before, every copy is a camera copy (even a playlist's copy under a clean
-       name). English: TMDB knows the digital or disc release. Korean and Indonesian: TMDB rarely does, so 30 days after
-       the cinema release. */
-    function homeOut(l) { return l === "en" ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "&primary_release_date.lte=" + day(30); }
+       name). English: TMDB knows the digital or disc release. Korean and Indonesian: as soon as out (they are hardly
+       ever camera copies, and TMDB rarely knows their home release). */
+    function homeOut(l) { return l === "en" ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "&primary_release_date.lte=" + day(); }
     function recent(kind) { return (kind === "series" ? "&first_air_date.gte=" : "&primary_release_date.gte=") + day(RECENT_DAYS); }
     var NOT_KIDS = "&without_genres=16%2C10751%2C10762%2C10764%2C10767";   // no animation, family, kids, reality or talk shows
     var FEEDS = [];
@@ -312,8 +312,8 @@
     var LIKED = { 53: 1, 27: 1, 878: 1, 28: 1, 80: 1, 9648: 1, 10765: 1, 10759: 1 };
     function recOk(r) {
         var g = r.genre_ids || [], l = r.original_language;
-        // a movie still in cinemas (out less than 45 days ago): only camera copies exist
-        if (r.release_date && Date.parse(r.release_date) > Date.now() - 45 * 864e5) return false;
+        // an English movie still in cinemas (out less than 45 days ago): only camera copies exist
+        if (l === "en" && r.release_date && Date.parse(r.release_date) > Date.now() - 45 * 864e5) return false;
         if (l === "en" || l === "ko") return g.indexOf(16) < 0 && g.indexOf(10762) < 0;
         if (l === "id") return g.indexOf(27) >= 0 || g.indexOf(9648) >= 0 || g.indexOf(10765) >= 0;
         return false;
