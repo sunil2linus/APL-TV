@@ -211,8 +211,11 @@
         });
     }
     /* true / false when known lately, null when not asked yet */
+    /* fork: a title js/world.js lets play in 720p (Indonesian): its answer kept apart from the Full HD / 4K one */
+    function low(type, tmdbId, imdb) { return !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
+    function hasK(type, tmdbId) { return hk(type, tmdbId) + (low(type, tmdbId) ? "~720" : ""); }
     function knownHas(type, tmdbId) {
-        var e = has[hk(type, tmdbId)];
+        var e = has[hasK(type, tmdbId)];
         if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : HAS_NO)) return null;
         return !!e[0];
     }
@@ -227,11 +230,11 @@
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++];
                 return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
-                    return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st) && goodQ({ s: st }); }) || next();   // fork: a Full HD / 4K one
+                    return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st) && goodQ({ s: st }, low(type, tmdbId, imdb)); }) || next();   // fork: a Full HD / 4K one (720p too when allowed)
                 }, next);
             }
             return next();
-        }).then(function (v) { has[hk(type, tmdbId)] = [v ? 1 : 0, Date.now()]; keepSoon(); return v; }, function () { return false; });
+        }).then(function (v) { has[hasK(type, tmdbId)] = [v ? 1 : 0, Date.now()]; keepSoon(); return v; }, function () { return false; });
     }
     function pumpHas() {
         while (hasRunning < 2 && hasQueue.length) {
@@ -565,10 +568,11 @@
     }
     /* A title's versions, the best first (asked again after 10 minutes: a debrid link does not last) */
     /* fork: only Full HD and 4K, never a camera or screener copy (nothing else is listed or played) */
-    function goodQ(x) { var t = textOf(x), q = qualityOf(t); return (q === "2160p" || q === "1440p" || q === "1080p") && !/\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i.test(t); }
-    function hqOnly(l) { return (l || []).filter(goodQ); }
+    function goodQ(x, ok720) { var t = textOf(x), q = qualityOf(t); return (q === "2160p" || q === "1440p" || q === "1080p" || (ok720 === true && q === "720p")) && !/\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i.test(t); }
+    function hqOnly(l, ok720) { return (l || []).filter(function (x) { return goodQ(x, ok720); }); }
     function finish(r, type, id, src) {
-        r.playable = hqOnly(r.playable); r.others = hqOnly(r.others);
+        var ok720 = !!(TV.stremio.allow720 && TV.stremio.allow720("", String(id || "").split(":")[0]));   // fork: js/world.js (Indonesian titles)
+        r.playable = hqOnly(r.playable, ok720); r.others = hqOnly(r.others, ok720);
         var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
         r.playable.forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
         r.playable.sort(function (a, b) { return b.score - a.score || a.order - b.order; });

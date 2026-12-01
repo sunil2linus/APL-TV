@@ -120,7 +120,14 @@
     /* ---------- the sound: a Korean or Indonesian title starts in its own language (js/osd.js) ---------- */
     var SOUND = {}, OWN = { ko: 1, id: 1 };   // item id -> "ko" / "id"
     TV.teluguAudio = function (item) { return item ? SOUND[item.id] || (OWN[item.wLang] ? item.wLang : "") : ""; };
-    TV.teluguMark = function (it, m) { if (it && m && OWN[m.olang]) SOUND[it.id] = m.olang; };   // from the title's page (js/detail.js)
+    TV.teluguMark = function (it, m) {   // from the title's page (js/detail.js)
+        if (it && m && OWN[m.olang]) SOUND[it.id] = m.olang;
+        if (m && m.olang === "id" && m.imdbId) LOW[m.imdbId] = 1;
+    };
+    /* Indonesian titles may play in 720p (rarely out in Full HD), never a camera copy: js/stremio.js asks here, by
+       "m123" / "s123" (TMDB) when it checks a title, by IMDb id when it lists a title's streams */
+    var LOW = {};
+    if (TV.stremio) TV.stremio.allow720 = function (tmdbKey, imdb) { return !!((tmdbKey && LOW[tmdbKey]) || (imdb && LOW[imdb])); };
 
     /* ---------- TMDB, four questions at a time ---------- */
     var queue = [], running = 0;
@@ -220,6 +227,7 @@
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
                 var x = mine[r.id];
+                if (r.l === "id") { LOW[(type === "series" ? "s" : "m") + r.id] = 1; if (S2) S2.imdbOf(type, r.id).then(function (im) { if (im) LOW[im] = 1; }); }
                 if (!x && S2 && S2.account()) {
                     var known = S2.knownHas(type, r.id);
                     if (known === false) return;

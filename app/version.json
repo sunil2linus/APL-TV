@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.20",
+ "version": "1.4.17.21",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "APL TV World: See All on every row, the focused title's plot above the rows, Top Rated and genre lists from the last 5 years, more Indonesian horror and Korean series.",
+ "notes": "APL TV World: See All on every row, the focused title's plot above the rows, Top Rated and genre lists from the last 5 years, more Indonesian horror (720p allowed for Indonesian titles, never camera copies).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
