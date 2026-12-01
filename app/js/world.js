@@ -36,6 +36,12 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
     var CACHE = "world_cache_v7_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    // prune orphaned caches from older versions (v4/v5/v6…) so WebView localStorage (5 MB) never fills up
+    try {
+        var oldK = [];
+        for (var ci = 0; ci < global.localStorage.length; ci++) { var ck = global.localStorage.key(ci); if (ck && /^world_cache_/.test(ck) && ck.indexOf(CACHE) !== 0) oldK.push(ck); }
+        oldK.forEach(function (k) { global.localStorage.removeItem(k); });
+    } catch (e) {}
     // camera copies, also when written as one word: HDCAMRip, HDTSRip, CAM-HD, TSRip...
     var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };   // js/stremio.js isCam
 

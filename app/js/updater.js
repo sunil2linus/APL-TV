@@ -33,8 +33,14 @@
         var text = JSON.stringify(bundle);
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
         // Not enough room: the old downloaded version goes first, then once more
-        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); }
-        catch (e2) { throw new Error(T("not enough space on the screen")); }
+        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); return; } catch (e2) {}
+        // fork: still full: drop rebuildable VOD caches (world_cache_*, telugu_cache_*) and retry so OTA never gets stuck
+        try {
+            var ks = [];
+            for (var i = 0; i < global.localStorage.length; i++) { var k = global.localStorage.key(i); if (/^(world|telugu)_cache_/.test(k)) ks.push(k); }
+            ks.forEach(function (k) { global.localStorage.removeItem(k); });
+            global.localStorage.setItem(U.KEY, text);
+        } catch (e3) { throw new Error(T("not enough space on the screen")); }
     }
 
     /* manual: asked from Settings (messages shown) */

@@ -25,6 +25,12 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";
     var CACHE = "telugu_cache_v4_", TTL = 6 * 3600 * 1000, PAGES = 2;
+    // prune orphaned caches from older versions (v2/v3…) so WebView localStorage (5 MB) never fills up
+    try {
+        var oldK = [];
+        for (var ci = 0; ci < global.localStorage.length; ci++) { var ck = global.localStorage.key(ci); if (ck && /^telugu_cache_/.test(ck) && ck.indexOf(CACHE) !== 0) oldK.push(ck); }
+        oldK.forEach(function (k) { global.localStorage.removeItem(k); });
+    } catch (e) {}
     // texts of this tab: English only (the interface's translated texts are reused where they exist)
     var NOT_SHOWS = "&without_genres=10763%2C10764%2C10767";   // series: no news, reality or talk shows
     var FEEDS = [
