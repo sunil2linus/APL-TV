@@ -191,7 +191,8 @@
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
-    if ((TV.load("stremioHasV", 0) || 0) < 4) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 4); }   // fork: 4: checked again (stricter camera-copy filter, IMDb ids found by name)
+    if ((TV.load("stremioHasV", 0) || 0) < 5) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 5); }   // fork: 5: checked again (IMDb ids found by name and year, unlabelled WEB-DL, failed checks not kept)
+    var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes, not a day
     var keepSoon = TV.debounce(function () {
         var k = Object.keys(has);
         if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
@@ -214,13 +215,45 @@
             return id || "";
         });
     }
+    /* fork: a title TMDB has no IMDb id for, found in Stremio's Cinemeta by name (js/telugu.js, js/world.js imdbFallback).
+       names: its names to try (English, original); year: its year (one off allowed); country: where it is from
+       (/indonesia/i…). Cinemeta finds a film by its original name but answers with its English one ("Tumbal Proyek" ->
+       "Project Sacrifice"): a hit of another name is taken when Cinemeta's page of it says the same year and country. */
+    function foldT(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\uac00-\ud7a3\u0c00-\u0c7f\u0900-\u097f]+/g, ""); }
+    function cinemetaFind(type, names, year, country) {
+        names = (names || []).filter(function (n, i, l) { return n && l.indexOf(n) === i; });
+        var i = 0;
+        function yearOf(m) { return parseInt(String(m.releaseInfo || m.year || ""), 10) || 0; }
+        function near(m) { var y = yearOf(m); return !year || !y || Math.abs(y - year) <= 1; }
+        function checkCountry(list) {
+            if (!country || !list.length) return Promise.resolve("");
+            var m = list.shift();
+            return TV.fetchJSON(CINEMETA + "/meta/" + type + "/" + m.id + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
+                var me = (j && j.meta) || {}, y = yearOf(me) || yearOf(m);
+                return country.test(String(me.country || "")) && (!year || !y || Math.abs(y - year) <= 1) ? m.id : checkCountry(list);
+            }, function () { return checkCountry(list); });
+        }
+        function next() {
+            if (i >= names.length) return Promise.resolve("");
+            var name = names[i++], want = foldT(name);
+            return TV.fetchJSON(CINEMETA + "/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
+                var metas = ((j && j.metas) || []).filter(function (m) { return /^tt\d+$/.test(m.id || ""); }), exact = "";
+                metas.forEach(function (m) { if (!exact && want && foldT(m.name) === want && near(m)) exact = m.id; });
+                if (exact) return exact;
+                return checkCountry(metas.filter(near).slice(0, 3)).then(function (id) { return id || next(); });
+            }, next);
+        }
+        return next();
+    }
     /* true / false when known lately, null when not asked yet */
     /* fork: a title js/world.js lets play in 720p (Indonesian): its answer kept apart from the Full HD / 4K one */
     function low(type, tmdbId, imdb) { return !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
+    /* fork: the TMDB keys ("m123") an IMDb id was found for (js/world.js allow720 knows titles by TMDB id) */
+    function keysOfImdb(imdb) { var out = []; if (imdb) Object.keys(imdbs).forEach(function (k) { if (imdbs[k] === imdb) out.push(k); }); return out; }
     function hasK(type, tmdbId) { return hk(type, tmdbId) + (low(type, tmdbId) ? "~720" : ""); }
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
-        if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : HAS_NO)) return null;
+        if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : e[2] ? HAS_RETRY : HAS_NO)) return null;
         return !!e[0];
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
@@ -235,10 +268,14 @@
                 var ad = list[i++];
                 return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
                     return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st) && goodQ({ s: st }, low(type, tmdbId, imdb)); }) || next();   // fork: a Full HD / 4K one (720p too when allowed)
-                }, next);
+                }, function () { failed = true; return next(); });
             }
-            return next();
-        }).then(function (v) { has[hasK(type, tmdbId)] = [v ? 1 : 0, Date.now()]; keepSoon(); return v; }, function () { return false; });
+            var failed = false;   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            return next().then(function (v) { return { v: v, failed: failed }; });
+        }).then(function (r) {
+            var v = r === false ? false : r.v;
+            has[hasK(type, tmdbId)] = v ? [1, Date.now()] : [0, Date.now(), r && r.failed ? 1 : 0]; keepSoon(); return v;
+        }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return false; });
     }
     function pumpHas() {
         while (hasRunning < 4 && hasQueue.length) {
@@ -526,7 +563,8 @@
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
          ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i],
-         ["TEL", /\btel(ugu)?\b/i], ["TAM", /\b(tamil|tam)\b/i], ["HIN", /\b(hindi|hin)\b/i], ["KAN", /\bkannada\b/i], ["MAL", /\bmalayalam\b/i]]   // fork: Indian languages shown in Versions.forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
+         ["TEL", /\btel(ugu)?\b/i], ["TAM", /\b(tamil|tam)\b/i], ["HIN", /\b(hindi|hin)\b/i], ["KAN", /\bkannada\b/i], ["MAL", /\bmalayalam\b/i]   // fork: Indian languages shown in Versions
+        ].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
         flags(t).forEach(function (c) { if (out.indexOf(c) < 0 && !(fr && c === "FR")) out.push(c); });
@@ -534,6 +572,7 @@
     }
     function sizeOf(t) { var m = t.match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)\b/i); return m ? m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB") : ""; }
     function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
+    var FOREIGN_DUB = /\b(lektor|dublado|dublaj|only polish|polish audio|pl ?dub|rus|russian|ukr|ukrainian|lat(?:ino)?\.?dub|latino|castellano|truefrench|vff|vf2|ita(?:lian)? ?dub|german ?dl|deutsch)\b/i;   // fork
     function score(x) {
         var t = textOf(x), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
         if (L.strong.test(t)) n += 30; else if (L.weak.test(t)) n += TV.lang === "en" ? 5 : 15;
@@ -542,6 +581,9 @@
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
         if (/\bav1\b/i.test(t)) n -= 6;                                                     // many TVs cannot decode it
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
+        // fork: a copy with betting ads burnt in, or dubbed into a language you did not choose (Polish voice-over…): last
+        if (/1x-?bet/i.test(t)) n -= 40;
+        if (FOREIGN_DUB.test(t) && !L.strong.test(t) && !/\bmulti\b/i.test(t)) n -= 30;
         var g = gigs(t); if (g > 25) n -= 6; else if (g > 15) n -= 2;
         // a torrent: more seeders, a faster start (Torrentio's 👤 count)
         if (x.s.infoHash && !x.s.url) { var sd = t.match(/👤\s*(\d+)/); n += sd ? Math.min(10, Math.round(Math.log(+sd[1] + 1) / Math.LN2)) : 0; if (sd && +sd[1] < 3) n -= 8; }
@@ -572,10 +614,19 @@
     }
     /* A title's versions, the best first (asked again after 10 minutes: a debrid link does not last) */
     /* fork: only Full HD and 4K, never a camera or screener copy (nothing else is listed or played) */
-    function goodQ(x, ok720) { var t = textOf(x), q = qualityOf(t); return (q === "2160p" || q === "1440p" || q === "1080p" || (ok720 === true && q === "720p")) && !/\b((?:hd|hq|new)?-?cam(?:-?rip|-?hd)?|(?:hd-?)?ts(?:-?rip)?|hdts\w*|telesync|tele(?:sync|cine|scr(?:een)?)?|(?:hd-?)?tc(?:-?rip)?|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i.test(t); }   // fork: also HDCAMRip, HDTSRip, CAM-HD... written as one word
+    /* fork: a camera copy, also written as one word (HDCAMRip, HDTSRip, CAM-HD…). A file's ".ts" ending is not one. */
+    var CAM = /\b((?:hd|hq|new)?-?cam(?:-?rip|-?hd)?|(?:hd-?)?ts(?:-?rip)?|hdts\w*|telesync|tele(?:sync|cine|scr(?:een)?)|(?:hd-?)?tc(?:-?rip)?|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
+    function isCam(t) { return CAM.test(String(t || "").replace(/\.(m2)?ts(?=\s|$)/ig, " ")); }
+    /* fork: a release that names no quality but is a home release (WEB-DL, WEBRip, BluRay…): 720p or better (Indonesian titles) */
+    var HOME_SRC = /\b(web-?dl(?:-?rip)?|web-?rip|webrip|bluray|blu-ray|bd-?rip|br-?rip|hdrip|amzn|nf|dsnp)\b/i;
+    function goodQ(x, ok720) {
+        var t = textOf(x), q = qualityOf(t);
+        if (isCam(t)) return false;
+        return q === "2160p" || q === "1440p" || q === "1080p" || (ok720 === true && (q === "720p" || (!q && HOME_SRC.test(t))));
+    }
     function hqOnly(l, ok720) { return (l || []).filter(function (x) { return goodQ(x, ok720); }); }
     function finish(r, type, id, src) {
-        var ok720 = !!(TV.stremio.allow720 && TV.stremio.allow720("", String(id || "").split(":")[0]));   // fork: js/world.js (Indonesian titles)
+        var im = String(id || "").split(":")[0], ok720 = !!(TV.stremio.allow720 && (TV.stremio.allow720("", im) || keysOfImdb(im).some(function (k) { return TV.stremio.allow720(k, im); })));   // fork: js/world.js (Indonesian titles)
         r.playable = hqOnly(r.playable, ok720); r.others = hqOnly(r.others, ok720);
         var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
         r.playable.forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
@@ -666,5 +717,6 @@
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
-                   imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas };
+                   imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
+                   isCam: isCam, cinemetaFind: cinemetaFind, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

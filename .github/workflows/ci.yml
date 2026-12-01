@@ -20,3 +20,5 @@ jobs:
           python-version: "3.12"
       - name: APL TV checks
         run: python3 tools/check.py
+      - name: VOD checks (fork)
+        run: node tools/test-vod.js

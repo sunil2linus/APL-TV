@@ -1,0 +1,103 @@
+/* tools/test-vod.js: the fork's VOD checks, run by node (CI: .github/workflows/ci.yml).
+   Loads js/stremio.js with a small stand-in for the app and checks what decides which streams and titles show:
+   the camera-copy filter, the quality rule (720p and unlabelled WEB-DL only where allowed), the languages shown in
+   Versions, the stream order (betting-ad and foreign-dub copies last), and the Cinemeta lookup by name.
+   Offline: Cinemeta's answers below are the ones it gave for the 2026 Indonesian horror films (Dec 2026).
+   node tools/test-vod.js            the checks
+   node tools/test-vod.js --live     also asks Cinemeta itself for those films */
+"use strict";
+var fs = require("fs"), path = require("path"), vm = require("vm");
+var root = path.join(__dirname, "..", "app", "js");
+var live = process.argv.indexOf("--live") >= 0;
+
+var FAKE = {
+    "/catalog/movie/top/search=Ain.json": { metas: [{ id: "tt40597162", name: "Evil Eye", releaseInfo: "2026" }, { id: "tt0000001", name: "Ain", releaseInfo: "1998" }] },
+    "/meta/movie/tt40597162.json": { meta: { id: "tt40597162", name: "Evil Eye", country: "Indonesia", releaseInfo: "2026" } },
+    "/catalog/movie/top/search=Tumbal%20Proyek.json": { metas: [{ id: "tt38497679", name: "Project Sacrifice", releaseInfo: "2026" }] },
+    "/meta/movie/tt38497679.json": { meta: { id: "tt38497679", name: "Project Sacrifice", country: "Indonesia", releaseInfo: "2026" } },
+    "/catalog/movie/top/search=Parasite.json": { metas: [{ id: "tt6751668", name: "Parasite", releaseInfo: "2019" }] },
+    "/catalog/movie/top/search=Some%20Film.json": { metas: [{ id: "tt999", name: "Another Film", releaseInfo: "2026" }] },
+    "/meta/movie/tt999.json": { meta: { id: "tt999", name: "Another Film", country: "United States", releaseInfo: "2026" } }
+};
+function fetchJSON(url) {
+    if (live) {
+        return new Promise(function (ok, ko) {
+            require("https").get(url, { headers: { "User-Agent": "apl-tv-test" } }, function (r) {
+                var b = ""; r.on("data", function (d) { b += d; }); r.on("end", function () { try { ok(JSON.parse(b)); } catch (e) { ko(e); } });
+            }).on("error", ko);
+        });
+    }
+    var k = url.replace(/^https:\/\/v3-cinemeta\.strem\.io/, "");
+    return FAKE[k] ? Promise.resolve(FAKE[k]) : Promise.reject(new Error("no answer for " + k));
+}
+
+var store = {};
+var TV = {
+    smart: {}, t: function (s) { return s; }, lang: "en",
+    load: function (k, d) { return k in store ? store[k] : d; }, save: function (k, v) { store[k] = v; },
+    debounce: function (f) { return function () {}; }, fetchJSON: fetchJSON, log: function () {},
+    data: { sources: function () { return []; }, onChange: function () {} }, meta: { enabled: function () { return false; } }
+};
+var sandbox = { window: { TV: TV }, console: console, setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise };
+sandbox.window.window = sandbox.window;
+vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(root, "stremio.js"), "utf8"), sandbox, { filename: "stremio.js" });
+var S = TV.stremio, X = S._test;
+
+var fails = 0, n = 0;
+function eq(what, got, want) {
+    n++;
+    if (JSON.stringify(got) !== JSON.stringify(want)) { fails++; console.log("FAIL " + what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
+}
+function st(name, title) { return { s: { name: name || "Torrentio", title: title } }; }
+
+// camera copies
+["The.Hunger.Games.2025.HDCAM.x264", "Movie 2026 HDTSRip", "Film.2026.CAM-HD", "Film 2026 TELESYNC 1080p", "Film.2026.HDTC.720p",
+ "Film 2026 PreDVDRip", "Film.2026.SCR.x264", "Film 2026 WORKPRINT"].forEach(function (t) { eq("camera copy: " + t, S.isCam(t), true); });
+["Film.2026.1080p.WEB-DL.DDP5.1", "Television.Show.S01E01.1080p", "film.2026.1080p.ts", "Telenovela.2026.1080p.WEB", "Film.2026.2160p.BluRay"]
+    .forEach(function (t) { eq("not a camera copy: " + t, S.isCam(t), false); });
+
+// quality
+eq("1080p plays", X.goodQ(st("", "Film.2026.1080p.WEB-DL"), false), true);
+eq("4K plays", X.goodQ(st("", "Film.2026.2160p.WEB-DL"), false), true);
+eq("720p only when allowed", X.goodQ(st("", "Film.2026.720p.WEB-DL"), false), false);
+eq("720p when allowed", X.goodQ(st("", "Film.2026.720p.WEB-DL"), true), true);
+eq("unlabelled WEB-DL when 720p allowed (Ain)", X.goodQ(st("Torrentio WEB-DL", "Evil.Eye.2026.Pm.WEB-DLRip"), true), true);
+eq("unlabelled WEB-DL not for Full HD only", X.goodQ(st("Torrentio WEB-DL", "Evil.Eye.2026.Pm.WEB-DLRip"), false), false);
+eq("480p never", X.goodQ(st("", "Film.2026.480p.WEB-DL"), true), false);
+eq("1080p camera copy never", X.goodQ(st("", "Film.2026.1080p.HDCAM"), true), false);
+
+// languages in Versions
+eq("languages: Telugu, Tamil", X.languagesOf("Film 2026 1080p Telugu + Tamil"), ["TEL", "TAM"]);
+eq("languages: MULTI", X.languagesOf("Film.2026.MULTI.1080p"), ["MULTI"]);
+eq("languages: none", X.languagesOf("Film.2026.1080p"), []);
+
+// stream order: betting ads and foreign dubs last
+var clean = X.score(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL")), bet = X.score(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL.LAT.DUB.1XBET")),
+    pl = X.score(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL [ONLY POLISH AUDIO] Lektor PL")), br = X.score(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL Dublado"));
+eq("betting-ad copy after the clean one", bet < clean, true);
+eq("Polish voice-over after the clean one", pl < clean, true);
+eq("Portuguese dub after the clean one", br < clean, true);
+
+// Cinemeta: found by its original name, answered with its English one
+var checks = [
+    S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),
+    S.cinemetaFind("movie", ["Tumbal Proyek"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Tumbal Proyek", id, "tt38497679"); })
+];
+if (!live) checks.push(
+    S.cinemetaFind("movie", ["Parasite"], 2019, /korea/i).then(function (id) { eq("Cinemeta: exact name", id, "tt6751668"); }),
+    S.cinemetaFind("movie", ["Some Film"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: another country's film is not taken", id, ""); })
+);
+
+// the tab files: no comment swallowing code (a "// ..." after code that hides a call, as in stremio.js languagesOf)
+["stremio.js", "world.js", "telugu.js"].forEach(function (f) {
+    fs.readFileSync(path.join(root, f), "utf8").split("\n").forEach(function (line, i) {
+        var c = line.indexOf("// ");
+        if (c > 0 && /\.(forEach|map|filter|then)\(function/.test(line.slice(c)) && !/^\s*\/\//.test(line)) eq(f + ":" + (i + 1) + " code inside a comment", line.slice(c, c + 60), "");
+    });
+});
+
+Promise.all(checks).then(function () {
+    console.log((fails ? fails + " of " + n + " checks failed" : "all " + n + " VOD checks passed") + (live ? " (live Cinemeta)" : ""));
+    process.exit(fails ? 1 : 0);
+}, function (e) { console.log("FAIL " + e.message); process.exit(1); });
