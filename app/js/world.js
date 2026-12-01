@@ -194,11 +194,11 @@
         });
     }
     /* See All: the next page of each of a row's lists (up to page 10), added to the lists kept */
-    var morePage = {}, moreBusy = false;
+    var morePage = {}, moreBusy = null;
     function fetchMore(keys) {
-        if (moreBusy || !key()) return Promise.resolve(false);
-        moreBusy = true;
-        return Promise.all(keys.map(function (k) {
+        if (moreBusy) return moreBusy;   // asked already: the same answer
+        if (!key()) return Promise.resolve(false);
+        return moreBusy = Promise.all(keys.map(function (k) {
             var f = byKey[k], n = (morePage[k] || f.pages) + 1;
             if (n > 10 || morePage[k] === -1) return false;
             var url = API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") +
@@ -210,7 +210,7 @@
                 morePage[k] = n < ((j && j.total_pages) || 0) ? n : -1;
                 return add > 0;
             }, function () { return false; });
-        })).then(function (r) { moreBusy = false; return r.some(function (x) { return x; }); });
+        })).then(function (r) { moreBusy = null; return r.some(function (x) { return x; }); });
     }
     function load(f, changed) {
         var c = readCache(f.key);
@@ -493,348 +493,52 @@
 
     /* ---------- the tab (like js/telugu.js's) ---------- */
     function makeView() {
-        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
-        var info = null, infoOf = null;
-        function build() {
-            root = TV.$("v-" + ID);
-            root.innerHTML = "";
-            page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
-            page.appendChild(heroEl); page.appendChild(rowsEl);
-            root.appendChild(page);
-            // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
-            info = el("div", "wfocus");
-            info.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:350px;box-sizing:border-box;padding:70px 500px 0 96px;z-index:3;pointer-events:none;display:none;" +
-                "background:linear-gradient(180deg,rgba(6,7,11,0.97) 0%,rgba(6,7,11,0.93) 82%,rgba(6,7,11,0) 100%);text-shadow:0 2px 14px rgba(0,0,0,0.7);";
-            root.appendChild(info);
-        }
-        /* The focused title: its name, year, TMDB rating, language and plot (asked of TMDB when the card has none) */
-        function showInfo(it) {
-            if (!info || !it || it === infoOf) return;
-            infoOf = it;
-            fillInfo(info, it, function () { return infoOf === it; });
-        }
-        /* box: the name, year, rating, language and plot of it (the plot asked of TMDB when the card has none) */
-        function fillInfo(box, it, still) {
-            var bits = [];
-            if (it.year) bits.push(String(it.year));
-            var vote = it.wVote || it.rating || 0;
-            if (vote) bits.push("\u2605 " + (+vote).toFixed(1));
-            var lang = it.wLang || SOUND[it.id];
-            if (lang && LANGS[lang]) bits.push(LANGS[lang].name);
-            bits.push(it.kind === "series" ? "Series" : "Movie");
-            box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
-                "<div style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:12px'>" + esc(bits.join("  \u00b7  ")) + "</div>" +
-                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden'>" + esc(it.plot || "") + "</div>";
-            if (!it.plot && TV.meta && TV.meta.enabled()) {
-                TV.meta.lookup(it).then(function (m) {
-                    if (!still() || !m || !m.overview) return;
-                    var p = box.querySelector(".wfocus__plot");
-                    if (p) p.textContent = m.overview;
+        var v = TV.vodView({
+            id: ID,
+            lang: function (it) { var l = it.wLang || SOUND[it.id]; return l && LANGS[l] ? LANGS[l].name : ""; },
+            kicker: function (it) { return it.wLang && LANGS[it.wLang] ? LANGS[it.wLang].name : "VOD"; },
+            start: function () { loadAll(v.changed); loadRec(v.changed); },
+            data: function () {
+                pending = 0;
+                return Promise.all(FEEDS.map(function (f) { return itemsOf(f, (lists[f.key] || []).length); }).concat([recItems()])).then(function (l) {
+                    var by = {}, rec = l[FEEDS.length];
+                    FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
+                    var rows = [
+                        { title: "New Episodes", kind: "wide", items: newEpisodes(function () { probed(); }), make: function (x) {
+                            var e = x.newEp;
+                            return TV.card.wide(x.item, { sub: "New · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
+                        } },
+                        { title: T("Continue Watching"), kind: "wide", items: D.continueWatching(), make: function (x) {
+                            var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
+                            return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
+                        } },
+                        { title: "Recommended for You", items: rec.rec, sub: "From what you watch" }
+                    ];
+                    if (rec.becauseOf) rows.push({ title: "Because You Watched " + rec.becauseOf, items: rec.because, sub: "More like it" });
+                    ROWS.forEach(function (r) {
+                        var all = rowItems(r, by);
+                        rows.push({ title: r.title, sub: sub(r.kind), hero: r.hero, items: all.slice(0, ROW_MAX), all: all, def: r.feeds.length ? r : null });
+                    });
+                    var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
+                    return { rows: rows, empty: !key() ? "Add your TMDB key in Settings to see English, Korean and Indonesian horror movies and series." :
+                        !anyList ? (FEEDS.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
+                        TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K… They appear here as they are found." :
+                        "Link your Stremio account (with your TorBox addon) in Settings to play these titles." };
                 });
-            }
-        }
-        function drawHero(item) {
-            heroEl.innerHTML = "";
-            if (!item) return;
-            heroEl.appendChild(el("div", "hero__kicker", esc(item.wLang && LANGS[item.wLang] ? LANGS[item.wLang].name : "VOD")));
-            var title = el("div", "hero__title", esc(item.title || item.name));
-            heroEl.appendChild(title);
-            var bits = [];
-            if (item.year) bits.push("<span>" + item.year + "</span>");
-            heroEl.appendChild(el("div", "hero__meta", bits.join("<span class='dot'></span>")));
-            var desc = el("div", "hero__desc", esc(item.plot || ""));
-            heroEl.appendChild(desc);
-            var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
-            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > 60 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
-            var more = el("div", "btn", TV.icon("info", 28) + esc(T("More Info")));
-            btns.appendChild(play); btns.appendChild(more);
-            heroEl.appendChild(btns);
-            var dots = el("div", "hero__dots");
-            featured.forEach(function (f, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
-            heroEl.appendChild(dots);
-            heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item); else TV.detail.open(item); } });
-            heroNav.setTiles([play, more], 0);
-            if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
-            if (visible && zone === -1) TV.bg(item.backdrop || "");
-            TV.meta.lookup(item).then(function (m) {
-                if (!m || featured[heroIndex] !== item) return;
-                if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
-                if (m.overview && !item.plot) desc.textContent = m.overview;
-                if (!item.backdrop && m.backdrop && visible && zone === -1) TV.bg(m.backdrop);
-            });
-        }
-        function rotate() {
-            clearInterval(heroTimer);
-            heroTimer = setInterval(function () {
-                if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
-                heroIndex = (heroIndex + 1) % featured.length;
-                drawHero(featured[heroIndex]);
-                heroNav.refocus();
-            }, 10000);
-        }
-        var bgSoon = TV.debounce(function (it) {
-            if (!visible || !it) return;
-            if (it.backdrop) TV.bg(it.backdrop);
-            else TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
-        }, 800);
-        function addRow(title, items, kind, opts) {
-            if (!items.length) return;
-            opts = opts || {};
-            // a poster row ends with a See All card: the whole list on a page of its own
-            if (kind === "poster") items = items.concat([{ seeAll: true, title: title, all: opts.all || items, def: opts.def || null, id: "seeall:" + title }]);
-            var s = new TV.Strip({
-                title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
-                make: function (it) { return it.seeAll ? seeAllCard(it) : opts.make ? opts.make(it) : TV.card.poster(it); },
-                onFocus: function (i, it) { if (it.seeAll) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
-            });
-            s._title = title;
-            strips.push(s);
-            rowsEl.appendChild(s.root);
-        }
-        function seeAllCard(it) {
-            var c = el("div", "card card--poster");
-            c.innerHTML = "<div class='card__art' style='display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);border-radius:14px'>" +
-                "<div style='font-size:34px;font-weight:700'>See All</div><div style='font-size:22px;opacity:0.7;margin-top:10px'>" + esc(String(it.all.length) + (it.def && it.def.feeds.length ? "+" : "")) + " titles</div></div>";
-            return c;
-        }
-        function empty(text) {
-            heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
-            var e = el("div", "empty");
-            e.style.top = "300px";
-            e.innerHTML = "<div class='empty__title'>VOD</div><div class='empty__text'>" + esc(text) + "</div>";
-            page.appendChild(e);
-        }
-        function draw(rows, rec) {
-            page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
-            rowsEl.innerHTML = ""; strips = [];
-            var all = [];
-            rows.forEach(function (l) { all = all.concat(l.items); });
-            if (!all.length) {
-                var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
-                empty(!key() ? "Add your TMDB key in Settings to see English, Korean and Indonesian horror movies and series." :
-                      !anyList ? (FEEDS.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
-                      TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K… They appear here as they are found." :
-                      "Link your Stremio account (with your TorBox addon) in Settings to play these titles.");
-                return;
-            }
-            featured = [];
-            rows.forEach(function (l) { if (l.hero) featured = featured.concat(l.items.filter(function (x) { return x.backdrop; }).slice(0, l.hero)); });
-            if (featured.length < 3) featured = all.filter(function (x) { return x.backdrop; }).slice(0, 8);
-            heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
-            heroEl.style.display = ""; rowsEl.style.paddingTop = "0";
-            drawHero(featured[heroIndex]);
-            addRow("New Episodes", newEpisodes(probed), "wide", {
-                make: function (x) {
-                    var e = x.newEp;
-                    return TV.card.wide(x.item, { sub: "New · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
-                }
-            });
-            addRow(T("Continue Watching"), D.continueWatching(), "wide", {
-                make: function (x) {
-                    var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
-                    return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
-                }
-            });
-            addRow("Recommended for You", rec.rec, "poster", { sub: "From what you watch" });
-            if (rec.becauseOf) addRow("Because You Watched " + rec.becauseOf, rec.because, "poster", { sub: "More like it" });
-            rows.forEach(function (l) { addRow(l.title, l.items, "poster", { sub: sub(l.kind), all: l.all, def: l.def }); });
-            if (zone >= strips.length) zone = strips.length - 1;
-            if (!featured.length && zone === -1) zone = 0;
-            rotate();
-        }
-        function render() {
-            dirty = false;
-            if (!page) build();
-            var mine = ++token;
-            loadAll(changed);
-            loadRec(changed);
-            pending = 0;
-            Promise.all(FEEDS.map(function (f) { return itemsOf(f, (lists[f.key] || []).length); }).concat([recItems()])).then(function (l) {
-                var by = {}, rec = l[FEEDS.length];
-                FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
-                var rows = ROWS.map(function (r) {
-                    var all = rowItems(r, by);
-                    return { title: r.title, kind: r.kind, hero: r.hero, items: all.slice(0, ROW_MAX), all: all, def: r };
+            },
+            // See All: the next page of the row's lists; the row's titles as they are now (its titles checked first)
+            more: function (def) { return fetchMore(def.feeds); },
+            items: function (def) {
+                return Promise.all(def.feeds.map(function (k) { return itemsOf(byKey[k], (lists[k] || []).length, true); })).then(function (l) {
+                    var by = {};
+                    def.feeds.forEach(function (k, n) { by[k] = l[n]; });
+                    return rowItems(def, by);
                 });
-                if (mine !== token) return;
-                var z = zone, keep = where();
-                draw(rows, rec);
-                zone = Math.min(z, strips.length - 1);
-                back(keep);
-                if (zone < 0 && !featured.length) zone = 0;
-                if (visible) paint();
-            }, function (e) { TV.log("world: " + e.message); });
-        }
-        function scrollTo() {
-            var inRows = zone >= 0 && !!strips[zone];
-            page.classList.toggle("is-rows", inRows);
-            document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view");
-            if (info) {
-                info.style.display = inRows && visible ? "" : "none";
-                var cur = inRows && strips[zone].current();
-                if (cur) showInfo(cur.item || cur);
-            }
-            if (!inRows) { page.style.transform = "translateY(0)"; return; }
-            page.style.transform = "translateY(" + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px)";
-        }
-        function paint(active) {
-            if (!page) return;
-            if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
-            strips.forEach(function (s, i) { s.setActive(active && i === zone); });
-            if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
-            scrollTo();
-            if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
-        }
-        function activate(it) {
-            if (!it) return;
-            if (it.seeAll) { openGrid(it); return; }
-            if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
-            if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
-            TV.detail.open(it);
-        }
-        /* ---------- See All: a row's whole list, seven posters a line; more pages asked of TMDB near its end ---------- */
-        var grid = null;
-        function openGrid(row) {
-            var g = grid = { row: row, items: row.all.slice(), cards: [], i: 0, step: 0, done: !row.def || !row.def.feeds.length };
-            g.el = el("div", "wgrid");
-            g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
-            g.el.appendChild(el("div", "", "<div style='position:absolute;left:96px;top:40px;font-size:30px;font-weight:700;color:rgba(255,255,255,0.7)'>" + esc(row.title) +
-                " <span class='wgrid__n' style='font-size:22px;font-weight:500;color:rgba(255,255,255,0.5);margin-left:14px'></span></div>"));
-            // the focused title, described above the grid (as in the rows)
-            g.info = el("div", "wgrid__info");
-            g.info.style.cssText = "position:absolute;left:96px;top:92px;width:1320px;height:250px;overflow:hidden;";
-            g.el.appendChild(g.info);
-            var box = el("div", "vod__grid");
-            box.style.top = "350px";
-            g.inner = el("div", "vod__gridin");
-            box.appendChild(g.inner); g.el.appendChild(box);
-            root.appendChild(g.el);
-            document.body.classList.add("in-rows");
-            addCards(g);
-            TV.pushNav(gridScreen);
-            focusGrid(0);
-            gridUpdate(g);
-        }
-        function addCards(g) {
-            for (var k = g.cards.length; k < g.items.length; k++) { var c = TV.card.poster(g.items[k]); g.cards.push(c); g.inner.appendChild(c); }
-            g.el.querySelector(".wgrid__n").textContent = g.items.length + " titles" + (g.done ? "" : " \u00b7 more as you scroll down");
-        }
-        function focusGrid(i) {
-            var g = grid;
-            if (!g || !g.cards.length) return;
-            i = TV.clamp(i, 0, g.cards.length - 1);
-            if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
-            g.i = i;
-            g.cards[i].classList.add("is-focused");
-            if (!g.step && g.cards.length > 7) g.step = g.cards[7].offsetTop - g.cards[0].offsetTop;
-            var line = Math.floor(i / 7), step = g.step || 440;
-            g.inner.style.transform = "translateY(" + (-line * step) + "px)";   // the focused line at the top, under its description
-            var it = g.items[i];
-            if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
-            for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
-            // near the end: the next page of the row's lists
-            if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
-        }
-        function more(g) {
-            fetchMore(g.row.def.feeds).then(function (added) {
-                if (grid !== g) return;
-                if (!added) { g.done = true; addCards(g); return; }
-                return gridUpdate(g);
-            });
-        }
-        /* The grid's titles found since: added at its end (the focus stays where it is); its titles asked first */
-        function gridUpdate(g) {
-            if (!g || !g.row.def || !g.row.def.feeds.length) return Promise.resolve();
-            return Promise.all(g.row.def.feeds.map(function (k) { return itemsOf(byKey[k], (lists[k] || []).length, true); })).then(function (l) {
-                if (grid !== g) return;
-                var by = {}, have = {}, n0 = g.items.length;
-                g.row.def.feeds.forEach(function (k, n) { by[k] = l[n]; });
-                g.items.forEach(function (x) { have[x.id] = 1; });
-                rowItems(g.row.def, by).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.items.push(x); } });
-                addCards(g);
-                if (g.items.length !== n0) focusGrid(g.i);
-            });
-        }
-        var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);
-        function closeGrid() {
-            if (!grid) return;
-            if (grid.el.parentNode) grid.el.parentNode.removeChild(grid.el);
-            grid = null;
-            TV.popNav(gridScreen);
-            if (visible) paint(true);
-        }
-        var gridScreen = {
-            key: function (code) {
-                var K = TV.KEY, g = grid;
-                if (TV.isBack(code)) { closeGrid(); return; }
-                if (!g) return;
-                var d = code === K.LEFT ? -1 : code === K.RIGHT ? 1 : code === K.UP ? -7 : code === K.DOWN ? 7 : 0;
-                if (!d) return;
-                var n = g.i + d;
-                if (code === K.DOWN && n >= g.cards.length && Math.floor(g.i / 7) < Math.floor((g.cards.length - 1) / 7)) n = g.cards.length - 1;
-                if (n < 0 || n >= g.cards.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / 7) !== Math.floor(g.i / 7))) { TV.sound.edge(); return; }
-                TV.sound.tick();
-                focusGrid(n);
             },
-            ok: function () { var g = grid, it = g && g.items[g.i]; if (it) TV.detail.open(it); },
-            longOk: function () { var g = grid, it = g && g.items[g.i]; if (it) TV.titleMenu(it, function () {}, {}); }
-        };
-
-        var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
-        D.onChange(changed);
-        // titles found to have no Full HD / 4K stream leave the rows, but never under the focus while you browse them
-        /* New titles found (or gone) are drawn also while you browse the rows: each row keeps the title under its focus,
-           and the rows are drawn again only once you have not pressed a key for 2.5 s */
-        var lastKey = 0;
-        var settle = TV.debounce(function () {
-            if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
-            if (zone >= 0 && TV.shell.focusOn() === "view" && Date.now() - lastKey < 2500) { settle(); return; }
-            render();
-        }, 3000);
-        function where() {
-            var at = {};
-            strips.forEach(function (s, i) { var c = s.current(); at[s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
-            return at;
-        }
-        function back(at) {
-            strips.forEach(function (s, i) {
-                var w = at[s._title];
-                if (!w) return;
-                var j = -1;
-                s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
-                if (j < 0) j = Math.min(w.i, s.items.length - 1);
-                if (j > 0) s.focus(j, true);
-                if (w.on) zone = i;
-            });
-        }
-        probed = function () { dirty = true; settle(); gridSoon(); };
-        return {
-            show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
-            hide: function () { closeGrid(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
-            enter: function () { paint(true); },
-            blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
-            key: function (code) {
-                var K = TV.KEY;
-                lastKey = Date.now();
-                if (!strips.length && !heroNav) return false;
-                if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
-                if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }
-                if (code === K.LEFT || code === K.RIGHT) {
-                    var d = code === K.LEFT ? -1 : 1;
-                    if (zone === -1) { if (heroNav) heroNav.move(d < 0 ? "left" : "right"); return true; }
-                    if (!strips[zone].move(d)) TV.sound.edge();
-                    return true;
-                }
-                return false;
-            },
-            ok: function () { if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
-            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll; },
-            longOk: function () {
-                var it = strips[zone] && strips[zone].current();
-                if (it) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
-            },
-            refresh: function () { refresh(changed); }
-        };
+            refresh: function (changed) { refresh(changed); }
+        });
+        probed = v.probed;
+        return v;
     }
     function tabs() {
         if (!view) {

@@ -104,10 +104,12 @@
         return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
                  p: r.poster_path || "", b: r.backdrop_path || "", ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0 };
     }
-    function fetchFeed(f) {
-        var base = API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + (f.lang || "te") + "&" + f.q() +
+    function feedUrl(f) {
+        return API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + (f.lang || "te") + "&" + f.q() +
                    (f.path === "/discover/movie" && !f.anyLength ? "&with_runtime.gte=60" : "");   // feature films only: no short films crowding the lists
-        var pages = [];
+    }
+    function fetchFeed(f) {
+        var base = feedUrl(f), pages = [];
         for (var p = 1; p <= (f.pages || PAGES); p++) pages.push(p);
         return Promise.all(pages.map(function (n) {
             return TV.fetchJSON(base + "&page=" + n, { timeout: 15000, noProxy: true }).then(function (j) { return (j && j.results) || []; }, function () { return null; });
@@ -117,6 +119,23 @@
             r.forEach(function (l) { (l || []).forEach(function (x) { if (x && x.id && !seen[x.id]) { seen[x.id] = 1; out.push(ref(x)); } }); });
             return out;
         });
+    }
+    /* See All: the next page of each of a row's lists (up to page 10), added to the lists kept */
+    var morePage = {}, moreBusy = null;
+    function fetchMore(keys) {
+        if (moreBusy) return moreBusy;
+        if (!key()) return Promise.resolve(false);
+        return moreBusy = Promise.all(keys.map(function (k) {
+            var f = byKey[k], n = (morePage[k] || f.pages || PAGES) + 1;
+            if (n > 10 || morePage[k] === -1) return false;
+            return TV.fetchJSON(feedUrl(f) + "&page=" + n, { timeout: 15000, noProxy: true }).then(function (j) {
+                var res = (j && j.results) || [], have = {}, add = 0;
+                (lists[k] || []).forEach(function (x) { have[x.id] = 1; });
+                res.forEach(function (x) { if (x && x.id && !have[x.id]) { have[x.id] = 1; (lists[k] = lists[k] || []).push(ref(x)); add++; } });
+                morePage[k] = n < ((j && j.total_pages) || 0) ? n : -1;
+                return add > 0;
+            }, function () { return false; });
+        })).then(function (r) { moreBusy = null; return r.some(function (x) { return x; }); });
     }
     /* The cached list at once; a missing or old one fetched again (changed: when it arrives) */
     function load(f, changed) {
@@ -128,6 +147,7 @@
             loading[f.key] = false;
             writeCache(f.key, list);
             lists[f.key] = list;
+            delete morePage[f.key];
             changed();
         }, function (e) { loading[f.key] = false; TV.log("telugu: " + f.key + ": " + e.message); });
     }
@@ -150,7 +170,7 @@
         if (!a || !r || !r.id) return null;
         var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, released: r.d || "", cat: a.id + ":tmdb", added: 0,
                   poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "", plot: r.ov || "", rating: 0,
-                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isTeluguTmdb: (r.l || "te") === "te", noIptvSource: true,
+                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isTeluguTmdb: (r.l || "te") === "te", tLang: r.l || "", wVote: r.v || 0, noIptvSource: true,
                   id: a.id + (type === "series" ? "|st" : "|mt") + r.id };
         if (type === "series") x.seriesId = "tmdb:" + r.id;
         else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }
@@ -166,7 +186,7 @@
         return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, /india/i);
     };
     var pending = 0;   // titles asked of your addons in the last render (for the empty tab's text)
-    function itemsOf(f) {
+    function itemsOf(f, first) {
         var refs = lists[f.key] || [];
         if (!refs.length) return Promise.resolve([]);
         return D.findTitles(f.kind, refs, true).then(null, function () { return []; }).then(function (hits) {
@@ -182,7 +202,7 @@
                     // background, kept a day or more): the rows grow as the answers come, a title never shows and then goes
                     if (!S2 || !S2.account()) return;
                     var known = S2.knownHas(type, r.id);
-                    if (known === null) { pending++; S2.wantHas(type, r.id, function (v) { if (v) { probed(); if (te) S2.imdbOf(type, r.id).then(markTe); } }); }
+                    if (known === null) { pending++; S2.wantHas(type, r.id, function (v) { if (v) { probed(); if (te) S2.imdbOf(type, r.id).then(markTe); } }, !!first); }
                     if (known !== true) return;
                     if (te) S2.imdbOf(type, r.id).then(markTe);   // known by now: no question to TMDB
                 }
@@ -228,7 +248,7 @@
         if (x.added > 1e9) return Math.min(Date.now(), x.added * (x.added > 1e12 ? 1 : 1000));
         return x.year ? Date.UTC(x.year, 6, 1) : 0;
     }
-    function mergeLatest(iptv, tmdb) {
+    function mergeLatest(iptv, tmdb, max) {
         var seen = {}, out = [];
         iptv.concat(tmdb).forEach(function (x, i) {
             if (!x || seen[x.id]) return;
@@ -239,7 +259,7 @@
         });
         // newest first by date (a playlist title of January no longer above a November one from TMDB)
         out.sort(function (a, b) { return b.d - a.d || a.i - b.i; });
-        return out.slice(0, 80).map(function (o) { return o.x; });
+        return out.slice(0, max || 80).map(function (o) { return o.x; });
     }
 
     /* ---------- no Hollywood dubs among the movies ----------
@@ -427,227 +447,76 @@
         return out;
     }
 
-    /* ---------- the tab (like a media server's, js/library.js) ---------- */
+    /* ---------- the rows: their lists (See All: the whole list, more pages asked of TMDB near its end) ---------- */
+    var ROW_MAX = 45, NAMES = { te: "Telugu", hi: "Hindi", ta: "Tamil", kn: "Kannada", ml: "Malayalam" };
+    var ROWDEFS = [
+        { title: "Latest Telugu Movies", kind: "movies", feeds: ["lm", "ln"], iptv: "movies", hero: 5 },
+        { title: "Latest Telugu Series", kind: "series", feeds: ["ls"], hero: 3 },
+        { title: "Latest Telugu Series on IPTV", kind: "series", feeds: [], iptv: "series" },
+        { title: "Latest Hindi Movies", kind: "movies", feeds: ["lh"], iptv: "movies", lang: "hi" },
+        { title: "Popular Telugu Movies", kind: "movies", feeds: ["pm"] },
+        { title: "Popular Telugu Series", kind: "series", feeds: ["ps"] }
+    ];
+    var byKey = {};
+    FEEDS.forEach(function (f) { byKey[f.key] = f; });
+    function rowItems(def, by) {
+        var seen = {}, tmdb = [];
+        def.feeds.forEach(function (k) { (by[k] || []).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = 1; tmdb.push(x); } }); });
+        if (def.iptv === "series") return iptvRow("series");
+        return def.iptv ? mergeLatest(iptvRow("movies", def.lang), tmdb, 2000) : tmdb;
+    }
+
+    /* ---------- the tab (js/vodview.js: the hero, the rows, the focused title's plot, See All) ---------- */
     function makeView() {
-        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
-        function build() {
-            root = TV.$("v-" + ID);
-            root.innerHTML = "";
-            page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
-            page.appendChild(heroEl); page.appendChild(rowsEl);
-            root.appendChild(page);
-        }
-        function drawHero(item) {
-            heroEl.innerHTML = "";
-            if (!item) return;
-            heroEl.appendChild(el("div", "hero__kicker", esc("VOD")));
-            var title = el("div", "hero__title", esc(item.title || item.name));
-            heroEl.appendChild(title);
-            var bits = [];
-            if (item.year) bits.push("<span>" + item.year + "</span>");
-            heroEl.appendChild(el("div", "hero__meta", bits.join("<span class='dot'></span>")));
-            var desc = el("div", "hero__desc", esc(item.plot || ""));
-            heroEl.appendChild(desc);
-            var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
-            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > 60 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
-            var more = el("div", "btn", TV.icon("info", 28) + esc(T("More Info")));
-            btns.appendChild(play); btns.appendChild(more);
-            heroEl.appendChild(btns);
-            var dots = el("div", "hero__dots");
-            featured.forEach(function (f, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
-            heroEl.appendChild(dots);
-            heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item); else TV.detail.open(item); } });
-            heroNav.setTiles([play, more], 0);
-            if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
-            if (visible && zone === -1) TV.bg(item.backdrop || "");
-            TV.meta.lookup(item).then(function (m) {
-                if (!m || featured[heroIndex] !== item) return;
-                if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
-                if (m.overview && !item.plot) desc.textContent = m.overview;
-                if (!item.backdrop && m.backdrop && visible && zone === -1) TV.bg(m.backdrop);
-            });
-        }
-        function rotate() {
-            clearInterval(heroTimer);
-            heroTimer = setInterval(function () {
-                if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
-                heroIndex = (heroIndex + 1) % featured.length;
-                drawHero(featured[heroIndex]);
-                heroNav.refocus();
-            }, 10000);
-        }
-        var bgSoon = TV.debounce(function (it) {
-            if (!visible || !it) return;
-            if (it.backdrop) TV.bg(it.backdrop);
-            else TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
-        }, 800);
-        function addRow(title, items, kind, opts) {
-            if (!items.length) return;
-            opts = opts || {};
-            var s = new TV.Strip({
-                title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
-                make: opts.make || function (it) { return TV.card.poster(it); },
-                onFocus: function (i, it) { bgSoon(it.item || it); }
-            });
-            s._title = title;
-            strips.push(s);
-            rowsEl.appendChild(s.root);
-        }
-        function empty(text) {
-            heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
-            var e = el("div", "empty");
-            e.style.top = "300px";
-            e.innerHTML = "<div class='empty__title'>VOD</div><div class='empty__text'>" + esc(text) + "</div>";
-            page.appendChild(e);
-        }
-        function draw(rows) {
-            page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
-            rowsEl.innerHTML = ""; strips = [];
-            var all = [];
-            rows.forEach(function (l) { all = all.concat(l.items); });
-            if (!all.length) {
-                var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
-                empty(!key() ? "Add your TMDB key in Settings to see Telugu movies and series." :
-                      !anyList ? (FEEDS.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
-                      TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K… They appear here as they are found." :
-                      "Link your Stremio account (with your TorBox addon) in Settings to play these titles.");
-                return;
-            }
-            var first = (rows[0] && rows[0].items) || [], second = (rows[1] && rows[1].items) || [];
-            featured = first.slice(0, 5).concat(second.slice(0, 3)).filter(function (x) { return x.backdrop; });
-            if (featured.length < 3) featured = all.slice(0, 8);
-            heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
-            heroEl.style.display = ""; rowsEl.style.paddingTop = "0";
-            drawHero(featured[heroIndex]);
-            var ids = known(), te = teCats();
-            // what you watch here: this tab's titles and your playlist's Telugu categories
-            function mine(it) { return it.isTeluguTmdb || te[it.cat] || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]); }
-            // first: the new episodes of the shows you watch, each card the episode itself (OK plays it)
-            addRow("New Episodes", newEpisodes(mine, probed), "wide", {
-                make: function (x) {
-                    var e = x.newEp;
-                    return TV.card.wide(x.item, { sub: "New · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
-                }
-            });
-            addRow(T("Continue Watching"), D.continueWatching().filter(function (x) { return mine(x.item); }), "wide", {
-                make: function (x) {
-                    var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
-                    return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
-                }
-            });
-            rows.forEach(function (l) { if (l.underCw) addRow(l.title, l.items, "poster", { sub: "From what you watch" }); });
-            rows.forEach(function (l) { if (!l.underCw) addRow(l.title, l.items, "poster", { sub: l.kind === "series" ? T("Series") : T("Movies") }); });
-            if (zone >= strips.length) zone = strips.length - 1;
-            if (!featured.length && zone === -1) zone = 0;
-            rotate();
-        }
-        function render() {
-            dirty = false;
-            if (!page) build();
-            var mine = ++token;
-            loadAll(changed);
-            loadRec(changed);
-            pending = 0;
-            Promise.all(FEEDS.map(function (f) { return itemsOf(f); }).concat([recItems()])).then(function (l) {
-                var by = {}, rec = l[FEEDS.length] || [];
-                FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
-                // the rows, in this order (Continue Watching above them): latest movies from your IPTV and Stremio together,
-                // latest series, your IPTV's new series, then the popular ones
-                var rows = [
-                    { title: "Latest Telugu Movies", kind: "movies", items: mergeLatest(iptvRow("movies"), (by.lm || []).concat(by.ln || [])) },
-                    { title: "Latest Telugu Series", kind: "series", items: by.ls },
-                    { title: "Latest Telugu Series on IPTV", kind: "series", items: iptvRow("series") },
-                    { title: "Latest Hindi Movies", kind: "movies", items: mergeLatest(iptvRow("movies", "hi"), by.lh) },
-                    { title: "Popular Telugu Movies", kind: "movies", items: by.pm },
-                    { title: "Popular Telugu Series", kind: "series", items: by.ps },
-                    // drawn right under Continue Watching
-                    { title: "Recommended for You", kind: "mixed", items: rec, underCw: true }
-                ];
-                if (mine !== token) return;
-                var z = zone, keep = where();
-                draw(rows);
-                zone = Math.min(z, strips.length - 1);
-                back(keep);
-                if (zone < 0 && !featured.length) zone = 0;
-                if (visible) paint();
-            }, function (e) { TV.log("telugu: " + e.message); });
-        }
-        function scrollTo() {
-            var inRows = zone >= 0 && !!strips[zone];
-            page.classList.toggle("is-rows", inRows);
-            document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view");
-            if (!inRows) { page.style.transform = "translateY(0)"; return; }
-            page.style.transform = "translateY(" + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px)";
-        }
-        function paint(active) {
-            if (!page) return;
-            if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
-            strips.forEach(function (s, i) { s.setActive(active && i === zone); });
-            if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
-            scrollTo();
-            if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
-        }
-        function activate(it) {
-            if (!it) return;
-            if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
-            if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
-            TV.detail.open(it);
-        }
-        var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
-        D.onChange(changed);
-        // titles found to have no Full HD / 4K stream leave the rows, but never under the focus while you browse them
-        /* New titles found (or gone) are drawn also while you browse the rows: each row keeps the title under its focus,
-           and the rows are drawn again only once you have not pressed a key for 2.5 s */
-        var lastKey = 0;
-        var settle = TV.debounce(function () {
-            if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
-            if (zone >= 0 && TV.shell.focusOn() === "view" && Date.now() - lastKey < 2500) { settle(); return; }
-            render();
-        }, 3000);
-        function where() {
-            var at = {};
-            strips.forEach(function (s, i) { var c = s.current(); at[s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
-            return at;
-        }
-        function back(at) {
-            strips.forEach(function (s, i) {
-                var w = at[s._title];
-                if (!w) return;
-                var j = -1;
-                s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
-                if (j < 0) j = Math.min(w.i, s.items.length - 1);
-                if (j > 0) s.focus(j, true);
-                if (w.on) zone = i;
-            });
-        }
-        probed = function () { dirty = true; settle(); };
-        return {
-            show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
-            hide: function () { visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
-            enter: function () { paint(true); },
-            blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
-            key: function (code) {
-                var K = TV.KEY;
-                lastKey = Date.now();
-                if (!strips.length && !heroNav) return false;
-                if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
-                if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }
-                if (code === K.LEFT || code === K.RIGHT) {
-                    var d = code === K.LEFT ? -1 : 1;
-                    if (zone === -1) { if (heroNav) heroNav.move(d < 0 ? "left" : "right"); return true; }
-                    if (!strips[zone].move(d)) TV.sound.edge();
-                    return true;
-                }
-                return false;
+        var v = TV.vodView({
+            id: ID,
+            lang: function (it) { var l = it.tLang || (it.isTeluguTmdb ? "te" : ""); return NAMES[l] || ""; },
+            start: function () { loadAll(v.changed); loadRec(v.changed); },
+            data: function () {
+                pending = 0;
+                return Promise.all(FEEDS.map(function (f) { return itemsOf(f); }).concat([recItems()])).then(function (l) {
+                    var by = {}, rec = l[FEEDS.length] || [];
+                    FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
+                    var ids = known(), te = teCats();
+                    // what you watch here: this tab's titles and your playlist's Telugu categories
+                    function mine(it) { return it.isTeluguTmdb || te[it.cat] || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]); }
+                    // first: the new episodes of the shows you watch, each card the episode itself (OK plays it); then
+                    // Continue Watching, Recommended for You, the latest movies from your IPTV and Stremio together, the
+                    // latest series, your IPTV's new series, Hindi, then the popular ones
+                    var rows = [
+                        { title: "New Episodes", kind: "wide", items: newEpisodes(mine, function () { probed(); }), make: function (x) {
+                            var e = x.newEp;
+                            return TV.card.wide(x.item, { sub: "New · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
+                        } },
+                        { title: T("Continue Watching"), kind: "wide", items: D.continueWatching().filter(function (x) { return mine(x.item); }), make: function (x) {
+                            var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
+                            return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
+                        } },
+                        { title: "Recommended for You", items: rec, sub: "From what you watch" }
+                    ];
+                    ROWDEFS.forEach(function (d) {
+                        var all = rowItems(d, by);
+                        rows.push({ title: d.title, sub: d.kind === "series" ? T("Series") : T("Movies"), hero: d.hero, items: all.slice(0, ROW_MAX), all: all, def: d.feeds.length ? d : null });
+                    });
+                    var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
+                    return { rows: rows, empty: !key() ? "Add your TMDB key in Settings to see Telugu movies and series." :
+                        !anyList ? (FEEDS.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
+                        TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K… They appear here as they are found." :
+                        "Link your Stremio account (with your TorBox addon) in Settings to play these titles." };
+                });
             },
-            ok: function () { if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
-            canHold: function () { return zone >= 0 && !!strips[zone] && !!strips[zone].current(); },
-            longOk: function () {
-                var it = strips[zone] && strips[zone].current();
-                if (it) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
+            more: function (def) { return fetchMore(def.feeds); },
+            items: function (def) {
+                return Promise.all(def.feeds.map(function (k) { return itemsOf(byKey[k], true); })).then(function (l) {
+                    var by = {};
+                    def.feeds.forEach(function (k, n) { by[k] = l[n]; });
+                    return rowItems(def, by);
+                });
             },
-            refresh: function () { refresh(changed); }
-        };
+            refresh: function (changed) { refresh(changed); }
+        });
+        probed = v.probed;
+        return v;
     }
     /* The tab, for app.js buildTabs: its page made the first time */
     function tabs() {

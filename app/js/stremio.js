@@ -245,6 +245,14 @@
         }
         return next();
     }
+    /* fork: the best copy your addons have ("4K · DV", "1080p", "WEB"), for the VOD tab (js/vodview.js) */
+    function badgeOf(t) {
+        var q = qualityOf(t), b = q === "2160p" ? "4K" : q === "1440p" ? "1440p" : q || "WEB";
+        if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) b += " \u00b7 DV"; else if (/\bhdr(10\+?)?\b/i.test(t)) b += " \u00b7 HDR";
+        return b;
+    }
+    function badgeRank(b) { return !b ? 0 : (/^4K/.test(b) ? 40 : /^1440p/.test(b) ? 30 : /^1080p/.test(b) ? 20 : /^720p/.test(b) ? 10 : 5) + (/DV/.test(b) ? 2 : /HDR/.test(b) ? 1 : 0); }
+    function badge(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[3] || ""; }
     /* true / false when known lately, null when not asked yet */
     /* fork: a title js/world.js lets play in 720p (Indonesian): its answer kept apart from the Full HD / 4K one */
     function low(type, tmdbId, imdb) { return !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
@@ -267,14 +275,23 @@
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++];
                 return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
-                    return ((r && r.streams) || []).some(function (st) { return !!linkOf(a, st) && goodQ({ s: st }, low(type, tmdbId, imdb)); }) || next();   // fork: a Full HD / 4K one (720p too when allowed)
+                    var ok = false, ok720 = low(type, tmdbId, imdb);
+                    // fork: a Full HD / 4K one (720p too when allowed); the best one's quality kept for the tab's description
+                    ((r && r.streams) || []).forEach(function (st) {
+                        var x = { s: st };
+                        if (!linkOf(a, st) || !goodQ(x, ok720)) return;
+                        ok = true;
+                        var b = badgeOf(textOf(x));
+                        if (badgeRank(b) > badgeRank(best)) best = b;
+                    });
+                    return ok || next();
                 }, function () { failed = true; return next(); });
             }
-            var failed = false;   // fork: an addon that did not answer: a "no" kept 10 minutes only
-            return next().then(function (v) { return { v: v, failed: failed }; });
+            var failed = false, best = "";   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            return next().then(function (v) { return { v: v, failed: failed, best: best }; });
         }).then(function (r) {
             var v = r === false ? false : r.v;
-            has[hasK(type, tmdbId)] = v ? [1, Date.now()] : [0, Date.now(), r && r.failed ? 1 : 0]; keepSoon(); return v;
+            has[hasK(type, tmdbId)] = v ? [1, Date.now(), 0, r.best || ""] : [0, Date.now(), r && r.failed ? 1 : 0]; keepSoon(); return v;
         }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return false; });
     }
     function pumpHas() {
@@ -718,5 +735,5 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
-                   isCam: isCam, cinemetaFind: cinemetaFind, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

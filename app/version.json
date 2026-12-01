@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.27",
+ "version": "1.4.17.28",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fixes from the independent review: more Indonesian, Korean and Telugu titles found (IMDb lookup by original name, newest films with no length yet), rows update while you browse, language tags back in Versions, Hindi movies keep Hindi sound, latest rows sorted by date, betting-ad and foreign-dub copies played last.",
+ "notes": "The Telugu app gets World's look: the focused title's plot at the top and See All on every row. See All has filters (Movies, Series, This Year, 4K) and an order (Newest, Top Rated). The focused title shows the best quality your addons have (4K, DV, HDR).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -44,6 +44,7 @@
   "js/sports.js",
   "js/vod.js",
   "js/library.js",
+  "js/vodview.js",
   "js/telugu.js",
   "js/world.js",
   "js/detail.js",

@@ -79,6 +79,11 @@ eq("betting-ad copy after the clean one", bet < clean, true);
 eq("Polish voice-over after the clean one", pl < clean, true);
 eq("Portuguese dub after the clean one", br < clean, true);
 
+// the quality shown in the VOD tab
+eq("badge: 4K DV", X.badgeOf("Film.2026.2160p.DV.HDR.WEB-DL"), "4K \u00b7 DV");
+eq("badge: 1080p", X.badgeOf("Film.2026.1080p.WEB-DL"), "1080p");
+eq("badge: unlabelled WEB-DL", X.badgeOf("Evil.Eye.2026.WEB-DLRip"), "WEB");
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),
