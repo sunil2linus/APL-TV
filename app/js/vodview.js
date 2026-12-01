@@ -1,0 +1,437 @@
+/* ============================================================
+   vodview.js: the page of the fork's VOD tab, shared by js/telugu.js (the
+   Telugu app) and js/world.js (APL TV World). Fork feature, in a file of its
+   own so the upstream code merges cleanly.
+
+   TV.vodView(cfg) makes the tab's view (for app.js: show, hide, key, ok…):
+     a hero of featured titles, then the rows; the title under the focus is
+     described at the top (its name, year, rating, language, the best quality
+     your addons have, its plot); each poster row ends with a See All card that
+     opens the whole list, seven posters a line, with filters (Movies, Series,
+     this year, 4K) and an order (newest, top rated) on a line above it.
+   cfg:
+     id                 the tab's id ("telugu": its section is #v-telugu)
+     data()             Promise of { rows: [...], empty: "text when nothing" }; a row:
+                        { title, items, kind: "poster" | "wide", sub, make(it), all (See All's list), def, hero (n featured) }
+     lang(it)           the language's name shown for a title ("" for none)
+     kicker(it)         the hero's small line above the title (default "VOD")
+     more(def)          Promise of true when the next page of a row's lists was added (See All, near its end)
+     items(def)         Promise of the row's whole list as it is now (See All: titles found since)
+     start()            called before each drawing (the tab asks for its lists)
+     refresh()          Settings > Refresh
+   The view's probed() redraws soon (titles found to play), also while you browse:
+   each row keeps the title under its focus, and nothing moves while you press keys.
+   ============================================================ */
+(function (global) {
+    "use strict";
+
+    var TV = global.TV;
+
+    TV.vodView = function (cfg) {
+        var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
+        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
+        var info = null, infoOf = null;
+        function build() {
+            root = TV.$("v-" + cfg.id);
+            root.innerHTML = "";
+            page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
+            page.appendChild(heroEl); page.appendChild(rowsEl);
+            root.appendChild(page);
+            // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
+            info = el("div", "wfocus");
+            info.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:350px;box-sizing:border-box;padding:70px 500px 0 96px;z-index:3;pointer-events:none;display:none;" +
+                "background:linear-gradient(180deg,rgba(6,7,11,0.97) 0%,rgba(6,7,11,0.93) 82%,rgba(6,7,11,0) 100%);text-shadow:0 2px 14px rgba(0,0,0,0.7);";
+            root.appendChild(info);
+        }
+
+        /* ---------- the focused title, described ---------- */
+        /* The best copy known: your addons' best stream ("4K · DV"), or your playlist's */
+        function badge(it) {
+            var S2 = TV.stremio;
+            if (it && it.virtual && it._ref && S2 && S2.badge) return S2.badge(it.kind === "series" ? "series" : "movie", it._ref.id);
+            return it && !it.virtual && it.url ? "IPTV" : "";
+        }
+        function showInfo(it) {
+            if (!info || !it || it === infoOf) return;
+            infoOf = it;
+            fillInfo(info, it, function () { return infoOf === it; });
+        }
+        /* box: the name, year, rating, language, quality and plot of it (the plot asked of TMDB when the card has none) */
+        function fillInfo(box, it, still) {
+            var bits = [], q = badge(it), lang = cfg.lang ? cfg.lang(it) : "";
+            if (it.year) bits.push(String(it.year));
+            var vote = it.wVote || it.rating || 0;
+            if (vote) bits.push("★ " + (+vote).toFixed(1));
+            if (lang) bits.push(lang);
+            bits.push(it.kind === "series" ? "Series" : "Movie");
+            box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
+                "<div style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:12px'>" + esc(bits.join("  ·  ")) +
+                (q ? " <span style='display:inline-block;margin-left:16px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>" : "") + "</div>" +
+                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden'>" + esc(it.plot || "") + "</div>";
+            if (!it.plot && TV.meta && TV.meta.enabled()) {
+                TV.meta.lookup(it).then(function (m) {
+                    if (!still() || !m || !m.overview) return;
+                    var p = box.querySelector(".wfocus__plot");
+                    if (p) p.textContent = m.overview;
+                });
+            }
+        }
+
+        /* ---------- the hero ---------- */
+        function drawHero(item) {
+            heroEl.innerHTML = "";
+            if (!item) return;
+            heroEl.appendChild(el("div", "hero__kicker", esc((cfg.kicker && cfg.kicker(item)) || "VOD")));
+            var title = el("div", "hero__title", esc(item.title || item.name));
+            heroEl.appendChild(title);
+            var bits = [];
+            if (item.year) bits.push("<span>" + item.year + "</span>");
+            heroEl.appendChild(el("div", "hero__meta", bits.join("<span class='dot'></span>")));
+            var desc = el("div", "hero__desc", esc(item.plot || ""));
+            heroEl.appendChild(desc);
+            var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
+            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > 60 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
+            var more = el("div", "btn", TV.icon("info", 28) + esc(T("More Info")));
+            btns.appendChild(play); btns.appendChild(more);
+            heroEl.appendChild(btns);
+            var dots = el("div", "hero__dots");
+            featured.forEach(function (f, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
+            heroEl.appendChild(dots);
+            heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item); else TV.detail.open(item); } });
+            heroNav.setTiles([play, more], 0);
+            if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
+            if (visible && zone === -1) TV.bg(item.backdrop || "");
+            TV.meta.lookup(item).then(function (m) {
+                if (!m || featured[heroIndex] !== item) return;
+                if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
+                if (m.overview && !item.plot) desc.textContent = m.overview;
+                if (!item.backdrop && m.backdrop && visible && zone === -1) TV.bg(m.backdrop);
+            });
+        }
+        function rotate() {
+            clearInterval(heroTimer);
+            heroTimer = setInterval(function () {
+                if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
+                heroIndex = (heroIndex + 1) % featured.length;
+                drawHero(featured[heroIndex]);
+                heroNav.refocus();
+            }, 10000);
+        }
+
+        /* ---------- the rows ---------- */
+        var bgSoon = TV.debounce(function (it) {
+            if (!visible || !it) return;
+            if (it.backdrop) TV.bg(it.backdrop);
+            else TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
+        }, 800);
+        function addRow(row) {
+            var items = row.items || [], kind = row.kind || "poster";
+            if (!items.length) return;
+            // a poster row ends with a See All card: the whole list on a page of its own
+            if (kind === "poster") items = items.concat([{ seeAll: true, title: row.title, all: row.all || items, def: row.def || null, id: "seeall:" + row.title }]);
+            var s = new TV.Strip({
+                title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
+                make: function (it) { return it.seeAll ? seeAllCard(it) : row.make ? row.make(it) : TV.card.poster(it); },
+                onFocus: function (i, it) { if (it.seeAll) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
+            });
+            s._title = row.title;
+            strips.push(s);
+            rowsEl.appendChild(s.root);
+        }
+        function seeAllCard(it) {
+            var c = el("div", "card card--poster");
+            c.innerHTML = "<div class='card__art' style='display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);border-radius:14px'>" +
+                "<div style='font-size:34px;font-weight:700'>See All</div><div style='font-size:22px;opacity:0.7;margin-top:10px'>" + esc(String(it.all.length) + (it.def ? "+" : "")) + " titles</div></div>";
+            return c;
+        }
+        function empty(text) {
+            heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
+            var e = el("div", "empty");
+            e.style.top = "300px";
+            e.innerHTML = "<div class='empty__title'>VOD</div><div class='empty__text'>" + esc(text) + "</div>";
+            page.appendChild(e);
+        }
+        function draw(d) {
+            var rows = d.rows || [];
+            page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
+            rowsEl.innerHTML = ""; strips = [];
+            var all = [];
+            rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
+            if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { empty(d.empty || T("Loading…")); return; }
+            featured = [];
+            rows.forEach(function (l) { if (l.hero) featured = featured.concat((l.items || []).filter(function (x) { return x.backdrop; }).slice(0, l.hero)); });
+            if (featured.length < 3) featured = all.filter(function (x) { return x.backdrop; }).slice(0, 8);
+            heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
+            heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = "0";
+            drawHero(featured[heroIndex]);
+            rows.forEach(addRow);
+            if (zone >= strips.length) zone = strips.length - 1;
+            if (!featured.length && zone === -1) zone = 0;
+            rotate();
+        }
+        function render() {
+            dirty = false;
+            if (!page) build();
+            var mine = ++token;
+            if (cfg.start) cfg.start();
+            cfg.data().then(function (d) {
+                if (mine !== token) return;
+                var z = zone, keep = where();
+                draw(d);
+                zone = Math.min(z, strips.length - 1);
+                back(keep);
+                if (zone < 0 && !featured.length) zone = 0;
+                if (visible) paint();
+            }, function (e) { TV.log(cfg.id + ": " + e.message); });
+        }
+        /* where each row's focus is (by the row's title), to keep it when the rows are drawn again */
+        function where() {
+            var at = {};
+            strips.forEach(function (s, i) { var c = s.current(); at[s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
+            return at;
+        }
+        function back(at) {
+            strips.forEach(function (s, i) {
+                var w = at[s._title];
+                if (!w) return;
+                var j = -1;
+                s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
+                if (j < 0) j = Math.min(w.i, s.items.length - 1);
+                if (j > 0) s.focus(j, true);
+                if (w.on) zone = i;
+            });
+        }
+        function scrollTo() {
+            var inRows = zone >= 0 && !!strips[zone];
+            page.classList.toggle("is-rows", inRows);
+            document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view");
+            if (info) {
+                info.style.display = inRows && visible ? "" : "none";
+                var cur = inRows && strips[zone].current();
+                if (cur && !cur.seeAll) showInfo(cur.item || cur);
+            }
+            if (!inRows) { page.style.transform = "translateY(0)"; return; }
+            page.style.transform = "translateY(" + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px)";
+        }
+        function paint(active) {
+            if (!page) return;
+            if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
+            strips.forEach(function (s, i) { s.setActive(active && i === zone); });
+            if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
+            scrollTo();
+            if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
+        }
+        function activate(it) {
+            if (!it) return;
+            if (it.seeAll) { openGrid(it); return; }
+            if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
+            if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
+            TV.detail.open(it);
+        }
+
+        /* ---------- See All: a row's whole list, seven posters a line; more pages asked near its end ----------
+           A line of filters above it (▲ from the first line): All, Movies, Series (a row of both), This Year, 4K, and
+           the order: Newest or Top Rated. OK switches one. */
+        var grid = null, YEAR = new Date().getFullYear();
+        function pillsOf(g) {
+            var kinds = {};
+            g.src.forEach(function (x) { kinds[x.kind === "series" ? "s" : "m"] = 1; });
+            var p = [{ k: "all", t: "All" }];
+            if (kinds.s && kinds.m) { p.push({ k: "movie", t: "Movies" }); p.push({ k: "series", t: "Series" }); }
+            p.push({ k: "year", t: "This Year" }, { k: "4k", t: "4K" }, { k: "sort", t: "" });
+            return p;
+        }
+        function pillOn(g, p) { return p.k === "all" ? !g.f.kind && !g.f.year && !g.f.k4 : p.k === "movie" || p.k === "series" ? g.f.kind === p.k : p.k === "year" ? g.f.year : p.k === "4k" ? g.f.k4 : false; }
+        function drawPills(g) {
+            g.pillsEl.innerHTML = "";
+            g.pills.forEach(function (p, i) {
+                var t = p.k === "sort" ? "Order: " + (g.f.top ? "Top Rated" : "Newest") : p.t, on = pillOn(g, p), foc = g.inPills && g.p === i;
+                var b = el("div", "", esc(t));
+                b.style.cssText = "display:inline-block;margin-right:16px;padding:8px 22px;border-radius:30px;font-size:22px;font-weight:600;" +
+                    (foc ? "background:#fff;color:#000;" : on ? "background:rgba(255,255,255,0.28);color:#fff;" : "background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.75);");
+                g.pillsEl.appendChild(b);
+            });
+        }
+        function filtered(g) {
+            var f = g.f, out = g.src.filter(function (x) {
+                if (f.kind && (x.kind === "series" ? "series" : "movie") !== f.kind) return false;
+                if (f.year && +x.year !== YEAR) return false;
+                if (f.k4 && !/4K/.test(badge(x))) return false;
+                return true;
+            });
+            if (f.top) out = out.map(function (x, i) { return { x: x, v: +(x.wVote || x.rating || 0), i: i }; }).sort(function (a, b) { return b.v - a.v || a.i - b.i; }).map(function (o) { return o.x; });
+            return out;
+        }
+        function refill(g, keepId) {
+            g.items = filtered(g);
+            g.cards = []; g.inner.innerHTML = ""; g.step = 0;
+            addCards(g);
+            var j = 0;
+            if (keepId) g.items.forEach(function (x, k) { if (x.id === keepId) j = k; });
+            g.i = 0;
+            if (g.cards.length) focusGrid(j); else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
+        }
+        function openGrid(row) {
+            var g = grid = { row: row, src: row.all.slice(), items: [], cards: [], i: 0, step: 0, done: !row.def || !cfg.more, f: {}, inPills: false, p: 0 };
+            g.pills = pillsOf(g);
+            g.el = el("div", "wgrid");
+            g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
+            g.el.appendChild(el("div", "", "<div style='position:absolute;left:96px;top:40px;font-size:30px;font-weight:700;color:rgba(255,255,255,0.7)'>" + esc(row.title) +
+                " <span class='wgrid__n' style='font-size:22px;font-weight:500;color:rgba(255,255,255,0.5);margin-left:14px'></span></div>"));
+            g.pillsEl = el("div", "wgrid__pills");
+            g.pillsEl.style.cssText = "position:absolute;right:96px;top:34px;";
+            g.el.appendChild(g.pillsEl);
+            // the focused title, described above the grid (as in the rows)
+            g.info = el("div", "wgrid__info");
+            g.info.style.cssText = "position:absolute;left:96px;top:92px;width:1320px;height:250px;overflow:hidden;";
+            g.el.appendChild(g.info);
+            var box = el("div", "vod__grid");
+            box.style.top = "350px";
+            g.inner = el("div", "vod__gridin");
+            box.appendChild(g.inner); g.el.appendChild(box);
+            root.appendChild(g.el);
+            document.body.classList.add("in-rows");
+            drawPills(g);
+            refill(g);
+            TV.pushNav(gridScreen);
+            gridUpdate(g);
+        }
+        function addCards(g) {
+            for (var k = g.cards.length; k < g.items.length; k++) { var c = TV.card.poster(g.items[k]); g.cards.push(c); g.inner.appendChild(c); }
+            g.el.querySelector(".wgrid__n").textContent = g.items.length + " titles" + (g.done ? "" : " · more as you scroll down");
+        }
+        function focusGrid(i) {
+            var g = grid;
+            if (!g || !g.cards.length) return;
+            i = TV.clamp(i, 0, g.cards.length - 1);
+            if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+            g.i = i;
+            if (!g.inPills) g.cards[i].classList.add("is-focused");
+            if (!g.step && g.cards.length > 7) g.step = g.cards[7].offsetTop - g.cards[0].offsetTop;
+            var line = Math.floor(i / 7), step = g.step || 440;
+            g.inner.style.transform = "translateY(" + (-line * step) + "px)";   // the focused line at the top, under its description
+            var it = g.items[i];
+            if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
+            for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
+            // near the end: the next page of the row's lists
+            if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
+        }
+        function more(g) {
+            if (g.asking) return;
+            g.asking = true;
+            cfg.more(g.row.def).then(function (added) {
+                g.asking = false;
+                if (grid !== g) return;
+                if (!added) { g.done = true; addCards(g); return; }
+                return gridUpdate(g);
+            }, function () { g.asking = false; });
+        }
+        /* The grid's titles found since: added at its end (the focus stays where it is) */
+        function gridUpdate(g) {
+            if (!g || !g.row.def || !cfg.items) return Promise.resolve();
+            return cfg.items(g.row.def).then(function (list) {
+                if (grid !== g) return;
+                var have = {}, n0 = g.src.length;
+                g.src.forEach(function (x) { have[x.id] = 1; });
+                (list || []).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.src.push(x); } });
+                if (g.src.length === n0) return;
+                var cur = g.items[g.i], plain = !g.f.kind && !g.f.year && !g.f.k4 && !g.f.top;
+                if (plain) { g.items = g.src.slice(); addCards(g); focusGrid(g.i); }
+                else refill(g, cur && cur.id);
+            });
+        }
+        var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);
+        function closeGrid() {
+            if (!grid) return;
+            if (grid.el.parentNode) grid.el.parentNode.removeChild(grid.el);
+            grid = null;
+            TV.popNav(gridScreen);
+            if (visible) paint(true);
+        }
+        function pillOk(g) {
+            var p = g.pills[g.p], cur = g.items[g.i];
+            if (p.k === "all") g.f = { top: g.f.top };
+            else if (p.k === "movie" || p.k === "series") g.f.kind = g.f.kind === p.k ? "" : p.k;
+            else if (p.k === "year") g.f.year = !g.f.year;
+            else if (p.k === "4k") g.f.k4 = !g.f.k4;
+            else if (p.k === "sort") g.f.top = !g.f.top;
+            drawPills(g);
+            refill(g, cur && cur.id);
+            if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+        }
+        var gridScreen = {
+            key: function (code) {
+                var K = TV.KEY, g = grid;
+                if (TV.isBack(code)) { closeGrid(); return; }
+                if (!g) return;
+                if (g.inPills) {
+                    if (code === K.LEFT || code === K.RIGHT) {
+                        var q = g.p + (code === K.LEFT ? -1 : 1);
+                        if (q < 0 || q >= g.pills.length) { TV.sound.edge(); return; }
+                        g.p = q; TV.sound.tick(); drawPills(g); return;
+                    }
+                    if (code === K.DOWN) { if (!g.cards.length) { TV.sound.edge(); return; } g.inPills = false; TV.sound.tick(); drawPills(g); focusGrid(g.i); return; }
+                    if (code === K.UP) TV.sound.edge();
+                    return;
+                }
+                var d = code === K.LEFT ? -1 : code === K.RIGHT ? 1 : code === K.UP ? -7 : code === K.DOWN ? 7 : 0;
+                if (!d) return;
+                if (code === K.UP && g.i < 7) { g.inPills = true; TV.sound.tick(); if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused"); drawPills(g); return; }
+                var n = g.i + d;
+                if (code === K.DOWN && n >= g.cards.length && Math.floor(g.i / 7) < Math.floor((g.cards.length - 1) / 7)) n = g.cards.length - 1;
+                if (n < 0 || n >= g.cards.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / 7) !== Math.floor(g.i / 7))) { TV.sound.edge(); return; }
+                TV.sound.tick();
+                focusGrid(n);
+            },
+            ok: function () {
+                var g = grid;
+                if (!g) return;
+                if (g.inPills) { pillOk(g); return; }
+                var it = g.items[g.i];
+                if (it) TV.detail.open(it);
+            },
+            longOk: function () { var g = grid, it = g && !g.inPills && g.items[g.i]; if (it) TV.titleMenu(it, function () {}, {}); }
+        };
+
+        /* ---------- redrawn when the data changes ---------- */
+        var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
+        D.onChange(changed);
+        /* New titles found (or gone) are drawn also while you browse the rows: each row keeps the title under its focus,
+           and the rows are drawn again only once you have not pressed a key for 2.5 s */
+        var lastKey = 0;
+        var settle = TV.debounce(function () {
+            if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
+            if (zone >= 0 && TV.shell.focusOn() === "view" && Date.now() - lastKey < 2500) { settle(); return; }
+            render();
+        }, 3000);
+        return {
+            changed: changed,
+            probed: function () { dirty = true; settle(); gridSoon(); },
+            show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
+            hide: function () { closeGrid(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
+            enter: function () { paint(true); },
+            blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
+            key: function (code) {
+                var K = TV.KEY;
+                lastKey = Date.now();
+                if (!strips.length && !heroNav) return false;
+                if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
+                if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }
+                if (code === K.LEFT || code === K.RIGHT) {
+                    var d = code === K.LEFT ? -1 : 1;
+                    if (zone === -1) { if (heroNav) heroNav.move(d < 0 ? "left" : "right"); return true; }
+                    if (!strips[zone].move(d)) TV.sound.edge();
+                    return true;
+                }
+                return false;
+            },
+            ok: function () { if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
+            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll; },
+            longOk: function () {
+                var it = strips[zone] && strips[zone].current();
+                if (it && !it.seeAll) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
+            },
+            refresh: function () { if (cfg.refresh) cfg.refresh(changed); }
+        };
+    };
+})(window);
