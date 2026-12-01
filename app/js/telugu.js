@@ -39,6 +39,16 @@
           q: function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + today() + NOT_SHOWS; } },
         { key: "ps", kind: "series", title: "Popular Telugu Series", path: "/discover/tv",
           q: function () { return "sort_by=popularity.desc&vote_count.gte=2" + NOT_SHOWS; } },
+        // Just Out on OTT: Telugu films out to watch at home in the last 45 days (TMDB's digital release), the most watched first
+        { key: "jo", kind: "movies", title: "Just Out on OTT", path: "/discover/movie",
+          q: function () { return "sort_by=popularity.desc&with_release_type=4&release_date.gte=" + today(45) + "&release_date.lte=" + today(); } },
+        // South hits in Telugu: Tamil, Malayalam and Kannada films of the last 4 months, shown when your addons have them in Telugu
+        { key: "st_ta", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "ta", te: true,
+          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(120) + "&primary_release_date.lte=" + today() + "&vote_count.gte=3"; } },
+        { key: "st_ml", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "ml", te: true,
+          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(120) + "&primary_release_date.lte=" + today() + "&vote_count.gte=3"; } },
+        { key: "st_kn", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "kn", te: true,
+          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(120) + "&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
         { key: "lh", kind: "movies", title: "Latest Hindi Movies", path: "/discover/movie", lang: "hi",
           q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } }
     ];
@@ -165,12 +175,12 @@
 
     /* ---------- the cards ---------- */
     /* A title your playlist misses: a Stremio title (the same shape as js/data.js virtualOf), played from your addons */
-    function virtual(kind, r) {
+    function virtual(kind, r, te) {
         var a = TV.stremio && TV.stremio.account(), type = kind === "series" ? "series" : "movie";
         if (!a || !r || !r.id) return null;
         var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, released: r.d || "", cat: a.id + ":tmdb", added: 0,
                   poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "", plot: r.ov || "", rating: 0,
-                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isTeluguTmdb: (r.l || "te") === "te", tLang: r.l || "", wVote: r.v || 0, noIptvSource: true,
+                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isTeluguTmdb: te === undefined ? (r.l || "te") === "te" : !!te, tLang: r.l || "", wVote: r.v || 0, noIptvSource: true,
                   id: a.id + (type === "series" ? "|st" : "|mt") + r.id };
         if (type === "series") x.seriesId = "tmdb:" + r.id;
         else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }
@@ -195,7 +205,7 @@
             hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
-                var x = mine[r.id], te = (r.l || f.lang || "te") === "te";   // a Hindi title keeps its Hindi sound and streams
+                var x = mine[r.id], te = f.te || (r.l || f.lang || "te") === "te";   // a Hindi title keeps its Hindi sound and streams
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
                 if (!x) {
                     // a Stremio title only once your addons are known to have a Full HD / 4K stream for it (asked in the
@@ -206,7 +216,7 @@
                     if (known !== true) return;
                     if (te) S2.imdbOf(type, r.id).then(markTe);   // known by now: no question to TMDB
                 }
-                x = x || virtual(f.kind, r);
+                x = x || virtual(f.kind, r, te);
                 if (x && !used[x.id]) { used[x.id] = 1; out.push(x); }
             });
             return out;
@@ -450,10 +460,12 @@
     /* ---------- the rows: their lists (See All: the whole list, more pages asked of TMDB near its end) ---------- */
     var ROW_MAX = 45, NAMES = { te: "Telugu", hi: "Hindi", ta: "Tamil", kn: "Kannada", ml: "Malayalam" };
     var ROWDEFS = [
+        { title: "Just Out on OTT", kind: "movies", feeds: ["jo"], hero: 2 },
         { title: "Latest Telugu Movies", kind: "movies", feeds: ["lm", "ln"], iptv: "movies", hero: 5 },
         { title: "Latest Telugu Series", kind: "series", feeds: ["ls"], hero: 3 },
         { title: "Latest Telugu Series on IPTV", kind: "series", feeds: [], iptv: "series" },
         { title: "Latest Hindi Movies", kind: "movies", feeds: ["lh"], iptv: "movies", lang: "hi" },
+        { title: "South Hits in Telugu", kind: "movies", feeds: ["st_ta", "st_ml", "st_kn"], needTe: true },
         { title: "Popular Telugu Movies", kind: "movies", feeds: ["pm"] },
         { title: "Popular Telugu Series", kind: "series", feeds: ["ps"] }
     ];
@@ -461,7 +473,12 @@
     FEEDS.forEach(function (f) { byKey[f.key] = f; });
     function rowItems(def, by) {
         var seen = {}, tmdb = [];
-        def.feeds.forEach(function (k) { (by[k] || []).forEach(function (x) { if (!seen[x.id]) { seen[x.id] = 1; tmdb.push(x); } }); });
+        // several lists in turn (one Tamil, one Malayalam, one Kannada…), each title once
+        var ls = def.feeds.map(function (k) { return by[k] || []; }), most = 0;
+        ls.forEach(function (l) { most = Math.max(most, l.length); });
+        for (var i = 0; i < most; i++) ls.forEach(function (l) { var x = l[i]; if (x && !seen[x.id]) { seen[x.id] = 1; tmdb.push(x); } });
+        // South Hits in Telugu: only the ones your addons have with Telugu sound
+        if (def.needTe) tmdb = tmdb.filter(function (x) { return x.virtual && x._ref && /\bTEL\b/.test((TV.stremio && TV.stremio.langsOf && TV.stremio.langsOf("movie", x._ref.id)) || ""); });
         if (def.iptv === "series") return iptvRow("series");
         return def.iptv ? mergeLatest(iptvRow("movies", def.lang), tmdb, 2000) : tmdb;
     }
@@ -496,7 +513,8 @@
                     ];
                     ROWDEFS.forEach(function (d) {
                         var all = rowItems(d, by);
-                        rows.push({ title: d.title, sub: d.kind === "series" ? T("Series") : T("Movies"), hero: d.hero, items: all.slice(0, ROW_MAX), all: all, def: d.feeds.length ? d : null });
+                        rows.push({ title: d.title, sub: d.kind === "series" ? T("Series") : T("Movies"), hero: d.hero, items: all.slice(0, ROW_MAX), all: all, def: d.feeds.length ? d : null,
+                                    listed: d.feeds.length ? d.feeds.reduce(function (n, k) { return n + (lists[k] || []).length; }, 0) : undefined });
                     });
                     var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
                     return { rows: rows, empty: !key() ? "Add your TMDB key in Settings to see Telugu movies and series." :

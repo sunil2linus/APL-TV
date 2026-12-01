@@ -132,7 +132,7 @@
             var s = new TV.Strip({
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
                 make: function (it) { return it.seeAll ? seeAllCard(it) : row.make ? row.make(it) : TV.card.poster(it); },
-                onFocus: function (i, it) { if (it.seeAll) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
+                onFocus: function (i, it) { if (it.seeAll || it.diag) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
             });
             s._title = row.title;
             strips.push(s);
@@ -165,6 +165,9 @@
             heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = "0";
             drawHero(featured[heroIndex]);
             rows.forEach(addRow);
+            lastRows = rows;
+            // last: VOD Diagnostics (what is being checked, what was left out and why; check everything again)
+            addRow({ title: "Tools", kind: "wide", items: [{ diag: true, id: "vod-diag", title: "VOD Diagnostics" }], make: diagCard });
             if (zone >= strips.length) zone = strips.length - 1;
             if (!featured.length && zone === -1) zone = 0;
             rotate();
@@ -208,7 +211,7 @@
             if (info) {
                 info.style.display = inRows && visible ? "" : "none";
                 var cur = inRows && strips[zone].current();
-                if (cur && !cur.seeAll) showInfo(cur.item || cur);
+                if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
             if (!inRows) { page.style.transform = "translateY(0)"; return; }
             page.style.transform = "translateY(" + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px)";
@@ -223,6 +226,7 @@
         }
         function activate(it) {
             if (!it) return;
+            if (it.diag) { openDiag(); return; }
             if (it.seeAll) { openGrid(it); return; }
             if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
             if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
@@ -393,6 +397,60 @@
             longOk: function () { var g = grid, it = g && !g.inPills && g.items[g.i]; if (it) TV.titleMenu(it, function () {}, {}); }
         };
 
+        /* ---------- VOD Diagnostics ----------
+           The checks at your addons (under way, found, not found, no IMDb id, failed: asked again in 10 minutes), each
+           row's titles shown against the ones TMDB listed, and OK: everything checked and asked of TMDB again. */
+        var lastRows = [], diag = null;
+        function diagCard() {
+            var c = el("div", "card card--wide");
+            c.innerHTML = "<div class='card__art' style='display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);border-radius:14px'>" +
+                "<div style='font-size:32px;font-weight:700'>VOD Diagnostics</div><div style='font-size:22px;opacity:0.7;margin-top:10px'>What is checked, what is left out</div></div>";
+            return c;
+        }
+        function drawDiag() {
+            if (!diag) return;
+            var S2 = TV.stremio, st = S2 && S2.hasStats ? S2.hasStats() : null, h = [];
+            h.push("<div style='font-size:44px;font-weight:700;margin-bottom:24px'>VOD Diagnostics</div>");
+            if (!S2 || !S2.account()) h.push("<div style='font-size:26px;margin-bottom:18px'>No Stremio account linked: only your playlist's copies show.</div>");
+            if (st) {
+                h.push("<div style='font-size:26px;line-height:1.6'>Checks at your addons: <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting</div>");
+                h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:22px'>Known: <b>" + st.yes + "</b> play in Full HD / 4K · <b>" + st.no + "</b> no good stream · <b>" +
+                    st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer (asked again in 10 min)</div>");
+            }
+            h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / titles TMDB listed</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
+            lastRows.forEach(function (r) { if (r.listed !== undefined) h.push("<div>" + esc(r.title) + ": <b>" + (r.all || r.items || []).length + "</b> / " + r.listed + "</div>"); });
+            h.push("</div><div style='margin-top:30px;display:inline-block;padding:14px 34px;border-radius:40px;background:#fff;color:#000;font-size:26px;font-weight:700'>OK: check everything again</div>" +
+                "<span style='margin-left:24px;font-size:22px;color:rgba(255,255,255,0.6)'>Back: close</span>");
+            diag.el.innerHTML = h.join("");
+        }
+        function openDiag() {
+            diag = { el: el("div", "wdiag") };
+            diag.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;box-sizing:border-box;padding:70px 96px;z-index:21;background:#06070b;color:#fff;overflow:hidden;";
+            root.appendChild(diag.el);
+            drawDiag();
+            diag.timer = setInterval(drawDiag, 2000);
+            TV.pushNav(diagScreen);
+        }
+        function closeDiag() {
+            if (!diag) return;
+            clearInterval(diag.timer);
+            if (diag.el.parentNode) diag.el.parentNode.removeChild(diag.el);
+            diag = null;
+            TV.popNav(diagScreen);
+            if (visible) paint(true);
+        }
+        var diagScreen = {
+            key: function (code) { if (TV.isBack(code)) closeDiag(); },
+            ok: function () {
+                if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                if (cfg.refresh) cfg.refresh(changed);
+                dirty = true;
+                TV.toast("Checking every title again");
+                closeDiag();
+                render();
+            }
+        };
+
         /* ---------- redrawn when the data changes ---------- */
         var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
         D.onChange(changed);
@@ -408,7 +466,7 @@
             changed: changed,
             probed: function () { dirty = true; settle(); gridSoon(); },
             show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
-            hide: function () { closeGrid(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
+            hide: function () { closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
@@ -426,10 +484,10 @@
                 return false;
             },
             ok: function () { if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
-            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll; },
+            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag; },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();
-                if (it && !it.seeAll) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
+                if (it && !it.seeAll && !it.diag) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
             },
             refresh: function () { if (cfg.refresh) cfg.refresh(changed); }
         };
