@@ -172,6 +172,12 @@
             if (!featured.length && zone === -1) zone = 0;
             rotate();
         }
+        var lastSig = "";
+        function rowSig(rows) {
+            return (rows || []).map(function (r) {
+                return r.title + ":" + (r.items || []).map(function (x) { return x.id || (x.item && x.item.id) || ""; }).join(",");
+            }).join("|");
+        }
         function render() {
             dirty = false;
             if (!page) build();
@@ -179,6 +185,10 @@
             if (cfg.start) cfg.start();
             cfg.data().then(function (d) {
                 if (mine !== token) return;
+                lastRows = d.rows || [];
+                var sig = rowSig(d.rows);
+                if (sig === lastSig && strips.length) return;
+                lastSig = sig;
                 var z = zone, keep = where();
                 draw(d);
                 zone = Math.min(z, strips.length - 1);
@@ -453,15 +463,21 @@
 
         /* ---------- redrawn when the data changes ---------- */
         var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
-        D.onChange(changed);
-        /* New titles found (or gone) are drawn also while you browse the rows: each row keeps the title under its focus,
-           and the rows are drawn again only once you have not pressed a key for 2.5 s */
+        // ignore data.js's own Home-tab list rebuilds ("genre", "trend", "top", "virtual") triggered every 5 s by stremio.js onHas:
+        // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
+        var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
+        D.onChange(function (what) { if (!SKIP_EVT[what]) changed(); });
+        /* New titles found (or gone): redraw promptly when on the Hero, or only after a calm 15 s pause while browsing rows
+           so posters finish loading and the focused card never flickers during background probing */
         var lastKey = 0;
         var settle = TV.debounce(function () {
             if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
-            if (zone >= 0 && TV.shell.focusOn() === "view" && Date.now() - lastKey < 2500) { settle(); return; }
+            var browsing = zone >= 0 && TV.shell.focusOn() === "view";
+            if (browsing && Date.now() - lastKey < 8000) { settle(); return; }
+            var st = TV.stremio && TV.stremio.hasStats ? TV.stremio.hasStats() : null;
+            if (browsing && st && (st.running || st.queue) && strips.length) { settle(); return; }
             render();
-        }, 3000);
+        }, 4000);
         return {
             changed: changed,
             probed: function () { dirty = true; settle(); gridSoon(); },
