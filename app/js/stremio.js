@@ -253,6 +253,19 @@
     }
     function badgeRank(b) { return !b ? 0 : (/^4K/.test(b) ? 40 : /^1440p/.test(b) ? 30 : /^1080p/.test(b) ? 20 : /^720p/.test(b) ? 10 : 5) + (/DV/.test(b) ? 2 : /HDR/.test(b) ? 1 : 0); }
     function badge(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[3] || ""; }
+    /* fork: the languages of a title's good streams ("TEL,TAM"), "" when not known */
+    function langsOf(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[4] || ""; }
+    /* fork: VOD Diagnostics: the checks kept and under way; clearHas(): all asked again */
+    function hasStats() {
+        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length, running: hasRunning }, now = Date.now();
+        Object.keys(has).forEach(function (k) {
+            var e = has[k];
+            if (now - e[1] > (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO)) return;
+            if (e[0]) o.yes++; else if (e[2] === 1) o.failed++; else if (e[2] === 2) o.noImdb++; else o.no++;
+        });
+        return o;
+    }
+    function clearHas() { has = {}; TV.save("stremioHas", has); told(); }
     /* true / false when known lately, null when not asked yet */
     /* fork: a title js/world.js lets play in 720p (Indonesian): its answer kept apart from the Full HD / 4K one */
     function low(type, tmdbId, imdb) { return !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
@@ -261,7 +274,7 @@
     function hasK(type, tmdbId) { return hk(type, tmdbId) + (low(type, tmdbId) ? "~720" : ""); }
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
-        if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : e[2] ? HAS_RETRY : HAS_NO)) return null;
+        if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO)) return null;
         return !!e[0];
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
@@ -269,7 +282,7 @@
         var a = account();
         if (!a) return Promise.resolve(false);
         return engine(false).then(function () { return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
-            if (!imdb) return false;
+            if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, list = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); }), i = 0;
             function next() {
                 if (i >= list.length) return Promise.resolve(false);
@@ -282,16 +295,18 @@
                         if (!linkOf(a, st) || !goodQ(x, ok720)) return;
                         ok = true;
                         var b = badgeOf(textOf(x));
+                        languagesOf(textOf(x)).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
                         if (badgeRank(b) > badgeRank(best)) best = b;
                     });
                     return ok || next();
                 }, function () { failed = true; return next(); });
             }
-            var failed = false, best = "";   // fork: an addon that did not answer: a "no" kept 10 minutes only
-            return next().then(function (v) { return { v: v, failed: failed, best: best }; });
+            var failed = false, best = "", langs = [];   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            return next().then(function (v) { return { v: v, failed: failed, best: best, langs: langs.join(",") }; });
         }).then(function (r) {
             var v = r === false ? false : r.v;
-            has[hasK(type, tmdbId)] = v ? [1, Date.now(), 0, r.best || ""] : [0, Date.now(), r && r.failed ? 1 : 0]; keepSoon(); return v;
+            // fork: [1, when, 0, best quality, its streams' languages] / [0, when, 1 failed | 2 no IMDb id | 0]
+            has[hasK(type, tmdbId)] = v ? [1, Date.now(), 0, r.best || "", r.langs || ""] : [0, Date.now(), r && r.failed ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return v;
         }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return false; });
     }
     function pumpHas() {
@@ -735,5 +750,5 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
-                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

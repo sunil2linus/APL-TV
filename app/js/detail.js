@@ -587,7 +587,11 @@
     /* ---------- playing ---------- */
     function play(it, start) {
         var title = (meta && meta.title) || it.title || it.name;
-        TV.osd.vod({ url: playUrl(it), item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0,
+        var url = playUrl(it), alts = null;
+        // fork: your playlist's copy that does not play: your addons' copy (Stremio, TorBox) tried at once
+        if (it.kind === "movie" && it._sUrl && url !== it._sUrl && it._streams && it._streams.length) alts = [{ url: it._sUrl }];
+        TV.osd.vod({ url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts,
+                     onAlt: alts ? function () { TV.toast("Playlist copy failed · playing from your Stremio addons"); } : null,
                      onClose: function () { if (isOpen) draw(); } });
     }
     function playEp(ep, start, via) {

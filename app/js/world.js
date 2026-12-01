@@ -102,6 +102,18 @@
         feed("topm_" + l, "movies", l, function () { return "sort_by=vote_average.desc&vote_count.gte=" + L.topM + recent("movies") + homeOut(l) + NOT_KIDS + (L.horror ? only(l, "movies") : "&with_genres=53%7C27%7C878%7C28"); }, 1);
         feed("tops_" + l, "series", l, function () { return "sort_by=vote_average.desc&vote_count.gte=" + L.topS + recent("series") + NOT_KIDS + (L.horror ? only(l, "series") : "&with_genres=80%7C9648%7C10765%7C10759"); }, 1);
     });
+    /* Just Out at Home: English films out to watch at home in the last 30 days (digital or disc), the most watched first:
+       the cinema hits that just came out in Full HD / 4K */
+    feed("jo_en", "movies", "en", function () { return "sort_by=popularity.desc&with_release_type=4%7C5&release_date.gte=" + day(30) + "&release_date.lte=" + day() + "&primary_release_date.gte=" + day(400) + "&with_runtime.gte=60&vote_count.gte=5" + NOT_KIDS; }, 2);
+    /* For a weeknight: thrillers and horror of 100 minutes or less (English, Korean; Indonesian horror) */
+    ["en", "ko", "id"].forEach(function (l) {
+        var L = LANGS[l];
+        feed("sh_" + l, "movies", l, function () { return "sort_by=popularity.desc&vote_count.gte=" + L.genreVotes + "&with_runtime.lte=100" + recent("movies") + homeOut(l) + NOT_KIDS + (L.horror ? only(l, "movies") : "&with_genres=53%7C27"); }, l === "en" ? 2 : 1);
+    });
+    /* Asian Horror: Korean, Indonesian, Thai and Japanese horror films (folk horror, possessions…), in their own sound */
+    ["ko", "id", "th", "ja"].forEach(function (l) {
+        feed("ah_" + l, "movies", l, function () { return "sort_by=popularity.desc&with_genres=27&vote_count.gte=" + (l === "id" ? 2 : 10) + recent("movies") + homeOut(l) + NOT_KIDS; }, 1);
+    });
     var byKey = {};
     FEEDS.forEach(function (f) { byKey[f.key] = f; });
     var REFS = {};   // "m123" / "s123" -> its TMDB result (for js/stremio.js imdbFallback)
@@ -109,6 +121,7 @@
     /* ---------- the rows: their lists, mixed in turn (one English, one Korean, one Indonesian…) ---------- */
     function gk(g, kind) { return ["en", "ko", "id"].map(function (l) { return "g" + g.key + kind + "_" + l; }).filter(function (k) { return byKey[k]; }); }
     var ROWS = [
+        { title: "Just Out at Home", feeds: ["jo_en"], kind: "movies", hero: 2 },
         { title: "Latest English Movies", feeds: ["lm_en"], kind: "movies", hero: 3 },
         { title: "Latest Korean Movies", feeds: ["lm_ko", "ln_ko"], kind: "movies", iptv: "movies", hero: 2, byDate: true },
         { title: "Latest Indonesian Horror", feeds: ["lm_id", "ln_id", "ls_id"], kind: "mixed", hero: 1, byDate: true },
@@ -122,6 +135,8 @@
         { title: "K-Dramas on IPTV", feeds: [], kind: "series", iptv: "series" }
     ];
     GENRES.forEach(function (g) { ROWS.push({ title: g.title, feeds: gk(g, "m").concat(gk(g, "s")), kind: gk(g, "s").length ? "mixed" : "movies" }); });
+    ROWS.push({ title: "Under 100 Minutes: Thrillers & Horror", feeds: ["sh_en", "sh_ko", "sh_id"], kind: "movies" });
+    ROWS.push({ title: "Asian Horror", feeds: ["ah_ko", "ah_id", "ah_th", "ah_ja"], kind: "movies" });
     ROWS.push({ title: "Top Rated Movies", feeds: ["topm_en", "topm_ko", "topm_id"], kind: "movies" });
     ROWS.push({ title: "Top Rated Series", feeds: ["tops_en", "tops_ko", "tops_id"], kind: "series" });
     // the lists in the rows' order: their titles are checked at your addons in that order (the top rows fill first)
@@ -135,7 +150,7 @@
     var lists = {}, loading = {}, view = null, probed = function () {};
 
     /* ---------- the sound: a Korean or Indonesian title starts in its own language (js/osd.js) ---------- */
-    var SOUND = {}, OWN = { ko: 1, id: 1 };   // item id -> "ko" / "id"
+    var SOUND = {}, OWN = { ko: 1, id: 1, th: 1, ja: 1 }, OTHER = { th: "Thai", ja: "Japanese" };   // item id -> "ko" / "id"
     TV.teluguAudio = function (item) { return item ? SOUND[item.id] || (OWN[item.wLang] ? item.wLang : "") : ""; };
     TV.teluguMark = function (it, m) {   // from the title's page (js/detail.js)
         if (it && m && OWN[m.olang]) SOUND[it.id] = m.olang;
@@ -149,7 +164,7 @@
     /* ---------- a title TMDB has no IMDb id for (often a small Indonesian or Korean film) ----------
        Your addons find streams by IMDb id: the title is looked up by name in Stremio's Cinemeta (its English name,
        then its original one), the same year (one off allowed) */
-    var COUNTRY = { ko: /korea/i, id: /indonesia/i, en: /\b(united states|usa|united kingdom|uk|canada|australia|ireland|new zealand)\b/i };
+    var COUNTRY = { ko: /korea/i, id: /indonesia/i, th: /thailand/i, ja: /japan/i, en: /\b(united states|usa|united kingdom|uk|canada|australia|ireland|new zealand)\b/i };
     if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
         var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
         if (!r) return Promise.resolve("");
@@ -495,7 +510,7 @@
     function makeView() {
         var v = TV.vodView({
             id: ID,
-            lang: function (it) { var l = it.wLang || SOUND[it.id]; return l && LANGS[l] ? LANGS[l].name : ""; },
+            lang: function (it) { var l = it.wLang || SOUND[it.id]; return l && LANGS[l] ? LANGS[l].name : OTHER[l] || ""; },
             kicker: function (it) { return it.wLang && LANGS[it.wLang] ? LANGS[it.wLang].name : "VOD"; },
             start: function () { loadAll(v.changed); loadRec(v.changed); },
             data: function () {
@@ -517,7 +532,8 @@
                     if (rec.becauseOf) rows.push({ title: "Because You Watched " + rec.becauseOf, items: rec.because, sub: "More like it" });
                     ROWS.forEach(function (r) {
                         var all = rowItems(r, by);
-                        rows.push({ title: r.title, sub: sub(r.kind), hero: r.hero, items: all.slice(0, ROW_MAX), all: all, def: r.feeds.length ? r : null });
+                        rows.push({ title: r.title, sub: sub(r.kind), hero: r.hero, items: all.slice(0, ROW_MAX), all: all, def: r.feeds.length ? r : null,
+                            listed: r.feeds.length ? r.feeds.reduce(function (n, k) { return n + (lists[k] || []).length; }, 0) : undefined });
                     });
                     var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
                     return { rows: rows, empty: !key() ? "Add your TMDB key in Settings to see English, Korean and Indonesian horror movies and series." :
