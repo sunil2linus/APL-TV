@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.22",
+ "version": "1.4.17.23",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "APL TV World: See All shows the selected title's plot above the grid.",
+ "notes": "APL TV World: rows only list titles known to play (they grow as they are found, never shrink); no movies still in cinemas (camera copies); camera copies named HDCAMRip, HDTSRip… now caught too.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
