@@ -465,6 +465,10 @@
         function showInfo(it) {
             if (!info || !it || it === infoOf) return;
             infoOf = it;
+            fillInfo(info, it, function () { return infoOf === it; });
+        }
+        /* box: the name, year, rating, language and plot of it (the plot asked of TMDB when the card has none) */
+        function fillInfo(box, it, still) {
             var bits = [];
             if (it.year) bits.push(String(it.year));
             var vote = it.wVote || it.rating || 0;
@@ -472,13 +476,13 @@
             var lang = it.wLang || SOUND[it.id];
             if (lang && LANGS[lang]) bits.push(LANGS[lang].name);
             bits.push(it.kind === "series" ? "Series" : "Movie");
-            info.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
+            box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
                 "<div style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:12px'>" + esc(bits.join("  \u00b7  ")) + "</div>" +
                 "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden'>" + esc(it.plot || "") + "</div>";
             if (!it.plot && TV.meta && TV.meta.enabled()) {
                 TV.meta.lookup(it).then(function (m) {
-                    if (infoOf !== it || !m || !m.overview) return;
-                    var p = info.querySelector(".wfocus__plot");
+                    if (!still() || !m || !m.overview) return;
+                    var p = box.querySelector(".wfocus__plot");
                     if (p) p.textContent = m.overview;
                 });
             }
@@ -644,9 +648,14 @@
             var g = grid = { row: row, items: row.all.slice(), cards: [], i: 0, step: 0, done: !row.def || !row.def.feeds.length };
             g.el = el("div", "wgrid");
             g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
-            g.el.appendChild(el("div", "", "<div style='position:absolute;left:96px;top:96px;font-size:60px;font-weight:700;letter-spacing:-1px'>" + esc(row.title) + "</div>" +
-                "<div class='wgrid__n' style='position:absolute;left:96px;top:176px;font-size:24px;color:rgba(255,255,255,0.6)'></div>"));
+            g.el.appendChild(el("div", "", "<div style='position:absolute;left:96px;top:40px;font-size:30px;font-weight:700;color:rgba(255,255,255,0.7)'>" + esc(row.title) +
+                " <span class='wgrid__n' style='font-size:22px;font-weight:500;color:rgba(255,255,255,0.5);margin-left:14px'></span></div>"));
+            // the focused title, described above the grid (as in the rows)
+            g.info = el("div", "wgrid__info");
+            g.info.style.cssText = "position:absolute;left:96px;top:92px;width:1320px;height:250px;overflow:hidden;";
+            g.el.appendChild(g.info);
             var box = el("div", "vod__grid");
+            box.style.top = "350px";
             g.inner = el("div", "vod__gridin");
             box.appendChild(g.inner); g.el.appendChild(box);
             root.appendChild(g.el);
@@ -668,7 +677,9 @@
             g.cards[i].classList.add("is-focused");
             if (!g.step && g.cards.length > 7) g.step = g.cards[7].offsetTop - g.cards[0].offsetTop;
             var line = Math.floor(i / 7), step = g.step || 440;
-            g.inner.style.transform = "translateY(" + (-Math.max(0, (line - 1) * step)) + "px)";
+            g.inner.style.transform = "translateY(" + (-line * step) + "px)";   // the focused line at the top, under its description
+            var it = g.items[i];
+            if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
             for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
             // near the end: the next page of the row's lists
             if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
