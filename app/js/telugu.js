@@ -24,15 +24,18 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";
-    var CACHE = "telugu_cache_v3_", TTL = 6 * 3600 * 1000, PAGES = 2;
+    var CACHE = "telugu_cache_v4_", TTL = 6 * 3600 * 1000, PAGES = 2;
     // texts of this tab: English only (the interface's translated texts are reused where they exist)
     var NOT_SHOWS = "&without_genres=10763%2C10764%2C10767";   // series: no news, reality or talk shows
     var FEEDS = [
-        { key: "lm", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie",
+        { key: "lm", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie", pages: 4,
           q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today(); } },
         // the newest ones TMDB has no length for yet (the 60 minutes rule leaves them out)
         { key: "ln", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie", anyLength: true, pages: 1,
           q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&primary_release_date.gte=" + today(120); } },
+        // a second newest-first Telugu list with 2+ votes reaches past unstreamed local releases into OTT hits
+        { key: "lmp", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie", pages: 4,
+          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
         { key: "pm", kind: "movies", title: "Popular Telugu Movies", path: "/discover/movie",
           q: function () { return "sort_by=popularity.desc&vote_count.gte=5"; } },
         { key: "ls", kind: "series", title: "Latest Telugu Series", path: "/discover/tv",
@@ -42,14 +45,14 @@
         // Just Out on OTT: Telugu films out to watch at home in the last 45 days (TMDB's digital release), the most watched first
         { key: "jo", kind: "movies", title: "Just Out on OTT", path: "/discover/movie",
           q: function () { return "sort_by=popularity.desc&with_release_type=4&release_date.gte=" + today(45) + "&release_date.lte=" + today(); } },
-        // South hits in Telugu: Tamil, Malayalam and Kannada films of the last 4 months, shown when your addons have them in Telugu
-        { key: "st_ta", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "ta", te: true,
-          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(120) + "&primary_release_date.lte=" + today() + "&vote_count.gte=3"; } },
-        { key: "st_ml", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "ml", te: true,
-          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(120) + "&primary_release_date.lte=" + today() + "&vote_count.gte=3"; } },
-        { key: "st_kn", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "kn", te: true,
-          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(120) + "&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
-        { key: "lh", kind: "movies", title: "Latest Hindi Movies", path: "/discover/movie", lang: "hi",
+        // South hits in Telugu: Tamil, Malayalam and Kannada films of the last year, shown when your addons have them in Telugu
+        { key: "st_ta", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "ta", te: true, pages: 3,
+          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(365) + "&primary_release_date.lte=" + today() + "&vote_count.gte=3"; } },
+        { key: "st_ml", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "ml", te: true, pages: 3,
+          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(365) + "&primary_release_date.lte=" + today() + "&vote_count.gte=3"; } },
+        { key: "st_kn", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "kn", te: true, pages: 3,
+          q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(365) + "&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
+        { key: "lh", kind: "movies", title: "Latest Hindi Movies", path: "/discover/movie", lang: "hi", pages: 4,
           q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } }
     ];
     var lists = {}, loading = {}, view = null, probed = function () {};
@@ -126,7 +129,7 @@
         })).then(function (r) {
             if (r[0] === null) throw new Error("TMDB did not answer");
             var seen = {}, out = [];
-            r.forEach(function (l) { (l || []).forEach(function (x) { if (x && x.id && !seen[x.id]) { seen[x.id] = 1; out.push(ref(x)); } }); });
+            r.forEach(function (l) { (l || []).forEach(function (x) { if (x && x.id && !seen[x.id] && (x.poster_path || x.backdrop_path)) { seen[x.id] = 1; out.push(ref(x)); } }); });
             return out;
         });
     }
@@ -141,7 +144,7 @@
             return TV.fetchJSON(feedUrl(f) + "&page=" + n, { timeout: 15000, noProxy: true }).then(function (j) {
                 var res = (j && j.results) || [], have = {}, add = 0;
                 (lists[k] || []).forEach(function (x) { have[x.id] = 1; });
-                res.forEach(function (x) { if (x && x.id && !have[x.id]) { have[x.id] = 1; (lists[k] = lists[k] || []).push(ref(x)); add++; } });
+                res.forEach(function (x) { if (x && x.id && !have[x.id] && (x.poster_path || x.backdrop_path)) { have[x.id] = 1; (lists[k] = lists[k] || []).push(ref(x)); add++; } });
                 morePage[k] = n < ((j && j.total_pages) || 0) ? n : -1;
                 return add > 0;
             }, function () { return false; });
@@ -305,8 +308,7 @@
         (c.name ? TV.meta.lookup(c) : Promise.resolve(null)).then(null, function () { return null; }).then(function (m) {
             olBusy--;
             // not found: asked again next time the app starts (never kept as known)
-            if (m && m.olang) { olStore()[olKey(x)] = m.olang; keepOl(); }
-            if (m && m.olang && m.olang !== "te") probed();
+            if (m && m.olang) { olStore()[olKey(x)] = m.olang; keepOl(); probed(); }
             pumpOl();
         });
     }
@@ -461,7 +463,7 @@
     var ROW_MAX = 45, NAMES = { te: "Telugu", hi: "Hindi", ta: "Tamil", kn: "Kannada", ml: "Malayalam" };
     var ROWDEFS = [
         { title: "Just Out on OTT", kind: "movies", feeds: ["jo"], hero: 2 },
-        { title: "Latest Telugu Movies", kind: "movies", feeds: ["lm", "ln"], iptv: "movies", hero: 5 },
+        { title: "Latest Telugu Movies", kind: "movies", feeds: ["lm", "ln", "lmp"], iptv: "movies", hero: 5 },
         { title: "Latest Telugu Series", kind: "series", feeds: ["ls"], hero: 3 },
         { title: "Latest Telugu Series on IPTV", kind: "series", feeds: [], iptv: "series" },
         { title: "Latest Hindi Movies", kind: "movies", feeds: ["lh"], iptv: "movies", lang: "hi" },
