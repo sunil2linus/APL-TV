@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.23",
+ "version": "1.4.17.24",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "APL TV World: rows only list titles known to play (they grow as they are found, never shrink); no movies still in cinemas (camera copies); camera copies named HDCAMRip, HDTSRip… now caught too.",
+ "notes": "APL TV World: titles TMDB has no IMDb id for (many Indonesian films) are found by name, so your addons can play them; titles are checked faster, the top rows first.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

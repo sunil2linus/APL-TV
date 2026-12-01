@@ -191,7 +191,7 @@
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
-    if ((TV.load("stremioHasV", 0) || 0) < 3) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 3); }   // fork: 3: checked again with the stricter camera-copy filter
+    if ((TV.load("stremioHasV", 0) || 0) < 4) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 4); }   // fork: 4: checked again (stricter camera-copy filter, IMDb ids found by name)
     var keepSoon = TV.debounce(function () {
         var k = Object.keys(has);
         if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
@@ -206,8 +206,12 @@
         if (imdbs[k]) return Promise.resolve(imdbs[k]);
         if (!TV.meta || !TV.meta.enabled()) return Promise.resolve("");
         return TV.meta.imdbIdOf(type, tmdbId).then(function (id) {
-            if (id) { imdbs[k] = id; keepSoon(); }
+            // fork: TMDB often has no IMDb id for a small film (Indonesian ones): js/world.js finds it by name
+            if (!id && TV.stremio.imdbFallback) return TV.stremio.imdbFallback(type, tmdbId).then(null, function () { return ""; });
             return id;
+        }).then(function (id) {
+            if (id) { imdbs[k] = id; keepSoon(); }
+            return id || "";
         });
     }
     /* true / false when known lately, null when not asked yet */
@@ -237,7 +241,7 @@
         }).then(function (v) { has[hasK(type, tmdbId)] = [v ? 1 : 0, Date.now()]; keepSoon(); return v; }, function () { return false; });
     }
     function pumpHas() {
-        while (hasRunning < 2 && hasQueue.length) {
+        while (hasRunning < 4 && hasQueue.length) {
             var j = hasQueue.shift();
             hasRunning++;
             (function (j) {

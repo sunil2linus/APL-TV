@@ -99,6 +99,7 @@
     });
     var byKey = {};
     FEEDS.forEach(function (f) { byKey[f.key] = f; });
+    var REFS = {};   // "m123" / "s123" -> its TMDB result (for js/stremio.js imdbFallback)
 
     /* ---------- the rows: their lists, mixed in turn (one English, one Korean, one Indonesian…) ---------- */
     function gk(g, kind) { return ["en", "ko", "id"].map(function (l) { return "g" + g.key + kind + "_" + l; }).filter(function (k) { return byKey[k]; }); }
@@ -118,6 +119,12 @@
     GENRES.forEach(function (g) { ROWS.push({ title: g.title, feeds: gk(g, "m").concat(gk(g, "s")), kind: gk(g, "s").length ? "mixed" : "movies" }); });
     ROWS.push({ title: "Top Rated Movies", feeds: ["topm_en", "topm_ko", "topm_id"], kind: "movies" });
     ROWS.push({ title: "Top Rated Series", feeds: ["tops_en", "tops_ko", "tops_id"], kind: "series" });
+    // the lists in the rows' order: their titles are checked at your addons in that order (the top rows fill first)
+    (function () {
+        var at = {};
+        ROWS.forEach(function (r, i) { r.feeds.forEach(function (k) { if (at[k] === undefined) at[k] = i; }); });
+        FEEDS.sort(function (a, b) { return (at[a.key] === undefined ? 99 : at[a.key]) - (at[b.key] === undefined ? 99 : at[b.key]); });
+    })();
     function sub(kind) { return kind === "series" ? T("Series") : kind === "movies" ? T("Movies") : "Movies & Series"; }
 
     var lists = {}, loading = {}, view = null, probed = function () {};
@@ -133,6 +140,27 @@
        "m123" / "s123" (TMDB) when it checks a title, by IMDb id when it lists a title's streams */
     var LOW = {};
     if (TV.stremio) TV.stremio.allow720 = function (tmdbKey, imdb) { return !!((tmdbKey && LOW[tmdbKey]) || (imdb && LOW[imdb])); };
+
+    /* ---------- a title TMDB has no IMDb id for (often a small Indonesian or Korean film) ----------
+       Your addons find streams by IMDb id: the title is looked up by name in Stremio's Cinemeta (its English name,
+       then its original one), the same year (one off allowed) */
+    function fold(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\uac00-\ud7a3]+/g, ""); }
+    function cinemeta(type, name, year) {
+        if (!name) return Promise.resolve("");
+        return TV.fetchJSON("https://v3-cinemeta.strem.io/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
+            var metas = (j && j.metas) || [], want = fold(name), hit = "";
+            metas.forEach(function (m) {
+                var y = parseInt(String(m.releaseInfo || m.year || ""), 10) || 0;
+                if (!hit && /^tt\d+$/.test(m.id || "") && fold(m.name) === want && (!year || !y || Math.abs(y - year) <= 1)) hit = m.id;
+            });
+            return hit;
+        }, function () { return ""; });
+    }
+    if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
+        var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
+        if (!r) return Promise.resolve("");
+        return cinemeta(type, r.t, r.y).then(function (id) { return id || (r.o && r.o !== r.t ? cinemeta(type, r.o, r.y) : ""); });
+    };
 
     /* ---------- TMDB, four questions at a time ---------- */
     var queue = [], running = 0;
@@ -234,6 +262,7 @@
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
                 var x = mine[r.id];
+                REFS[(type === "series" ? "s" : "m") + r.id] = r;
                 if (r.l === "id" && !LOW[(type === "series" ? "s" : "m") + r.id]) { LOW[(type === "series" ? "s" : "m") + r.id] = 1; if (S2) S2.imdbOf(type, r.id).then(function (im) { if (im) LOW[im] = 1; }); }   // asked once
                 if (!x) {
                     // a Stremio title only once your addons are known to have a stream for it (asked in the background,
