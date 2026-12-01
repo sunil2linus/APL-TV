@@ -90,6 +90,11 @@ eq("badge: 4K DV", X.badgeOf("Film.2026.2160p.DV.HDR.WEB-DL"), "4K \u00b7 DV");
 eq("badge: 1080p", X.badgeOf("Film.2026.1080p.WEB-DL"), "1080p");
 eq("badge: unlabelled WEB-DL", X.badgeOf("Evil.Eye.2026.WEB-DLRip"), "WEB");
 
+// Versions label: resolution, DV/HDR/SDR, language flags, English subtitles
+eq("describe: 4K DV + Korean + EN Sub", X.describe(st("AIOStreams\n[TB\u26A1]", "Film.2026.2160p.DV.Korean.ESub.5.2 GB")).indexOf("4K \u00b7 DV \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 5.2 GB") === 0, true);
+eq("describe: 1080p SDR + EN Sub ?", X.describe(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL.2.1 GB")).indexOf("1080p \u00b7 SDR \u00b7 EN Sub ? \u00b7 2.1 GB") === 0, true);
+eq("describe: No EN Sub on Legendado", X.describe(st("Torrentio\n1080p", "Film.2026.1080p.WEBRip.Legendado")).indexOf("No EN Sub") > 0, true);
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),

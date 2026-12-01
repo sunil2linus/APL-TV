@@ -620,12 +620,33 @@
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
          ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i],
-         ["TEL", /\btel(ugu)?\b/i], ["TAM", /\b(tamil|tam)\b/i], ["HIN", /\b(hindi|hin)\b/i], ["KAN", /\bkannada\b/i], ["MAL", /\bmalayalam\b/i]   // fork: Indian languages shown in Versions
+         ["EN", /\b(english|eng)\b/i], ["KO", /\b(korean|kor)\b/i], ["ID", /\b(indonesian|indo|bahasa)\b/i], ["JA", /\b(japanese|jpn)\b/i], ["TH", /\bthai\b/i],
+         ["DE", /\b(german|deutsch)\b/i], ["IT", /\b(italian|ita)\b/i], ["PT", /\b(portuguese|dublado|pt-?br)\b/i], ["RU", /\b(russian|rus)\b/i],
+         ["TEL", /\btel(ugu)?\b/i], ["TAM", /\b(tamil|tam)\b/i], ["HIN", /\b(hindi|hin)\b/i], ["KAN", /\bkannada\b/i], ["MAL", /\bmalayalam\b/i]   // fork: Indian & Asian languages shown in Versions
         ].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
         flags(t).forEach(function (c) { if (out.indexOf(c) < 0 && !(fr && c === "FR")) out.push(c); });
         return out;
+    }
+    /* fork: flag + code for Versions menu (readable even if a TV font misses a flag glyph) */
+    var LANG_FLAGS = {
+        EN: "\uD83C\uDDFA\uD83C\uDDF8", US: "\uD83C\uDDFA\uD83C\uDDF8", GB: "\uD83C\uDDEC\uD83C\uDDE7",
+        KO: "\uD83C\uDDF0\uD83C\uDDF7", KR: "\uD83C\uDDF0\uD83C\uDDF7", ID: "\uD83C\uDDEE\uD83C\uDDE9",
+        TEL: "\uD83C\uDDEE\uD83C\uDDF3", TAM: "\uD83C\uDDEE\uD83C\uDDF3", HIN: "\uD83C\uDDEE\uD83C\uDDF3", KAN: "\uD83C\uDDEE\uD83C\uDDF3", MAL: "\uD83C\uDDEE\uD83C\uDDF3", IN: "\uD83C\uDDEE\uD83C\uDDF3",
+        JA: "\uD83C\uDDEF\uD83C\uDDF5", JP: "\uD83C\uDDEF\uD83C\uDDF5", TH: "\uD83C\uDDF9\uD83C\uDDED", CN: "\uD83C\uDDE8\uD83C\uDDF3", ZH: "\uD83C\uDDE8\uD83C\uDDF3",
+        FR: "\uD83C\uDDEB\uD83C\uDDF7", VF: "\uD83C\uDDEB\uD83C\uDDF7", VFF: "\uD83C\uDDEB\uD83C\uDDF7", VOSTFR: "\uD83C\uDDEB\uD83C\uDDF7",
+        ES: "\uD83C\uDDEA\uD83C\uDDF8", LAT: "\uD83C\uDDF2\uD83C\uDDFD", PT: "\uD83C\uDDE7\uD83C\uDDF7", BR: "\uD83C\uDDE7\uD83C\uDDF7",
+        DE: "\uD83C\uDDE9\uD83C\uDDEA", IT: "\uD83C\uDDEE\uD83C\uDDF9", PL: "\uD83C\uDDF5\uD83C\uDDF1", RU: "\uD83C\uDDF7\uD83C\uDDFA", MULTI: "\uD83C\uDF10"
+    };
+    function flagLang(c) { return LANG_FLAGS[c] ? LANG_FLAGS[c] + " " + c : c; }
+    /* fork: whether the stream's metadata says English subtitles are included */
+    function engSubOf(x, t) {
+        var subs = (x.s && x.s.subtitles) || [];
+        if (subs.some(function (s) { return /\b(en|eng|english)\b/i.test(String((s && (s.lang || s.id)) || "")); })) return "EN Sub \u2713";
+        if (/\b(e-?subs?|eng(?:lish)?[\s._-]*subs?|multi[\s._-]*subs?|msubs?|hc[\s._-]*eng|subbed)\b/i.test(t)) return "EN Sub \u2713";
+        if (/\b(vostfr|legendado|lat(?:ino)?[\s._-]*sub|sub[\s._-]*(?:esp|ita|pt|pl|rus))\b/i.test(t)) return "No EN Sub";
+        return "EN Sub ?";
     }
     function sizeOf(t) { var m = t.match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)\b/i); return m ? m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB") : ""; }
     function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
@@ -648,9 +669,11 @@
     }
     function describe(x) {
         var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(t), z = sizeOf(t);
-        if (q) bits.push(q === "2160p" ? "4K" : q);
-        if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) bits.push("DV"); else if (/\bhdr(10\+?)?\b/i.test(t)) bits.push("HDR");
-        if (l.length) bits.push(l.slice(0, 4).join(" "));
+        bits.push(q ? (q === "2160p" ? "4K" : q) : "WEB");
+        var dv = /\b(dolby ?vision|dovi|dv)\b/i.test(t), hdr = /\bhdr(10\+?)?\b/i.test(t);
+        bits.push(dv && hdr ? "DV/HDR" : dv ? "DV" : hdr ? "HDR" : "SDR");
+        if (l.length) bits.push(l.slice(0, 4).map(flagLang).join(" "));
+        bits.push(engSubOf(x, t));
         if (z) bits.push(z);
         var from = String(x.s.name || x.addon || "").replace(/\s*\n\s*/g, " ").replace(/\b(2160p|4k|uhd|1080p|720p|480p)\b/ig, "").replace(/\s{2,}/g, " ").trim();
         if (x.s.infoHash && !x.s.url) from = (from ? from + " " : "") + "(torrent)";
