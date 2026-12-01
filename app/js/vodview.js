@@ -415,7 +415,7 @@
             if (st) {
                 h.push("<div style='font-size:26px;line-height:1.6'>Checks at your addons: <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting</div>");
                 h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:22px'>Known: <b>" + st.yes + "</b> play in Full HD / 4K · <b>" + st.no + "</b> no good stream · <b>" +
-                    st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer (asked again in 10 min)</div>");
+                    st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer (retried once queue empties)</div>");
             }
             h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / titles TMDB listed</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
             lastRows.forEach(function (r) { if (r.listed !== undefined) h.push("<div>" + esc(r.title) + ": <b>" + (r.all || r.items || []).length + "</b> / " + r.listed + "</div>"); });
@@ -437,7 +437,7 @@
             if (diag.el.parentNode) diag.el.parentNode.removeChild(diag.el);
             diag = null;
             TV.popNav(diagScreen);
-            if (visible) paint(true);
+            if (visible) { if (dirty) render(); else paint(true); }
         }
         var diagScreen = {
             key: function (code) { if (TV.isBack(code)) closeDiag(); },

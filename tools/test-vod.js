@@ -19,10 +19,16 @@ var FAKE = {
     "/catalog/movie/top/search=Some%20Film.json": { metas: [{ id: "tt999", name: "Another Film", releaseInfo: "2026" }] },
     "/meta/movie/tt999.json": { meta: { id: "tt999", name: "Another Film", country: "United States", releaseInfo: "2026" } }
 };
-function fetchJSON(url) {
+function fetchJSON(url, opts, hops) {
     if (live) {
+        var n = typeof hops === "number" ? hops : 0;
         return new Promise(function (ok, ko) {
-            require("https").get(url, { headers: { "User-Agent": "apl-tv-test" } }, function (r) {
+            require("https").get(url, { headers: { "User-Agent": "Mozilla/5.0" } }, function (r) {
+                if (r.statusCode >= 300 && r.statusCode < 400 && r.headers.location && n < 5) {
+                    r.resume();
+                    fetchJSON(r.headers.location, opts, n + 1).then(ok, ko);
+                    return;
+                }
                 var b = ""; r.on("data", function (d) { b += d; }); r.on("end", function () { try { ok(JSON.parse(b)); } catch (e) { ko(e); } });
             }).on("error", ko);
         });

@@ -192,7 +192,9 @@
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
     if ((TV.load("stremioHasV", 0) || 0) < 5) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 5); }   // fork: 5: checked again (IMDb ids found by name and year, unlabelled WEB-DL, failed checks not kept)
-    var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes, not a day
+    var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
+    var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
+    function jitterNow(ttl) { return Date.now() - Math.round(Math.random() * ttl * 0.2); }   // fork: spread cache expiry so titles do not all expire in one burst
     var keepSoon = TV.debounce(function () {
         var k = Object.keys(has);
         if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
@@ -257,7 +259,7 @@
     function langsOf(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[4] || ""; }
     /* fork: VOD Diagnostics: the checks kept and under way; clearHas(): all asked again */
     function hasStats() {
-        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length, running: hasRunning }, now = Date.now();
+        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning }, now = Date.now();
         Object.keys(has).forEach(function (k) {
             var e = has[k];
             if (now - e[1] > (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO)) return;
@@ -265,7 +267,7 @@
         });
         return o;
     }
-    function clearHas() { has = {}; TV.save("stremioHas", has); told(); }
+    function clearHas() { has = {}; retryQueue = []; clearTimeout(retryTimer); retryTimer = null; TV.save("stremioHas", has); told(); }
     /* true / false when known lately, null when not asked yet */
     /* fork: a title js/world.js lets play in 720p (Indonesian): its answer kept apart from the Full HD / 4K one */
     function low(type, tmdbId, imdb) { return !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
@@ -304,24 +306,47 @@
             var failed = false, best = "", langs = [];   // fork: an addon that did not answer: a "no" kept 10 minutes only
             return next().then(function (v) { return { v: v, failed: failed, best: best, langs: langs.join(",") }; });
         }).then(function (r) {
-            var v = r === false ? false : r.v;
+            var v = r === false ? false : r.v, isFail = !v && r && r.failed;
             // fork: [1, when, 0, best quality, its streams' languages] / [0, when, 1 failed | 2 no IMDb id | 0]
-            has[hasK(type, tmdbId)] = v ? [1, Date.now(), 0, r.best || "", r.langs || ""] : [0, Date.now(), r && r.failed ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return v;
-        }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return false; });
+            has[hasK(type, tmdbId)] = v ? [1, jitterNow(HAS_OK), 0, r.best || "", r.langs || ""] : [0, isFail ? Date.now() : jitterNow(HAS_NO), isFail ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return { v: v, failed: !!isFail };
+        }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return { v: false, failed: true }; });
+    }
+    function scheduleRetries() {
+        if (hasRunning || hasQueue.length || !retryQueue.length || retryTimer) return;
+        retryTimer = setTimeout(function () {
+            retryTimer = null;
+            if (!retryQueue.length) return;
+            var batch = retryQueue.splice(0, retryQueue.length);
+            batch.forEach(function (j) {
+                var k = j.k;
+                if (hasWaiting[k]) return;
+                hasWaiting[k] = j.cbs || [];
+                hasQueue.push(j);
+            });
+            pumpHas();
+        }, 8000);
     }
     function pumpHas() {
-        while (hasRunning < 4 && hasQueue.length) {
-            var j = hasQueue.shift();
-            hasRunning++;
-            (function (j) {
-                checkHas(j.type, j.id, j.imdb).then(function (v) {
-                    hasRunning--;
-                    var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
+        if (hasGapTimer) return;
+        if (hasRunning >= 2 || !hasQueue.length) { scheduleRetries(); return; }
+        var j = hasQueue.shift();
+        hasRunning++;
+        (function (j) {
+            checkHas(j.type, j.id, j.imdb).then(function (res) {
+                var v = !!(res && res.v), failed = !!(res && res.failed);
+                hasRunning--;
+                var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
+                if (failed && (j.tries || 0) < 2) {
+                    retryQueue.push({ k: j.k, type: j.type, id: j.id, imdb: j.imdb, tries: (j.tries || 0) + 1, cbs: cbs });
+                } else {
                     cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
-                    if (v) told();
-                    pumpHas();
-                });
-            })(j);
+                }
+                if (v) told();
+                pumpHas();
+            });
+        })(j);
+        if (hasRunning < 2 && hasQueue.length) {
+            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, HAS_GAP);
         }
     }
     /* Ask in the background (once); cb(true|false) when known. first: before the others (what is on the screen) */

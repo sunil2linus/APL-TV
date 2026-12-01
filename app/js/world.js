@@ -35,7 +35,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
-    var CACHE = "world_cache_v5_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "world_cache_v6_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
     // camera copies, also when written as one word: HDCAMRip, HDTSRip, CAM-HD, TSRip...
     var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };   // js/stremio.js isCam
 
@@ -47,7 +47,7 @@
        Indonesian: horror only (movies: genre 27; series: Mystery 9648 or Sci-Fi & Fantasy 10765). */
     var LANGS = {
         en: { name: "English", latestVotes: 15, seriesVotes: 10, trendDays: 120, genreVotes: 150, topM: 800, topS: 250, pages: 2 },
-        ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 365, genreVotes: 10, topM: 40, topS: 20, pages: 2 },
+        ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 365, genreVotes: 10, topM: 40, topS: 20, pages: 4 },
         id: { name: "Indonesian", latestVotes: 0, seriesVotes: 0, trendDays: 730, genreVotes: 2, topM: 8, topS: 2, pages: 5, horror: true }
     };
     var ID_SERIES = "9648%7C10765";
@@ -83,8 +83,10 @@
         // the ones only in cinemas)
         if (l === "en") feed("lm_en", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&release_date.gte=" + day(75) + "&vote_count.gte=" + L.latestVotes; }, 4);
         else feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, L.pages);
-        // the newest ones TMDB has no length for yet (the 60 minutes rule leaves them out): one more list, without it
-        if (l !== "en") feed("ln_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, 2);
+        // the newest ones TMDB has no length for yet (the 60 minutes rule leaves them out): one more list, without it (0 votes allowed so brand-new releases are not missed)
+        if (l !== "en") feed("ln_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=0" + only(l, "movies"); }, 2);
+        // Indonesian horror: a second newest-first list with 2+ votes reaches past unstreamed cinema releases into 2025/2024 hits
+        if (l === "id") feed("lmp_id", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=2" + only(l, "movies"); }, 4);
         feed("tm_" + l, "movies", l, function () { return "sort_by=popularity.desc&primary_release_date.gte=" + day(L.trendDays) + homeOut(l) + only(l, "movies"); }, L.pages);
         feed("ls_" + l, "series", l, function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + L.seriesVotes + NOT_KIDS + only(l, "series"); }, L.pages);
         // trending series: the most watched among the ones with an episode out lately
@@ -124,7 +126,7 @@
         { title: "Just Out at Home", feeds: ["jo_en"], kind: "movies", hero: 2 },
         { title: "Latest English Movies", feeds: ["lm_en"], kind: "movies", hero: 3 },
         { title: "Latest Korean Movies", feeds: ["lm_ko", "ln_ko"], kind: "movies", iptv: "movies", hero: 2, byDate: true },
-        { title: "Latest Indonesian Horror", feeds: ["lm_id", "ln_id", "ls_id"], kind: "mixed", hero: 1, byDate: true },
+        { title: "Latest Indonesian Horror", feeds: ["lm_id", "ln_id", "lmp_id", "tm_id", "ls_id"], kind: "mixed", hero: 1, byDate: true },
         { title: "Trending English Movies", feeds: ["tm_en"], kind: "movies", hero: 2 },
         { title: "Trending Korean Movies", feeds: ["tm_ko"], kind: "movies" },
         { title: "Trending Indonesian Horror", feeds: ["tm_id", "ts_id"], kind: "mixed" },
