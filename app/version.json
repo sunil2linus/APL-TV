@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.19",
+ "version": "1.4.17.20",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Ready for the new APL TV World app (English, Korean and Indonesian horror). Nothing changes in this app.",
+ "notes": "APL TV World: See All on every row, the focused title's plot above the rows, Top Rated and genre lists from the last 5 years, more Indonesian horror and Korean series.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
