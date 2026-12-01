@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.24",
+ "version": "1.4.17.25",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "APL TV World: titles TMDB has no IMDb id for (many Indonesian films) are found by name, so your addons can play them; titles are checked faster, the top rows first.",
+ "notes": "APL TV World: feature films only in the movie lists (short films had crowded real Indonesian horror films out of Latest).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

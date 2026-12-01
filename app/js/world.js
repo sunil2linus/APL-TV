@@ -22,7 +22,7 @@
    Korean and Indonesian titles start with their own sound (your Settings
    > Subtitles, Automatic by default, then shows English subtitles).
 
-   The lists are kept 6 hours in the screen's storage (world_cache_v3_*).
+   The lists are kept 6 hours in the screen's storage (world_cache_v4_*).
    In the rows, the title under the focus is described at the top (its plot).
    Hooks in the core: the same as js/telugu.js (the tab is still called
    TeluguModule / "telugu" there: app.js buildTabs and its start tab,
@@ -35,7 +35,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
-    var CACHE = "world_cache_v3_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "world_cache_v4_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
     // camera copies, also when written as one word: HDCAMRip, HDTSRip, CAM-HD, TSRip...
     var CAM = /\b((?:hd|hq|new)?-?cam(?:-?rip|-?hd)?|(?:hd-?)?ts(?:-?rip)?|hdts\w*|telesync|tele(?:sync|cine|scr(?:een)?)?|(?:hd-?)?tc(?:-?rip)?|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
 
@@ -48,7 +48,7 @@
     var LANGS = {
         en: { name: "English", latestVotes: 25, seriesVotes: 10, trendDays: 120, genreVotes: 150, topM: 800, topS: 250, pages: 2 },
         ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 365, genreVotes: 10, topM: 40, topS: 20, pages: 2 },
-        id: { name: "Indonesian", latestVotes: 0, seriesVotes: 0, trendDays: 730, genreVotes: 2, topM: 8, topS: 2, pages: 4, horror: true }
+        id: { name: "Indonesian", latestVotes: 0, seriesVotes: 0, trendDays: 730, genreVotes: 2, topM: 8, topS: 2, pages: 5, horror: true }
     };
     var ID_SERIES = "9648%7C10765";
     // the four genres: TMDB's movie genre, and the series genres closest to it (series have no Horror or Thriller)
@@ -63,7 +63,9 @@
     /* A movie only once out to watch at home: before, every copy is a camera copy (even a playlist's copy under a clean
        name). English: TMDB knows the digital or disc release. Korean and Indonesian: as soon as out (they are hardly
        ever camera copies, and TMDB rarely knows their home release). */
-    function homeOut(l) { return l === "en" ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "&primary_release_date.lte=" + day(); }
+    // feature films only (60 minutes or more): TMDB lists many Indonesian short films, which crowded the real ones
+    // (Ain, Tumbal Proyek…) out of the newest pages and never have streams
+    function homeOut(l) { return (l === "en" ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "&primary_release_date.lte=" + day()) + "&with_runtime.gte=60"; }
     function recent(kind) { return (kind === "series" ? "&first_air_date.gte=" : "&primary_release_date.gte=") + day(RECENT_DAYS); }
     var NOT_KIDS = "&without_genres=16%2C10751%2C10762%2C10764%2C10767";   // no animation, family, kids, reality or talk shows
     var FEEDS = [];
