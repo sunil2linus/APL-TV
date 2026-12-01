@@ -227,7 +227,7 @@
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
                 var x = mine[r.id];
-                if (r.l === "id") { LOW[(type === "series" ? "s" : "m") + r.id] = 1; if (S2) S2.imdbOf(type, r.id).then(function (im) { if (im) LOW[im] = 1; }); }
+                if (r.l === "id" && !LOW[(type === "series" ? "s" : "m") + r.id]) { LOW[(type === "series" ? "s" : "m") + r.id] = 1; if (S2) S2.imdbOf(type, r.id).then(function (im) { if (im) LOW[im] = 1; }); }   // asked once
                 if (!x && S2 && S2.account()) {
                     var known = S2.knownHas(type, r.id);
                     if (known === false) return;
