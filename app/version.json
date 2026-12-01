@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.25",
+ "version": "1.4.17.26",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "APL TV World: feature films only in the movie lists (short films had crowded real Indonesian horror films out of Latest).",
+ "notes": "Movie lists show feature films only (short films had crowded real releases out), and titles TMDB has no IMDb id for are found by name, in both apps.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

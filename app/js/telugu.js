@@ -9,7 +9,7 @@
    or played (js/stremio.js versions/resolve), and a series' episodes come
    from your Stremio addons. Nothing is asked while scrolling.
 
-   The lists are kept 6 hours in the screen's storage (telugu_cache_v1_*):
+   The lists are kept 6 hours in the screen's storage (telugu_cache_v2_*):
    the tab opens at once with them, and older ones are fetched again in the
    background (shown when they arrive).
 
@@ -24,7 +24,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";
-    var CACHE = "telugu_cache_v1_", TTL = 6 * 3600 * 1000, PAGES = 2;
+    var CACHE = "telugu_cache_v2_", TTL = 6 * 3600 * 1000, PAGES = 2;
     // texts of this tab: English only (the interface's translated texts are reused where they exist)
     var FEEDS = [
         { key: "lm", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie",
@@ -101,7 +101,8 @@
                  p: r.poster_path || "", b: r.backdrop_path || "", ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0 };
     }
     function fetchFeed(f) {
-        var base = API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + (f.lang || "te") + "&" + f.q();
+        var base = API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + (f.lang || "te") + "&" + f.q() +
+                   (f.path === "/discover/movie" ? "&with_runtime.gte=60" : "");   // feature films only: no short films crowding the lists
         var pages = [];
         for (var p = 1; p <= PAGES; p++) pages.push(p);
         return Promise.all(pages.map(function (n) {
@@ -152,6 +153,26 @@
         return D.addVirtual ? D.addVirtual(x) : x;
     }
     /* A list's cards, in TMDB's order: your playlist's version first, otherwise the Stremio title */
+    /* A title TMDB has no IMDb id for: found by name in Stremio's Cinemeta (English name, then the original one, the
+       same year, one off allowed), as your addons find streams by IMDb id only (js/stremio.js imdbOf) */
+    var REFS = {};
+    function foldName(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }
+    function cinemeta(type, name, year) {
+        if (!name) return Promise.resolve("");
+        return TV.fetchJSON("https://v3-cinemeta.strem.io/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
+            var hit = "", want = foldName(name);
+            ((j && j.metas) || []).forEach(function (m) {
+                var y = parseInt(String(m.releaseInfo || m.year || ""), 10) || 0;
+                if (!hit && /^tt\d+$/.test(m.id || "") && foldName(m.name) === want && (!year || !y || Math.abs(y - year) <= 1)) hit = m.id;
+            });
+            return hit;
+        }, function () { return ""; });
+    }
+    if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
+        var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
+        if (!r) return Promise.resolve("");
+        return cinemeta(type, r.t, r.y).then(function (id) { return id || (r.o && r.o !== r.t ? cinemeta(type, r.o, r.y) : ""); });
+    };
     function itemsOf(f) {
         var refs = lists[f.key] || [];
         if (!refs.length) return Promise.resolve([]);
@@ -162,6 +183,7 @@
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
                 var x = mine[r.id];
+                REFS[(type === "series" ? "s" : "m") + r.id] = r;
                 if (!x && S2 && S2.account()) {
                     // a Stremio title only once your addons have a Full HD / 4K stream for it (asked in the background, kept a day or more)
                     var known = S2.knownHas(type, r.id);
