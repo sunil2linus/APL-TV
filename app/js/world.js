@@ -22,7 +22,8 @@
    Korean and Indonesian titles start with their own sound (your Settings
    > Subtitles, Automatic by default, then shows English subtitles).
 
-   The lists are kept 6 hours in the screen's storage (world_cache_v1_*).
+   The lists are kept 6 hours in the screen's storage (world_cache_v2_*).
+   In the rows, the title under the focus is described at the top (its plot).
    Hooks in the core: the same as js/telugu.js (the tab is still called
    TeluguModule / "telugu" there: app.js buildTabs and its start tab,
    updater.js), osd.js (TV.teluguAudio: the sound a title starts in).
@@ -34,7 +35,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
-    var CACHE = "world_cache_v1_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "world_cache_v2_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
     var CAM = /\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
 
     function day(n) { return new Date(Date.now() - (n || 0) * 864e5).toISOString().slice(0, 10); }
@@ -44,9 +45,9 @@
        Each language's own thresholds (TMDB votes: an English title needs many more to be more than noise).
        Indonesian: horror only (movies: genre 27; series: Mystery 9648 or Sci-Fi & Fantasy 10765). */
     var LANGS = {
-        en: { name: "English", latestVotes: 25, seriesVotes: 10, trendDays: 120, genreVotes: 300, topM: 3000, topS: 800 },
-        ko: { name: "Korean", latestVotes: 3, seriesVotes: 2, trendDays: 365, genreVotes: 20, topM: 150, topS: 60 },
-        id: { name: "Indonesian", latestVotes: 1, seriesVotes: 0, trendDays: 365, genreVotes: 5, topM: 25, topS: 5, horror: true }
+        en: { name: "English", latestVotes: 25, seriesVotes: 10, trendDays: 120, genreVotes: 150, topM: 800, topS: 250, pages: 2 },
+        ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 365, genreVotes: 10, topM: 40, topS: 20, pages: 2 },
+        id: { name: "Indonesian", latestVotes: 0, seriesVotes: 0, trendDays: 730, genreVotes: 2, topM: 8, topS: 2, pages: 4, horror: true }
     };
     var ID_SERIES = "9648%7C10765";
     // the four genres: TMDB's movie genre, and the series genres closest to it (series have no Horror or Thriller)
@@ -56,6 +57,9 @@
         { key: "sci", title: "Sci-Fi", m: "878", s: "10765" },
         { key: "act", title: "Action", m: "28", s: "10759" }
     ];
+    // the genre and top rated lists: nothing older than 5 years (you keep up with what is new)
+    var RECENT_DAYS = 5 * 365 + 1;
+    function recent(kind) { return (kind === "series" ? "&first_air_date.gte=" : "&primary_release_date.gte=") + day(RECENT_DAYS); }
     var NOT_KIDS = "&without_genres=16%2C10751%2C10762%2C10764%2C10767";   // no animation, family, kids, reality or talk shows
     var FEEDS = [];
     function feed(k, kind, lang, q, pages) { FEEDS.push({ key: k, kind: kind, lang: lang, q: q, pages: pages || 1 }); }
@@ -67,24 +71,26 @@
     }
     ["en", "ko", "id"].forEach(function (l) {
         var L = LANGS[l];
-        // latest movies: out to watch at home already (digital or disc release), newest first
-        feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, 2);
-        feed("tm_" + l, "movies", l, function () { return "sort_by=popularity.desc&primary_release_date.gte=" + day(L.trendDays) + "&primary_release_date.lte=" + day() + only(l, "movies"); }, 2);
-        feed("ls_" + l, "series", l, function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + L.seriesVotes + NOT_KIDS + only(l, "series"); }, 1);
+        // latest movies, newest first. English: out to watch at home already (digital or disc release). Korean and
+        // Indonesian films rarely have their home release on TMDB: any out already (the Full HD / 4K check leaves out
+        // the ones only in cinemas)
+        feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + (l === "en" ? "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "") + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, L.pages);
+        feed("tm_" + l, "movies", l, function () { return "sort_by=popularity.desc&primary_release_date.gte=" + day(L.trendDays) + "&primary_release_date.lte=" + day() + only(l, "movies"); }, L.pages);
+        feed("ls_" + l, "series", l, function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + L.seriesVotes + NOT_KIDS + only(l, "series"); }, L.pages);
         // trending series: the most watched among the ones with an episode out lately
-        feed("ts_" + l, "series", l, function () { return "sort_by=popularity.desc&air_date.gte=" + day(l === "id" ? 365 : 60) + "&air_date.lte=" + day() + NOT_KIDS + only(l, "series"); }, 1);
+        feed("ts_" + l, "series", l, function () { return "sort_by=popularity.desc&air_date.gte=" + day(l === "id" ? 365 : 60) + "&air_date.lte=" + day() + NOT_KIDS + only(l, "series"); }, L.pages);
     });
     GENRES.forEach(function (g) {
         ["en", "ko", "id"].forEach(function (l) {
             var L = LANGS[l];
-            feed("g" + g.key + "m_" + l, "movies", l, function () { return "sort_by=popularity.desc&vote_count.gte=" + L.genreVotes + NOT_KIDS + only(l, "movies", g.m); }, 1);
-            if (g.s && !L.horror) feed("g" + g.key + "s_" + l, "series", l, function () { return "sort_by=popularity.desc&vote_count.gte=" + Math.round(L.genreVotes / 3) + NOT_KIDS + only(l, "series", g.s); }, 1);
+            feed("g" + g.key + "m_" + l, "movies", l, function () { return "sort_by=popularity.desc&vote_count.gte=" + L.genreVotes + recent("movies") + NOT_KIDS + only(l, "movies", g.m); }, L.horror ? 2 : 1);
+            if (g.s && !L.horror) feed("g" + g.key + "s_" + l, "series", l, function () { return "sort_by=popularity.desc&vote_count.gte=" + Math.round(L.genreVotes / 3) + recent("series") + NOT_KIDS + only(l, "series", g.s); }, 1);
         });
     });
     ["en", "ko", "id"].forEach(function (l) {
         var L = LANGS[l];
-        feed("topm_" + l, "movies", l, function () { return "sort_by=vote_average.desc&vote_count.gte=" + L.topM + NOT_KIDS + (L.horror ? only(l, "movies") : "&with_genres=53%7C27%7C878%7C28"); }, 1);
-        feed("tops_" + l, "series", l, function () { return "sort_by=vote_average.desc&vote_count.gte=" + L.topS + NOT_KIDS + (L.horror ? only(l, "series") : "&with_genres=80%7C9648%7C10765%7C10759"); }, 1);
+        feed("topm_" + l, "movies", l, function () { return "sort_by=vote_average.desc&vote_count.gte=" + L.topM + recent("movies") + NOT_KIDS + (L.horror ? only(l, "movies") : "&with_genres=53%7C27%7C878%7C28"); }, 1);
+        feed("tops_" + l, "series", l, function () { return "sort_by=vote_average.desc&vote_count.gte=" + L.topS + recent("series") + NOT_KIDS + (L.horror ? only(l, "series") : "&with_genres=80%7C9648%7C10765%7C10759"); }, 1);
     });
     var byKey = {};
     FEEDS.forEach(function (f) { byKey[f.key] = f; });
@@ -153,6 +159,25 @@
             return out;
         });
     }
+    /* See All: the next page of each of a row's lists (up to page 10), added to the lists kept */
+    var morePage = {}, moreBusy = false;
+    function fetchMore(keys) {
+        if (moreBusy || !key()) return Promise.resolve(false);
+        moreBusy = true;
+        return Promise.all(keys.map(function (k) {
+            var f = byKey[k], n = (morePage[k] || f.pages) + 1;
+            if (n > 10 || morePage[k] === -1) return false;
+            var url = API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") +
+                      "&include_adult=false&with_original_language=" + f.lang + "&" + f.q() + "&page=" + n;
+            return tmdb(url).then(function (j) {
+                var res = (j && j.results) || [], have = {}, add = 0;
+                (lists[k] || []).forEach(function (x) { have[x.id] = 1; });
+                res.forEach(function (x) { if (x && x.id && !have[x.id] && (x.poster_path || x.backdrop_path)) { have[x.id] = 1; (lists[k] = lists[k] || []).push(ref(x)); add++; } });
+                morePage[k] = n < ((j && j.total_pages) || 0) ? n : -1;
+                return add > 0;
+            }, function () { return false; });
+        })).then(function (r) { moreBusy = false; return r.some(function (x) { return x; }); });
+    }
     function load(f, changed) {
         var c = readCache(f.key);
         if (c && c.list && !lists[f.key]) lists[f.key] = c.list;
@@ -179,7 +204,7 @@
         if (!a || !r || !r.id) return null;
         var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, cat: a.id + ":tmdb", added: 0,
                   poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "", plot: r.ov || "", rating: 0,
-                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isWorldTmdb: true, wLang: r.l || "", noIptvSource: true,
+                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isWorldTmdb: true, wLang: r.l || "", wVote: r.v || 0, noIptvSource: true,
                   id: a.id + (type === "series" ? "|st" : "|mt") + r.id };
         if (type === "series") x.seriesId = "tmdb:" + r.id;
         else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }
@@ -224,9 +249,17 @@
         return out;
     }
 
+    /* A row's titles, all of them (the row shows the first ROW_MAX, See All the rest) */
+    function rowItems(r, by) {
+        var items = blend(r.feeds.map(function (k) { return by[k] || []; }), 2000);
+        if (r.iptv === "movies") items = mergeLatest(iptvRow("movies"), items, 2000);
+        else if (r.iptv) items = iptvRow(r.iptv, 500);
+        return items;
+    }
+
     /* ---------- your playlist's own Korean categories ("KR | Korean Movies", "K-Drama"…): their newest titles ---------- */
     var KO_CAT = /korea|k-?drama|(^|[^a-z])(kr|kor)([^a-z]|$)/i;
-    function iptvRow(kind) {
+    function iptvRow(kind, max) {
         var cat = D.catalog && D.catalog(), out = [], seen = {};
         if (!cat || !cat[kind]) return out;
         cat[kind].cats.forEach(function (c) {
@@ -235,11 +268,11 @@
             D.itemsIn(kind, c.id).forEach(function (x) { if (!seen[x.id] && !CAM.test(x.name || x.title || "")) { seen[x.id] = 1; SOUND[x.id] = "ko"; out.push(x); } });
         });
         out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
-        return out.slice(0, 60);
+        return out.slice(0, max || 60);
     }
     function norm(x) { return String(x.title || x.name || "").toLowerCase().replace(/\(\d{4}\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9가-힣]+/g, ""); }
     /* Latest movies from both: your IPTV's new Korean titles and TMDB's, newest year first, each title once */
-    function mergeLatest(iptv, tmdbItems) {
+    function mergeLatest(iptv, tmdbItems, max) {
         var now = new Date().getFullYear(), seen = {}, out = [];
         iptv.concat(tmdbItems).forEach(function (x, i) {
             if (!x || seen[x.id]) return;
@@ -249,7 +282,7 @@
             out.push({ x: x, y: x.year || now, i: i });
         });
         out.sort(function (a, b) { return b.y - a.y || a.i - b.i; });
-        return out.slice(0, 80).map(function (o) { return o.x; });
+        return out.slice(0, max || 80).map(function (o) { return o.x; });
     }
 
     /* ---------- Recommended for You, Because You Watched ----------
@@ -407,12 +440,40 @@
     /* ---------- the tab (like js/telugu.js's) ---------- */
     function makeView() {
         var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
+        var info = null, infoOf = null;
         function build() {
             root = TV.$("v-" + ID);
             root.innerHTML = "";
             page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
             page.appendChild(heroEl); page.appendChild(rowsEl);
             root.appendChild(page);
+            // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
+            info = el("div", "wfocus");
+            info.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:350px;box-sizing:border-box;padding:70px 500px 0 96px;z-index:3;pointer-events:none;display:none;" +
+                "background:linear-gradient(180deg,rgba(6,7,11,0.97) 0%,rgba(6,7,11,0.93) 82%,rgba(6,7,11,0) 100%);text-shadow:0 2px 14px rgba(0,0,0,0.7);";
+            root.appendChild(info);
+        }
+        /* The focused title: its name, year, TMDB rating, language and plot (asked of TMDB when the card has none) */
+        function showInfo(it) {
+            if (!info || !it || it === infoOf) return;
+            infoOf = it;
+            var bits = [];
+            if (it.year) bits.push(String(it.year));
+            var vote = it.wVote || it.rating || 0;
+            if (vote) bits.push("\u2605 " + (+vote).toFixed(1));
+            var lang = it.wLang || SOUND[it.id];
+            if (lang && LANGS[lang]) bits.push(LANGS[lang].name);
+            bits.push(it.kind === "series" ? "Series" : "Movie");
+            info.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
+                "<div style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:12px'>" + esc(bits.join("  \u00b7  ")) + "</div>" +
+                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden'>" + esc(it.plot || "") + "</div>";
+            if (!it.plot && TV.meta && TV.meta.enabled()) {
+                TV.meta.lookup(it).then(function (m) {
+                    if (infoOf !== it || !m || !m.overview) return;
+                    var p = info.querySelector(".wfocus__plot");
+                    if (p) p.textContent = m.overview;
+                });
+            }
         }
         function drawHero(item) {
             heroEl.innerHTML = "";
@@ -461,13 +522,21 @@
         function addRow(title, items, kind, opts) {
             if (!items.length) return;
             opts = opts || {};
+            // a poster row ends with a See All card: the whole list on a page of its own
+            if (kind === "poster") items = items.concat([{ seeAll: true, title: title, all: opts.all || items, def: opts.def || null, id: "seeall:" + title }]);
             var s = new TV.Strip({
                 title: title, sub: opts.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
-                make: opts.make || function (it) { return TV.card.poster(it); },
-                onFocus: function (i, it) { bgSoon(it.item || it); }
+                make: function (it) { return it.seeAll ? seeAllCard(it) : opts.make ? opts.make(it) : TV.card.poster(it); },
+                onFocus: function (i, it) { if (it.seeAll) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
             });
             strips.push(s);
             rowsEl.appendChild(s.root);
+        }
+        function seeAllCard(it) {
+            var c = el("div", "card card--poster");
+            c.innerHTML = "<div class='card__art' style='display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);border-radius:14px'>" +
+                "<div style='font-size:34px;font-weight:700'>See All</div><div style='font-size:22px;opacity:0.7;margin-top:10px'>" + esc(String(it.all.length) + (it.def && it.def.feeds.length ? "+" : "")) + " titles</div></div>";
+            return c;
         }
         function empty(text) {
             heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
@@ -508,7 +577,7 @@
             });
             addRow("Recommended for You", rec.rec, "poster", { sub: "From what you watch" });
             if (rec.becauseOf) addRow("Because You Watched " + rec.becauseOf, rec.because, "poster", { sub: "More like it" });
-            rows.forEach(function (l) { addRow(l.title, l.items, "poster", { sub: sub(l.kind) }); });
+            rows.forEach(function (l) { addRow(l.title, l.items, "poster", { sub: sub(l.kind), all: l.all, def: l.def }); });
             if (zone >= strips.length) zone = strips.length - 1;
             if (!featured.length && zone === -1) zone = 0;
             rotate();
@@ -519,14 +588,12 @@
             var mine = ++token;
             loadAll(changed);
             loadRec(changed);
-            Promise.all(FEEDS.map(function (f) { return itemsOf(f, f.pages > 1 ? 40 : 20); }).concat([recItems()])).then(function (l) {
+            Promise.all(FEEDS.map(function (f) { return itemsOf(f, (lists[f.key] || []).length); }).concat([recItems()])).then(function (l) {
                 var by = {}, rec = l[FEEDS.length];
                 FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
                 var rows = ROWS.map(function (r) {
-                    var items = blend(r.feeds.map(function (k) { return by[k] || []; }), ROW_MAX);
-                    if (r.iptv === "movies") items = mergeLatest(iptvRow("movies"), items);
-                    else if (r.iptv) items = iptvRow(r.iptv);
-                    return { title: r.title, kind: r.kind, hero: r.hero, items: items };
+                    var all = rowItems(r, by);
+                    return { title: r.title, kind: r.kind, hero: r.hero, items: all.slice(0, ROW_MAX), all: all, def: r };
                 });
                 if (mine !== token) return;
                 var z = zone;
@@ -540,6 +607,11 @@
             var inRows = zone >= 0 && !!strips[zone];
             page.classList.toggle("is-rows", inRows);
             document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view");
+            if (info) {
+                info.style.display = inRows && visible ? "" : "none";
+                var cur = inRows && strips[zone].current();
+                if (cur) showInfo(cur.item || cur);
+            }
             if (!inRows) { page.style.transform = "translateY(0)"; return; }
             page.style.transform = "translateY(" + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px)";
         }
@@ -553,10 +625,85 @@
         }
         function activate(it) {
             if (!it) return;
+            if (it.seeAll) { openGrid(it); return; }
             if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
             if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
             TV.detail.open(it);
         }
+        /* ---------- See All: a row's whole list, seven posters a line; more pages asked of TMDB near its end ---------- */
+        var grid = null;
+        function openGrid(row) {
+            var g = grid = { row: row, items: row.all.slice(), cards: [], i: 0, step: 0, done: !row.def || !row.def.feeds.length };
+            g.el = el("div", "wgrid");
+            g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
+            g.el.appendChild(el("div", "", "<div style='position:absolute;left:96px;top:96px;font-size:60px;font-weight:700;letter-spacing:-1px'>" + esc(row.title) + "</div>" +
+                "<div class='wgrid__n' style='position:absolute;left:96px;top:176px;font-size:24px;color:rgba(255,255,255,0.6)'></div>"));
+            var box = el("div", "vod__grid");
+            g.inner = el("div", "vod__gridin");
+            box.appendChild(g.inner); g.el.appendChild(box);
+            root.appendChild(g.el);
+            document.body.classList.add("in-rows");
+            addCards(g);
+            TV.pushNav(gridScreen);
+            focusGrid(0);
+        }
+        function addCards(g) {
+            for (var k = g.cards.length; k < g.items.length; k++) { var c = TV.card.poster(g.items[k]); g.cards.push(c); g.inner.appendChild(c); }
+            g.el.querySelector(".wgrid__n").textContent = g.items.length + " titles" + (g.done ? "" : " \u00b7 more as you scroll down");
+        }
+        function focusGrid(i) {
+            var g = grid;
+            if (!g || !g.cards.length) return;
+            i = TV.clamp(i, 0, g.cards.length - 1);
+            if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+            g.i = i;
+            g.cards[i].classList.add("is-focused");
+            if (!g.step && g.cards.length > 7) g.step = g.cards[7].offsetTop - g.cards[0].offsetTop;
+            var line = Math.floor(i / 7), step = g.step || 440;
+            g.inner.style.transform = "translateY(" + (-Math.max(0, (line - 1) * step)) + "px)";
+            for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
+            // near the end: the next page of the row's lists
+            if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
+        }
+        function more(g) {
+            fetchMore(g.row.def.feeds).then(function (added) {
+                if (grid !== g) return;
+                if (!added) { g.done = true; addCards(g); return; }
+                return Promise.all(g.row.def.feeds.map(function (k) { return itemsOf(byKey[k], (lists[k] || []).length); })).then(function (l) {
+                    if (grid !== g) return;
+                    var by = {}, have = {};
+                    g.row.def.feeds.forEach(function (k, n) { by[k] = l[n]; });
+                    g.items.forEach(function (x) { have[x.id] = 1; });
+                    rowItems(g.row.def, by).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.items.push(x); } });
+                    addCards(g);
+                    focusGrid(g.i);
+                });
+            });
+        }
+        function closeGrid() {
+            if (!grid) return;
+            if (grid.el.parentNode) grid.el.parentNode.removeChild(grid.el);
+            grid = null;
+            TV.popNav(gridScreen);
+            if (visible) paint(true);
+        }
+        var gridScreen = {
+            key: function (code) {
+                var K = TV.KEY, g = grid;
+                if (TV.isBack(code)) { closeGrid(); return; }
+                if (!g) return;
+                var d = code === K.LEFT ? -1 : code === K.RIGHT ? 1 : code === K.UP ? -7 : code === K.DOWN ? 7 : 0;
+                if (!d) return;
+                var n = g.i + d;
+                if (code === K.DOWN && n >= g.cards.length && Math.floor(g.i / 7) < Math.floor((g.cards.length - 1) / 7)) n = g.cards.length - 1;
+                if (n < 0 || n >= g.cards.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / 7) !== Math.floor(g.i / 7))) { TV.sound.edge(); return; }
+                TV.sound.tick();
+                focusGrid(n);
+            },
+            ok: function () { var g = grid, it = g && g.items[g.i]; if (it) TV.detail.open(it); },
+            longOk: function () { var g = grid, it = g && g.items[g.i]; if (it) TV.titleMenu(it, function () {}, {}); }
+        };
+
         var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
         D.onChange(changed);
         // titles found to have no Full HD / 4K stream leave the rows, but never under the focus while you browse them
@@ -564,7 +711,7 @@
         probed = function () { dirty = true; settle(); };
         return {
             show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
-            hide: function () { visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
+            hide: function () { closeGrid(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
@@ -581,7 +728,7 @@
                 return false;
             },
             ok: function () { if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
-            canHold: function () { return zone >= 0 && !!strips[zone] && !!strips[zone].current(); },
+            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll; },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();
                 if (it) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
