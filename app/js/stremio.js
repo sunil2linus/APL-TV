@@ -191,7 +191,7 @@
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
-    if ((TV.load("stremioHasV", 0) || 0) < 2) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 2); }
+    if ((TV.load("stremioHasV", 0) || 0) < 3) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 3); }   // fork: 3: checked again with the stricter camera-copy filter
     var keepSoon = TV.debounce(function () {
         var k = Object.keys(has);
         if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
@@ -568,7 +568,7 @@
     }
     /* A title's versions, the best first (asked again after 10 minutes: a debrid link does not last) */
     /* fork: only Full HD and 4K, never a camera or screener copy (nothing else is listed or played) */
-    function goodQ(x, ok720) { var t = textOf(x), q = qualityOf(t); return (q === "2160p" || q === "1440p" || q === "1080p" || (ok720 === true && q === "720p")) && !/\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i.test(t); }
+    function goodQ(x, ok720) { var t = textOf(x), q = qualityOf(t); return (q === "2160p" || q === "1440p" || q === "1080p" || (ok720 === true && q === "720p")) && !/\b((?:hd|hq|new)?-?cam(?:-?rip|-?hd)?|(?:hd-?)?ts(?:-?rip)?|hdts\w*|telesync|tele(?:sync|cine|scr(?:een)?)?|(?:hd-?)?tc(?:-?rip)?|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i.test(t); }   // fork: also HDCAMRip, HDTSRip, CAM-HD... written as one word
     function hqOnly(l, ok720) { return (l || []).filter(function (x) { return goodQ(x, ok720); }); }
     function finish(r, type, id, src) {
         var ok720 = !!(TV.stremio.allow720 && TV.stremio.allow720("", String(id || "").split(":")[0]));   // fork: js/world.js (Indonesian titles)
