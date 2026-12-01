@@ -9,7 +9,7 @@
    or played (js/stremio.js versions/resolve), and a series' episodes come
    from your Stremio addons. Nothing is asked while scrolling.
 
-   The lists are kept 6 hours in the screen's storage (telugu_cache_v2_*):
+   The lists are kept 6 hours in the screen's storage (telugu_cache_v3_*):
    the tab opens at once with them, and older ones are fetched again in the
    background (shown when they arrive).
 
@@ -24,22 +24,26 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";
-    var CACHE = "telugu_cache_v2_", TTL = 6 * 3600 * 1000, PAGES = 2;
+    var CACHE = "telugu_cache_v3_", TTL = 6 * 3600 * 1000, PAGES = 2;
     // texts of this tab: English only (the interface's translated texts are reused where they exist)
+    var NOT_SHOWS = "&without_genres=10763%2C10764%2C10767";   // series: no news, reality or talk shows
     var FEEDS = [
         { key: "lm", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie",
-          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
+          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today(); } },
+        // the newest ones TMDB has no length for yet (the 60 minutes rule leaves them out)
+        { key: "ln", kind: "movies", title: "Latest Telugu Movies", path: "/discover/movie", anyLength: true, pages: 1,
+          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&primary_release_date.gte=" + today(120); } },
         { key: "pm", kind: "movies", title: "Popular Telugu Movies", path: "/discover/movie",
           q: function () { return "sort_by=popularity.desc&vote_count.gte=5"; } },
         { key: "ls", kind: "series", title: "Latest Telugu Series", path: "/discover/tv",
-          q: function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + today(); } },
+          q: function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + today() + NOT_SHOWS; } },
         { key: "ps", kind: "series", title: "Popular Telugu Series", path: "/discover/tv",
-          q: function () { return "sort_by=popularity.desc&vote_count.gte=2"; } },
+          q: function () { return "sort_by=popularity.desc&vote_count.gte=2" + NOT_SHOWS; } },
         { key: "lh", kind: "movies", title: "Latest Hindi Movies", path: "/discover/movie", lang: "hi",
           q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } }
     ];
     var lists = {}, loading = {}, view = null, probed = function () {};
-    var CAM = /\b(cam|camrip|hd-?cam|hq-?cam|ts|hd-?ts|telesync|tele(?:sync|cine|scr(?:een)?)?|tc|hd-?tc|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
+    var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };   // js/stremio.js isCam (the strict one)
 
     /* ---------- a Telugu title plays in Telugu ----------
        A film out in Telugu, Tamil, Hindi… has a stream per language at your addons, often with the same quality:
@@ -84,7 +88,7 @@
         if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
     };
 
-    function today() { return new Date().toISOString().slice(0, 10); }
+    function today(n) { return new Date(Date.now() - (n || 0) * 864e5).toISOString().slice(0, 10); }
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
 
     /* ---------- the lists, from TMDB or the screen's storage ---------- */
@@ -97,14 +101,14 @@
     /* A TMDB result, small (t: title, o: original title, y: year: what data.js findTitles reads) */
     function ref(r) {
         var d = r.release_date || r.first_air_date || "";
-        return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: +(d.slice(0, 4)) || 0,
+        return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
                  p: r.poster_path || "", b: r.backdrop_path || "", ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0 };
     }
     function fetchFeed(f) {
         var base = API + f.path + "?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + (f.lang || "te") + "&" + f.q() +
-                   (f.path === "/discover/movie" ? "&with_runtime.gte=60" : "");   // feature films only: no short films crowding the lists
+                   (f.path === "/discover/movie" && !f.anyLength ? "&with_runtime.gte=60" : "");   // feature films only: no short films crowding the lists
         var pages = [];
-        for (var p = 1; p <= PAGES; p++) pages.push(p);
+        for (var p = 1; p <= (f.pages || PAGES); p++) pages.push(p);
         return Promise.all(pages.map(function (n) {
             return TV.fetchJSON(base + "&page=" + n, { timeout: 15000, noProxy: true }).then(function (j) { return (j && j.results) || []; }, function () { return null; });
         })).then(function (r) {
@@ -144,9 +148,9 @@
     function virtual(kind, r) {
         var a = TV.stremio && TV.stremio.account(), type = kind === "series" ? "series" : "movie";
         if (!a || !r || !r.id) return null;
-        var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, cat: a.id + ":tmdb", added: 0,
+        var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, released: r.d || "", cat: a.id + ":tmdb", added: 0,
                   poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "", plot: r.ov || "", rating: 0,
-                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isTeluguTmdb: true, noIptvSource: true,
+                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isTeluguTmdb: (r.l || "te") === "te", noIptvSource: true,
                   id: a.id + (type === "series" ? "|st" : "|mt") + r.id };
         if (type === "series") x.seriesId = "tmdb:" + r.id;
         else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }
@@ -156,23 +160,12 @@
     /* A title TMDB has no IMDb id for: found by name in Stremio's Cinemeta (English name, then the original one, the
        same year, one off allowed), as your addons find streams by IMDb id only (js/stremio.js imdbOf) */
     var REFS = {};
-    function foldName(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]+/g, ""); }
-    function cinemeta(type, name, year) {
-        if (!name) return Promise.resolve("");
-        return TV.fetchJSON("https://v3-cinemeta.strem.io/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
-            var hit = "", want = foldName(name);
-            ((j && j.metas) || []).forEach(function (m) {
-                var y = parseInt(String(m.releaseInfo || m.year || ""), 10) || 0;
-                if (!hit && /^tt\d+$/.test(m.id || "") && foldName(m.name) === want && (!year || !y || Math.abs(y - year) <= 1)) hit = m.id;
-            });
-            return hit;
-        }, function () { return ""; });
-    }
     if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
         var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
         if (!r) return Promise.resolve("");
-        return cinemeta(type, r.t, r.y).then(function (id) { return id || (r.o && r.o !== r.t ? cinemeta(type, r.o, r.y) : ""); });
+        return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, /india/i);
     };
+    var pending = 0;   // titles asked of your addons in the last render (for the empty tab's text)
     function itemsOf(f) {
         var refs = lists[f.key] || [];
         if (!refs.length) return Promise.resolve([]);
@@ -182,14 +175,16 @@
             hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
-                var x = mine[r.id];
+                var x = mine[r.id], te = (r.l || f.lang || "te") === "te";   // a Hindi title keeps its Hindi sound and streams
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
-                if (!x && S2 && S2.account()) {
-                    // a Stremio title only once your addons have a Full HD / 4K stream for it (asked in the background, kept a day or more)
+                if (!x) {
+                    // a Stremio title only once your addons are known to have a Full HD / 4K stream for it (asked in the
+                    // background, kept a day or more): the rows grow as the answers come, a title never shows and then goes
+                    if (!S2 || !S2.account()) return;
                     var known = S2.knownHas(type, r.id);
-                    if (known === false) return;
-                    if (known === null) S2.wantHas(type, r.id, function (v) { if (!v) probed(); else S2.imdbOf(type, r.id).then(markTe); });
-                    else S2.imdbOf(type, r.id).then(markTe);   // known by now: no question to TMDB
+                    if (known === null) { pending++; S2.wantHas(type, r.id, function (v) { if (v) { probed(); if (te) S2.imdbOf(type, r.id).then(markTe); } }); }
+                    if (known !== true) return;
+                    if (te) S2.imdbOf(type, r.id).then(markTe);   // known by now: no question to TMDB
                 }
                 x = x || virtual(f.kind, r);
                 if (x && !used[x.id]) { used[x.id] = 1; out.push(x); }
@@ -226,16 +221,24 @@
     }
     /* Latest movies from both: your IPTV's new Telugu titles and TMDB's, newest year first, each title once */
     function norm(x) { return String(x.title || x.name || "").toLowerCase().replace(/\(\d{4}\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9]+/g, ""); }
+    /* when a title came out: TMDB's release date; a playlist's title: when your playlist added it, or its year */
+    function dateOf(x) {
+        var d = x.released ? Date.parse(x.released) : 0;
+        if (d) return d;
+        if (x.added > 1e9) return Math.min(Date.now(), x.added * (x.added > 1e12 ? 1 : 1000));
+        return x.year ? Date.UTC(x.year, 6, 1) : 0;
+    }
     function mergeLatest(iptv, tmdb) {
-        var now = new Date().getFullYear(), seen = {}, out = [];
+        var seen = {}, out = [];
         iptv.concat(tmdb).forEach(function (x, i) {
             if (!x || seen[x.id]) return;
             var bare = norm(x), k = bare + "|" + (x.year || "");
             if (bare && seen[k]) return;
             seen[x.id] = 1; if (bare) seen[k] = 1;
-            out.push({ x: x, y: x.year || now, i: i });
+            out.push({ x: x, d: dateOf(x), i: i });
         });
-        out.sort(function (a, b) { return b.y - a.y || a.i - b.i; });
+        // newest first by date (a playlist title of January no longer above a November one from TMDB)
+        out.sort(function (a, b) { return b.d - a.d || a.i - b.i; });
         return out.slice(0, 80).map(function (o) { return o.x; });
     }
 
@@ -296,7 +299,7 @@
        From what you watched lately (8 movies or series, from any tab): TMDB's recommendations for each, the ones found
        for several first, only Telugu, Tamil, Kannada, Malayalam or Hindi films and shows, none you have watched. Asked
        again every 12 hours, or when you watch something new; each card is your playlist's copy or the Stremio title. */
-    var REC = "telugu_rec_v1", REC_TTL = 12 * 3600 * 1000, REC_LANG = { te: 1, ta: 1, kn: 1, ml: 1, hi: 1 }, recBusy = false;
+    var REC = "telugu_rec_v2", REC_TTL = 12 * 3600 * 1000, REC_LANG = { te: 1, ta: 1, kn: 1, ml: 1, hi: 1 }, recBusy = false;
     function recSeeds() {
         var out = [];
         ["movies", "series"].forEach(function (k) { D.recentlyWatched(k).slice(0, 6).forEach(function (it) { out.push(it); }); });
@@ -486,6 +489,7 @@
                 make: opts.make || function (it) { return TV.card.poster(it); },
                 onFocus: function (i, it) { bgSoon(it.item || it); }
             });
+            s._title = title;
             strips.push(s);
             rowsEl.appendChild(s.root);
         }
@@ -505,6 +509,7 @@
                 var anyList = FEEDS.some(function (f) { return (lists[f.key] || []).length; });
                 empty(!key() ? "Add your TMDB key in Settings to see Telugu movies and series." :
                       !anyList ? (FEEDS.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
+                      TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K… They appear here as they are found." :
                       "Link your Stremio account (with your TorBox addon) in Settings to play these titles.");
                 return;
             }
@@ -542,13 +547,14 @@
             var mine = ++token;
             loadAll(changed);
             loadRec(changed);
+            pending = 0;
             Promise.all(FEEDS.map(function (f) { return itemsOf(f); }).concat([recItems()])).then(function (l) {
                 var by = {}, rec = l[FEEDS.length] || [];
                 FEEDS.forEach(function (f, i) { by[f.key] = l[i]; });
                 // the rows, in this order (Continue Watching above them): latest movies from your IPTV and Stremio together,
                 // latest series, your IPTV's new series, then the popular ones
                 var rows = [
-                    { title: "Latest Telugu Movies", kind: "movies", items: mergeLatest(iptvRow("movies"), by.lm) },
+                    { title: "Latest Telugu Movies", kind: "movies", items: mergeLatest(iptvRow("movies"), (by.lm || []).concat(by.ln || [])) },
                     { title: "Latest Telugu Series", kind: "series", items: by.ls },
                     { title: "Latest Telugu Series on IPTV", kind: "series", items: iptvRow("series") },
                     { title: "Latest Hindi Movies", kind: "movies", items: mergeLatest(iptvRow("movies", "hi"), by.lh) },
@@ -558,9 +564,10 @@
                     { title: "Recommended for You", kind: "mixed", items: rec, underCw: true }
                 ];
                 if (mine !== token) return;
-                var z = zone;
+                var z = zone, keep = where();
                 draw(rows);
                 zone = Math.min(z, strips.length - 1);
+                back(keep);
                 if (zone < 0 && !featured.length) zone = 0;
                 if (visible) paint();
             }, function (e) { TV.log("telugu: " + e.message); });
@@ -589,7 +596,30 @@
         var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
         D.onChange(changed);
         // titles found to have no Full HD / 4K stream leave the rows, but never under the focus while you browse them
-        var settle = TV.debounce(function () { if (dirty && visible && (zone === -1 || TV.shell.focusOn() !== "view") && TV.topNav() === TV.shell.screen) render(); }, 3000);
+        /* New titles found (or gone) are drawn also while you browse the rows: each row keeps the title under its focus,
+           and the rows are drawn again only once you have not pressed a key for 2.5 s */
+        var lastKey = 0;
+        var settle = TV.debounce(function () {
+            if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
+            if (zone >= 0 && TV.shell.focusOn() === "view" && Date.now() - lastKey < 2500) { settle(); return; }
+            render();
+        }, 3000);
+        function where() {
+            var at = {};
+            strips.forEach(function (s, i) { var c = s.current(); at[s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
+            return at;
+        }
+        function back(at) {
+            strips.forEach(function (s, i) {
+                var w = at[s._title];
+                if (!w) return;
+                var j = -1;
+                s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
+                if (j < 0) j = Math.min(w.i, s.items.length - 1);
+                if (j > 0) s.focus(j, true);
+                if (w.on) zone = i;
+            });
+        }
         probed = function () { dirty = true; settle(); };
         return {
             show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
@@ -598,6 +628,7 @@
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
                 var K = TV.KEY;
+                lastKey = Date.now();
                 if (!strips.length && !heroNav) return false;
                 if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
                 if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }

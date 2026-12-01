@@ -35,9 +35,9 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
-    var CACHE = "world_cache_v4_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "world_cache_v5_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
     // camera copies, also when written as one word: HDCAMRip, HDTSRip, CAM-HD, TSRip...
-    var CAM = /\b((?:hd|hq|new)?-?cam(?:-?rip|-?hd)?|(?:hd-?)?ts(?:-?rip)?|hdts\w*|telesync|tele(?:sync|cine|scr(?:een)?)?|(?:hd-?)?tc(?:-?rip)?|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
+    var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };   // js/stremio.js isCam
 
     function day(n) { return new Date(Date.now() - (n || 0) * 864e5).toISOString().slice(0, 10); }
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
@@ -46,7 +46,7 @@
        Each language's own thresholds (TMDB votes: an English title needs many more to be more than noise).
        Indonesian: horror only (movies: genre 27; series: Mystery 9648 or Sci-Fi & Fantasy 10765). */
     var LANGS = {
-        en: { name: "English", latestVotes: 25, seriesVotes: 10, trendDays: 120, genreVotes: 150, topM: 800, topS: 250, pages: 2 },
+        en: { name: "English", latestVotes: 15, seriesVotes: 10, trendDays: 120, genreVotes: 150, topM: 800, topS: 250, pages: 2 },
         ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 365, genreVotes: 10, topM: 40, topS: 20, pages: 2 },
         id: { name: "Indonesian", latestVotes: 0, seriesVotes: 0, trendDays: 730, genreVotes: 2, topM: 8, topS: 2, pages: 5, horror: true }
     };
@@ -81,7 +81,10 @@
         // latest movies, newest first. English: out to watch at home already (digital or disc release). Korean and
         // Indonesian films rarely have their home release on TMDB: any out already (the Full HD / 4K check leaves out
         // the ones only in cinemas)
-        feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, L.pages);
+        if (l === "en") feed("lm_en", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&release_date.gte=" + day(75) + "&vote_count.gte=" + L.latestVotes; }, 4);
+        else feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, L.pages);
+        // the newest ones TMDB has no length for yet (the 60 minutes rule leaves them out): one more list, without it
+        if (l !== "en") feed("ln_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, 2);
         feed("tm_" + l, "movies", l, function () { return "sort_by=popularity.desc&primary_release_date.gte=" + day(L.trendDays) + homeOut(l) + only(l, "movies"); }, L.pages);
         feed("ls_" + l, "series", l, function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + L.seriesVotes + NOT_KIDS + only(l, "series"); }, L.pages);
         // trending series: the most watched among the ones with an episode out lately
@@ -107,8 +110,8 @@
     function gk(g, kind) { return ["en", "ko", "id"].map(function (l) { return "g" + g.key + kind + "_" + l; }).filter(function (k) { return byKey[k]; }); }
     var ROWS = [
         { title: "Latest English Movies", feeds: ["lm_en"], kind: "movies", hero: 3 },
-        { title: "Latest Korean Movies", feeds: ["lm_ko"], kind: "movies", iptv: "movies", hero: 2 },
-        { title: "Latest Indonesian Horror", feeds: ["lm_id", "ls_id"], kind: "mixed", hero: 1 },
+        { title: "Latest Korean Movies", feeds: ["lm_ko", "ln_ko"], kind: "movies", iptv: "movies", hero: 2, byDate: true },
+        { title: "Latest Indonesian Horror", feeds: ["lm_id", "ln_id", "ls_id"], kind: "mixed", hero: 1, byDate: true },
         { title: "Trending English Movies", feeds: ["tm_en"], kind: "movies", hero: 2 },
         { title: "Trending Korean Movies", feeds: ["tm_ko"], kind: "movies" },
         { title: "Trending Indonesian Horror", feeds: ["tm_id", "ts_id"], kind: "mixed" },
@@ -146,22 +149,11 @@
     /* ---------- a title TMDB has no IMDb id for (often a small Indonesian or Korean film) ----------
        Your addons find streams by IMDb id: the title is looked up by name in Stremio's Cinemeta (its English name,
        then its original one), the same year (one off allowed) */
-    function fold(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\uac00-\ud7a3]+/g, ""); }
-    function cinemeta(type, name, year) {
-        if (!name) return Promise.resolve("");
-        return TV.fetchJSON("https://v3-cinemeta.strem.io/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
-            var metas = (j && j.metas) || [], want = fold(name), hit = "";
-            metas.forEach(function (m) {
-                var y = parseInt(String(m.releaseInfo || m.year || ""), 10) || 0;
-                if (!hit && /^tt\d+$/.test(m.id || "") && fold(m.name) === want && (!year || !y || Math.abs(y - year) <= 1)) hit = m.id;
-            });
-            return hit;
-        }, function () { return ""; });
-    }
+    var COUNTRY = { ko: /korea/i, id: /indonesia/i, en: /\b(united states|usa|united kingdom|uk|canada|australia|ireland|new zealand)\b/i };
     if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
         var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
         if (!r) return Promise.resolve("");
-        return cinemeta(type, r.t, r.y).then(function (id) { return id || (r.o && r.o !== r.t ? cinemeta(type, r.o, r.y) : ""); });
+        return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null);
     };
 
     /* ---------- TMDB, four questions at a time ---------- */
@@ -184,7 +176,7 @@
     /* A TMDB result, small (t: title, o: original title, y: year: what data.js findTitles reads; l: its language) */
     function ref(r) {
         var d = r.release_date || r.first_air_date || "";
-        return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: +(d.slice(0, 4)) || 0, l: r.original_language || "",
+        return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
                  p: r.poster_path || "", b: r.backdrop_path || "", ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0 };
     }
     function fetchFeed(f) {
@@ -245,7 +237,7 @@
     function virtual(kind, r) {
         var a = TV.stremio && TV.stremio.account(), type = kind === "series" ? "series" : "movie";
         if (!a || !r || !r.id) return null;
-        var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, cat: a.id + ":tmdb", added: 0,
+        var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, released: r.d || "", cat: a.id + ":tmdb", added: 0,
                   poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "", plot: r.ov || "", rating: 0,
                   tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, isWorldTmdb: true, wLang: r.l || "", wVote: r.v || 0, noIptvSource: true,
                   id: a.id + (type === "series" ? "|st" : "|mt") + r.id };
@@ -265,7 +257,7 @@
             refs.forEach(function (r) {
                 var x = mine[r.id];
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
-                if (r.l === "id" && !LOW[(type === "series" ? "s" : "m") + r.id]) { LOW[(type === "series" ? "s" : "m") + r.id] = 1; if (S2) S2.imdbOf(type, r.id).then(function (im) { if (im) LOW[im] = 1; }); }   // asked once
+                if (r.l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;   // js/stremio.js finds the TMDB id of an IMDb id itself
                 if (!x) {
                     // a Stremio title only once your addons are known to have a stream for it (asked in the background,
                     // in the rows' order; the rows grow as the answers come, a title never shows and then goes)
@@ -301,6 +293,7 @@
     /* A row's titles, all of them (the row shows the first ROW_MAX, See All the rest) */
     function rowItems(r, by) {
         var items = blend(r.feeds.map(function (k) { return by[k] || []; }), 2000);
+        if (r.byDate) items = byDateDesc(items);   // several lists of the newest: newest first, whichever list
         if (r.iptv === "movies") items = mergeLatest(iptvRow("movies"), items, 2000);
         else if (r.iptv) items = iptvRow(r.iptv, 500);
         return items;
@@ -320,18 +313,28 @@
         return out.slice(0, max || 60);
     }
     function norm(x) { return String(x.title || x.name || "").toLowerCase().replace(/\(\d{4}\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9가-힣]+/g, ""); }
-    /* Latest movies from both: your IPTV's new Korean titles and TMDB's, newest year first, each title once */
+    /* When a title came out: TMDB's release date; a playlist's title: when your playlist added it, or its year */
+    function dateOf(x) {
+        var d = x.released ? Date.parse(x.released) : 0;
+        if (d) return d;
+        if (x.added > 1e9) return Math.min(Date.now(), x.added * (x.added > 1e12 ? 1 : 1000));
+        return x.year ? Date.UTC(x.year, 6, 1) : 0;
+    }
+    function byDateDesc(items) {
+        return items.map(function (x, i) { return { x: x, d: dateOf(x), i: i }; })
+            .sort(function (a, b) { return b.d - a.d || a.i - b.i; }).map(function (o) { return o.x; });
+    }
+    /* Latest movies from both: your IPTV's new Korean titles and TMDB's, newest first (by date, not by year), each title once */
     function mergeLatest(iptv, tmdbItems, max) {
-        var now = new Date().getFullYear(), seen = {}, out = [];
-        iptv.concat(tmdbItems).forEach(function (x, i) {
+        var seen = {}, out = [];
+        iptv.concat(tmdbItems).forEach(function (x) {
             if (!x || seen[x.id]) return;
             var b = norm(x), k = b + "|" + (x.year || "");
             if (b && seen[k]) return;
             seen[x.id] = 1; if (b) seen[k] = 1;
-            out.push({ x: x, y: x.year || now, i: i });
+            out.push(x);
         });
-        out.sort(function (a, b) { return b.y - a.y || a.i - b.i; });
-        return out.slice(0, max || 80).map(function (o) { return o.x; });
+        return byDateDesc(out).slice(0, max || 80);
     }
 
     /* ---------- Recommended for You, Because You Watched ----------
@@ -584,6 +587,7 @@
                 make: function (it) { return it.seeAll ? seeAllCard(it) : opts.make ? opts.make(it) : TV.card.poster(it); },
                 onFocus: function (i, it) { if (it.seeAll) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
             });
+            s._title = title;
             strips.push(s);
             rowsEl.appendChild(s.root);
         }
@@ -653,9 +657,10 @@
                     return { title: r.title, kind: r.kind, hero: r.hero, items: all.slice(0, ROW_MAX), all: all, def: r };
                 });
                 if (mine !== token) return;
-                var z = zone;
+                var z = zone, keep = where();
                 draw(rows, rec);
                 zone = Math.min(z, strips.length - 1);
+                back(keep);
                 if (zone < 0 && !featured.length) zone = 0;
                 if (visible) paint();
             }, function (e) { TV.log("world: " + e.message); });
@@ -778,7 +783,30 @@
         var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
         D.onChange(changed);
         // titles found to have no Full HD / 4K stream leave the rows, but never under the focus while you browse them
-        var settle = TV.debounce(function () { if (dirty && visible && (zone === -1 || TV.shell.focusOn() !== "view") && TV.topNav() === TV.shell.screen) render(); }, 3000);
+        /* New titles found (or gone) are drawn also while you browse the rows: each row keeps the title under its focus,
+           and the rows are drawn again only once you have not pressed a key for 2.5 s */
+        var lastKey = 0;
+        var settle = TV.debounce(function () {
+            if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
+            if (zone >= 0 && TV.shell.focusOn() === "view" && Date.now() - lastKey < 2500) { settle(); return; }
+            render();
+        }, 3000);
+        function where() {
+            var at = {};
+            strips.forEach(function (s, i) { var c = s.current(); at[s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
+            return at;
+        }
+        function back(at) {
+            strips.forEach(function (s, i) {
+                var w = at[s._title];
+                if (!w) return;
+                var j = -1;
+                s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
+                if (j < 0) j = Math.min(w.i, s.items.length - 1);
+                if (j > 0) s.focus(j, true);
+                if (w.on) zone = i;
+            });
+        }
         probed = function () { dirty = true; settle(); gridSoon(); };
         return {
             show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
@@ -787,6 +815,7 @@
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
                 var K = TV.KEY;
+                lastKey = Date.now();
                 if (!strips.length && !heroNav) return false;
                 if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
                 if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }

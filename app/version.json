@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.26",
+ "version": "1.4.17.27",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Movie lists show feature films only (short films had crowded real releases out), and titles TMDB has no IMDb id for are found by name, in both apps.",
+ "notes": "Fixes from the independent review: more Indonesian, Korean and Telugu titles found (IMDb lookup by original name, newest films with no length yet), rows update while you browse, language tags back in Versions, Hindi movies keep Hindi sound, latest rows sorted by date, betting-ad and foreign-dub copies played last.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
