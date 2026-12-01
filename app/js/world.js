@@ -35,7 +35,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
-    var CACHE = "world_cache_v6_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "world_cache_v7_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
     // camera copies, also when written as one word: HDCAMRip, HDTSRip, CAM-HD, TSRip...
     var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };   // js/stremio.js isCam
 
@@ -47,7 +47,7 @@
        Indonesian: horror only (movies: genre 27; series: Mystery 9648 or Sci-Fi & Fantasy 10765). */
     var LANGS = {
         en: { name: "English", latestVotes: 15, seriesVotes: 10, trendDays: 120, genreVotes: 150, topM: 800, topS: 250, pages: 2 },
-        ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 365, genreVotes: 10, topM: 40, topS: 20, pages: 4 },
+        ko: { name: "Korean", latestVotes: 2, seriesVotes: 2, trendDays: 730, genreVotes: 10, topM: 40, topS: 20, pages: 4 },
         id: { name: "Indonesian", latestVotes: 0, seriesVotes: 0, trendDays: 730, genreVotes: 2, topM: 8, topS: 2, pages: 5, horror: true }
     };
     var ID_SERIES = "9648%7C10765";
@@ -67,12 +67,14 @@
     // (Ain, Tumbal Proyek…) out of the newest pages and never have streams
     function homeOut(l) { return (l === "en" ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "&primary_release_date.lte=" + day()) + "&with_runtime.gte=60"; }
     function recent(kind) { return (kind === "series" ? "&first_air_date.gte=" : "&primary_release_date.gte=") + day(RECENT_DAYS); }
-    var NOT_KIDS = "&without_genres=16%2C10751%2C10762%2C10764%2C10767";   // no animation, family, kids, reality or talk shows
+    var NOT_KIDS = "&without_genres=16%2C99%2C10402%2C10751%2C10762%2C10764%2C10767";   // no animation, docs, concert films, family, kids, reality or talk shows
+    // preferred genres for English & Korean: Action, Thriller, Horror, Sci-Fi, Crime, Mystery, Comedy (no pure romance/melodrama/docs)
+    var PREF_M = "28%7C53%7C27%7C878%7C80%7C9648%7C35", PREF_S = "10759%7C10765%7C80%7C9648%7C35";
     var FEEDS = [];
     function feed(k, kind, lang, q, pages) { FEEDS.push({ key: k, kind: kind, lang: lang, q: q, pages: pages || 1 }); }
-    // the language's own genre filter: Indonesian ones are horror (and the genre asked, if any)
+    // the language's own genre filter: Indonesian ones are horror; English & Korean default to preferred genres
     function only(lang, kind, genre) {
-        if (!LANGS[lang].horror) return genre ? "&with_genres=" + genre : "";
+        if (!LANGS[lang].horror) return "&with_genres=" + (genre || (kind === "series" ? PREF_S : PREF_M));
         if (kind === "series") return "&with_genres=" + ID_SERIES;
         return "&with_genres=27" + (genre && genre !== "27" ? "%2C" + genre : "");
     }
@@ -81,16 +83,17 @@
         // latest movies, newest first. English: out to watch at home already (digital or disc release). Korean and
         // Indonesian films rarely have their home release on TMDB: any out already (the Full HD / 4K check leaves out
         // the ones only in cinemas)
-        if (l === "en") feed("lm_en", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&release_date.gte=" + day(75) + "&vote_count.gte=" + L.latestVotes; }, 4);
-        else feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=" + L.latestVotes + only(l, "movies"); }, L.pages);
+        if (l === "en") feed("lm_en", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&release_date.gte=" + day(75) + "&vote_count.gte=" + L.latestVotes + NOT_KIDS + only(l, "movies"); }, 4);
+        else feed("lm_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=" + L.latestVotes + NOT_KIDS + only(l, "movies"); }, L.pages);
         // the newest ones TMDB has no length for yet (the 60 minutes rule leaves them out): one more list, without it (0 votes allowed so brand-new releases are not missed)
-        if (l !== "en") feed("ln_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=0" + only(l, "movies"); }, 2);
-        // Indonesian horror: a second newest-first list with 2+ votes reaches past unstreamed cinema releases into 2025/2024 hits
-        if (l === "id") feed("lmp_id", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=2" + only(l, "movies"); }, 4);
-        feed("tm_" + l, "movies", l, function () { return "sort_by=popularity.desc&primary_release_date.gte=" + day(L.trendDays) + homeOut(l) + only(l, "movies"); }, L.pages);
+        if (l !== "en") feed("ln_" + l, "movies", l, function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=0" + NOT_KIDS + only(l, "movies"); }, 2);
+        // Korean & Indonesian: a second newest-first list with higher votes reaches past unstreamed cinema releases into 2025/2024 hits
+        if (l === "ko") feed("lmp_ko", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=10" + NOT_KIDS + only(l, "movies"); }, 4);
+        if (l === "id") feed("lmp_id", "movies", l, function () { return "sort_by=primary_release_date.desc" + homeOut(l) + "&vote_count.gte=2" + NOT_KIDS + only(l, "movies"); }, 4);
+        feed("tm_" + l, "movies", l, function () { return "sort_by=popularity.desc&primary_release_date.gte=" + day(L.trendDays) + homeOut(l) + NOT_KIDS + only(l, "movies"); }, L.pages);
         feed("ls_" + l, "series", l, function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + L.seriesVotes + NOT_KIDS + only(l, "series"); }, L.pages);
-        // trending series: the most watched among the ones with an episode out lately
-        feed("ts_" + l, "series", l, function () { return "sort_by=popularity.desc&air_date.gte=" + day(l === "id" ? 365 : 60) + "&air_date.lte=" + day() + NOT_KIDS + only(l, "series"); }, L.pages);
+        // trending series: the most watched among the ones with an episode out lately (Korean & Indonesian: 1 year, since most K-dramas are 1-season)
+        feed("ts_" + l, "series", l, function () { return "sort_by=popularity.desc&air_date.gte=" + day(l === "en" ? 60 : 365) + "&air_date.lte=" + day() + NOT_KIDS + only(l, "series"); }, L.pages);
     });
     GENRES.forEach(function (g) {
         ["en", "ko", "id"].forEach(function (l) {
@@ -106,7 +109,7 @@
     });
     /* Just Out at Home: English films out to watch at home in the last 30 days (digital or disc), the most watched first:
        the cinema hits that just came out in Full HD / 4K */
-    feed("jo_en", "movies", "en", function () { return "sort_by=popularity.desc&with_release_type=4%7C5&release_date.gte=" + day(30) + "&release_date.lte=" + day() + "&primary_release_date.gte=" + day(400) + "&with_runtime.gte=60&vote_count.gte=5" + NOT_KIDS; }, 2);
+    feed("jo_en", "movies", "en", function () { return "sort_by=popularity.desc&with_release_type=4%7C5&release_date.gte=" + day(30) + "&release_date.lte=" + day() + "&primary_release_date.gte=" + day(400) + "&with_runtime.gte=60&vote_count.gte=5" + NOT_KIDS + "&with_genres=" + PREF_M; }, 2);
     /* For a weeknight: thrillers and horror of 100 minutes or less (English, Korean; Indonesian horror) */
     ["en", "ko", "id"].forEach(function (l) {
         var L = LANGS[l];
@@ -125,7 +128,7 @@
     var ROWS = [
         { title: "Just Out at Home", feeds: ["jo_en"], kind: "movies", hero: 2 },
         { title: "Latest English Movies", feeds: ["lm_en"], kind: "movies", hero: 3 },
-        { title: "Latest Korean Movies", feeds: ["lm_ko", "ln_ko"], kind: "movies", iptv: "movies", hero: 2, byDate: true },
+        { title: "Latest Korean Movies", feeds: ["lm_ko", "ln_ko", "lmp_ko", "tm_ko"], kind: "movies", iptv: "movies", hero: 2, byDate: true },
         { title: "Latest Indonesian Horror", feeds: ["lm_id", "ln_id", "lmp_id", "tm_id", "ls_id"], kind: "mixed", hero: 1, byDate: true },
         { title: "Trending English Movies", feeds: ["tm_en"], kind: "movies", hero: 2 },
         { title: "Trending Korean Movies", feeds: ["tm_ko"], kind: "movies" },
