@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.18",
+ "version": "1.4.17.19",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Subtitles off by default (Settings > Subtitles turns them back on).",
+ "notes": "Ready for the new APL TV World app (English, Korean and Indonesian horror). Nothing changes in this app.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -45,6 +45,7 @@
   "js/vod.js",
   "js/library.js",
   "js/telugu.js",
+  "js/world.js",
   "js/detail.js",
   "js/person.js",
   "js/search.js",

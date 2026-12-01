@@ -166,7 +166,8 @@
         audio.forEach(function (a) { if (a.index === curA) chosenAudio = a; });
         if (audio.length > 1) {
             var wants = [TV.pref("audioLang"), TV.pref("audioLang2")];
-            if (TV.teluguAudio && vod && TV.teluguAudio(vod.item)) wants.unshift("te");   // fork: Telugu sound for a South Indian title (js/telugu.js)
+            var own = TV.teluguAudio && vod && TV.teluguAudio(vod.item);
+            if (own) wants.unshift(own);   // fork: Telugu sound for a South Indian title (js/telugu.js), Korean / Indonesian for those (js/world.js)
             for (var i = 0; i < wants.length; i++) {
                 var w = wants[i], hit = null;
                 if (!w || w === "none") continue;
