@@ -74,7 +74,9 @@ final class Player {
                 int t = d.getType();
                 if (t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
                     || t == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
+                    || t == android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY
                     || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || t == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
                     || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
                     || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return true;
             }
@@ -84,9 +86,15 @@ final class Player {
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
-            androidx.media3.exoplayer.audio.AudioSink sink = super.buildAudioSink(c, floatOut, params);
-            if (sink == null) return null;
             final android.content.Context ctx = c.getApplicationContext();
+            androidx.media3.exoplayer.audio.AudioSink sink = hasHeadset(ctx)
+                ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c)
+                    .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setEnableFloatOutput(floatOut)
+                    .setEnableAudioTrackPlaybackParams(params)
+                    .build()
+                : super.buildAudioSink(c, floatOut, params);
+            if (sink == null) return null;
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
                 @Override public boolean supportsFormat(Format format) {
                     if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && hasHeadset(ctx)) return false;
