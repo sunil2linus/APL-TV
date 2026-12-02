@@ -420,7 +420,7 @@
     /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ----------
        Your playlist's (or your Stremio addons') episode list, asked again every 3 hours for the shows you watched in
        the last 60 days; the card is the episode itself and plays it. */
-    var NEWEP = "telugu_newep_v1", NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
+    var NEWEP = "telugu_newep_v1", NEW_FAST = 5 * 60 * 1000, NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
     function newEpStore() {
         if (!newEp) { try { newEp = JSON.parse(global.localStorage.getItem(NEWEP) || "{}") || {}; } catch (e) { newEp = {}; } }
         return newEp;
@@ -455,15 +455,20 @@
     /* The shows (that pass mine) with a new episode: what is known now; the rest asked in the background (found: when one is) */
     function newEpisodes(mine, found) {
         var out = [], now = Date.now(), store = newEpStore();
-        D.recentlyWatched("series").slice(0, 20).forEach(function (it) {
+        D.recentlyWatched("series").slice(0, 20).forEach(function (it, idx) {
             var r = D.resumeOf(it.id);
             if (!mine(it) || !r || !r.series || !r.done || r.upNext || r.manual || now - r.at > NEW_DAYS * 864e5) return;
-            var c = store[it.id];
-            if (!c || c.last !== r.at || now - c.at > NEW_TTL) checkNew(it, r, found);
+            var c = store[it.id], ttl = idx < 10 ? NEW_FAST : NEW_TTL;
+            if (!c || c.last !== r.at || now - c.at > ttl) checkNew(it, r, found);
             if (c && c.last === r.at && c.ep) out.push({ item: it, resume: r, newEp: c.ep });
         });
         return out;
     }
+    setInterval(function () {
+        if (document.hidden || !view) return;
+        var ids = known(), te = teCats();
+        newEpisodes(function (it) { return it.isTeluguTmdb || te[it.cat] || (it.tmdb && ids[(it.kind === "series" ? "s" : "m") + it.tmdb]) || (it._ref && ids[(it.kind === "series" ? "s" : "m") + it._ref.id]); }, function () { probed(); });
+    }, NEW_FAST);
 
     /* ---------- the rows: their lists (See All: the whole list, more pages asked of TMDB near its end) ---------- */
     var ROW_MAX = 45, NAMES = { te: "Telugu", hi: "Hindi", ta: "Tamil", kn: "Kannada", ml: "Malayalam" };

@@ -473,7 +473,7 @@
     }
 
     /* ---------- New Episodes: a show you finished the last episode of, when a newer one is out ---------- */
-    var NEWEP = "world_newep_v1", NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
+    var NEWEP = "world_newep_v1", NEW_FAST = 5 * 60 * 1000, NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
     function newEpStore() {
         if (!newEp) { try { newEp = JSON.parse(global.localStorage.getItem(NEWEP) || "{}") || {}; } catch (e) { newEp = {}; } }
         return newEp;
@@ -507,15 +507,16 @@
     }
     function newEpisodes(found) {
         var out = [], now = Date.now(), store = newEpStore();
-        D.recentlyWatched("series").slice(0, 20).forEach(function (it) {
+        D.recentlyWatched("series").slice(0, 20).forEach(function (it, idx) {
             var r = D.resumeOf(it.id);
             if (!r || !r.series || !r.done || r.upNext || r.manual || now - r.at > NEW_DAYS * 864e5) return;
-            var c = store[it.id];
-            if (!c || c.last !== r.at || now - c.at > NEW_TTL) checkNew(it, r, found);
+            var c = store[it.id], ttl = idx < 10 ? NEW_FAST : NEW_TTL;
+            if (!c || c.last !== r.at || now - c.at > ttl) checkNew(it, r, found);
             if (c && c.last === r.at && c.ep) out.push({ item: it, resume: r, newEp: c.ep });
         });
         return out;
     }
+    setInterval(function () { if (!document.hidden && view) newEpisodes(function () { probed(); }); }, NEW_FAST);
 
     /* ---------- the tab (like js/telugu.js's) ---------- */
     function makeView() {
