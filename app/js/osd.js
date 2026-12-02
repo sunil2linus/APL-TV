@@ -194,7 +194,15 @@
             if (picked) TV.log("subtitles: the forced ones (" + (picked.lang || "?") + ") on by themselves");
         }
         if (picked) { TV.player.subtitlesOff(false); TV.player.selectTrack("TEXT", picked.index); }
-        else TV.player.subtitlesOff(true);
+        else {
+            TV.player.subtitlesOff(true);
+            // fork: when a foreign-language video (e.g. Indonesian/Korean) has no embedded English subtitles, auto-fetch from OpenSubtitles
+            var ownL = TV.teluguAudio && vod && TV.teluguAudio(vod.item);
+            var wantSub = TV.pref("subLang");
+            if (wantSub !== "off" && ((heard && heard !== TV.lang) || (ownL && ownL !== TV.lang) || (wantSub && wantSub !== "auto"))) {
+                findOS(true);
+            }
+        }
         subsOn = !!picked;
     }
 
@@ -293,13 +301,24 @@
         return s.type === "xtream" && !!s.account && +s.account.max >= 2;
     }
     function osTarget() {
-        return TV.meta.lookup(vod.item).then(function (m) {
-            if (!m || !m.imdbId) return null;
-            if (vod.ep) return OS + "series/" + m.imdbId + ":" + vod.ep.season + ":" + vod.ep.episode + ".json";
-            return OS + "movie/" + m.imdbId + ".json";
+        var it = vod && vod.item, direct = it && (/^tt\d+$/.test(String(it.sid || "")) ? it.sid : /^tt\d+$/.test(String(it.seriesId || "")) ? it.seriesId : "");
+        function buildUrl(im) {
+            if (!im) return null;
+            if (vod.ep) return OS + "series/" + im + ":" + vod.ep.season + ":" + vod.ep.episode + ".json";
+            return OS + "movie/" + im + ".json";
+        }
+        if (direct) return Promise.resolve(buildUrl(direct));
+        return TV.meta.lookup(it).then(function (m) {
+            if (m && m.imdbId) return buildUrl(m.imdbId);
+            // fork: fall back to Cinemeta-resolved IMDb id (for regional films like Badut Gendong where TMDB has no IMDb id)
+            var tmdbId = (m && m.tmdbId) || (it && (it.tmdb || (it._ref && it._ref.id)));
+            if (tmdbId && TV.stremio && TV.stremio.imdbOf) {
+                return TV.stremio.imdbOf(vod.ep ? "series" : "movie", tmdbId).then(buildUrl, function () { return null; });
+            }
+            return null;
         });
     }
-    function findOS() {
+    function findOS(autoPick) {
         if (!vod || os.state === "loading") return;
         os = { state: "loading", list: [] };
         refreshPop();
@@ -325,6 +344,11 @@
             os = { state: list.length ? "ready" : "none", list: list };
             TV.log("opensubtitles: " + list.length + " found");
             refreshPop();
+            if (autoPick && !ext && !subsOn && list.length) {
+                var want = wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")) || "en";
+                var hit = list.filter(function (s) { return s.lang === want || s.lang === "en"; })[0];
+                if (hit) useOS(hit);
+            }
         }).catch(function (e) {
             if (vod !== my) return;
             TV.log("opensubtitles: " + e.message);
