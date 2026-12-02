@@ -56,8 +56,47 @@
             infoOf = it;
             fillInfo(info, it, function () { return infoOf === it; });
         }
+        /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
+        function stopPlotScroll(box) {
+            if (!box) return;
+            if (box._pTimer) { clearTimeout(box._pTimer); box._pTimer = null; }
+            if (box._pRaf) { global.cancelAnimationFrame(box._pRaf); box._pRaf = null; }
+        }
+        function startPlotScroll(box, still) {
+            stopPlotScroll(box);
+            var outer = box.querySelector(".wfocus__plot"), inner = box.querySelector(".wfocus__plotin");
+            if (!outer || !inner) return;
+            inner.style.transform = "translateY(0)";
+            function cycle() {
+                if (!still()) { stopPlotScroll(box); return; }
+                var max = inner.scrollHeight - outer.clientHeight;
+                if (max <= 4) return;
+                box._pTimer = setTimeout(function () {
+                    box._pTimer = null;
+                    if (!still()) return;
+                    var t0 = 0, speed = 18;   // ~18 px/s (~2 s per line: slow enough to read comfortably on TV)
+                    function step(ts) {
+                        if (!still()) { stopPlotScroll(box); return; }
+                        if (!t0) t0 = ts;
+                        var y = Math.min(max, ((ts - t0) / 1000) * speed);
+                        inner.style.transform = "translateY(" + (-y).toFixed(1) + "px)";
+                        if (y < max) { box._pRaf = global.requestAnimationFrame(step); return; }
+                        box._pRaf = null;
+                        box._pTimer = setTimeout(function () {
+                            box._pTimer = null;
+                            if (!still()) return;
+                            inner.style.transform = "translateY(0)";
+                            cycle();
+                        }, 4000);
+                    }
+                    box._pRaf = global.requestAnimationFrame(step);
+                }, 10000);
+            }
+            cycle();
+        }
         /* box: the name, year, rating, language, quality and plot of it (the plot asked of TMDB when the card has none) */
         function fillInfo(box, it, still) {
+            stopPlotScroll(box);
             var bits = [], q = badge(it), lang = cfg.lang ? cfg.lang(it) : "";
             if (it.year) bits.push(String(it.year));
             var vote = it.wVote || it.rating || 0;
@@ -67,12 +106,16 @@
             box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
                 "<div style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:12px'>" + esc(bits.join("  ·  ")) +
                 (q ? " <span style='display:inline-block;margin-left:16px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>" : "") + "</div>" +
-                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden'>" + esc(it.plot || "") + "</div>";
-            if (!it.plot && TV.meta && TV.meta.enabled()) {
+                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(it.plot || "") + "</div></div>";
+            startPlotScroll(box, still);
+            if ((!it.plot || it.plot.length >= 398) && TV.meta && TV.meta.enabled()) {
                 TV.meta.lookup(it).then(function (m) {
                     if (!still() || !m || !m.overview) return;
-                    var p = box.querySelector(".wfocus__plot");
-                    if (p) p.textContent = m.overview;
+                    var p = box.querySelector(".wfocus__plotin");
+                    if (p && m.overview.length > (p.textContent || "").length) {
+                        p.textContent = m.overview;
+                        startPlotScroll(box, still);
+                    }
                 });
             }
         }
@@ -482,7 +525,7 @@
             changed: changed,
             probed: function () { dirty = true; settle(); gridSoon(); },
             show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
-            hide: function () { closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
+            hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
