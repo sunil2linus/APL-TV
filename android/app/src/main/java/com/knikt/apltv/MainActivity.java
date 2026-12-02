@@ -425,8 +425,9 @@ public class MainActivity extends Activity {
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
         @JavascriptInterface public void restore() { player.restore(); }
-        /* fork: hand off a video ExoPlayer cannot decode to an external Android player (VLC, Nova, MX, Just Player, Kodi…) */
-        @JavascriptInterface public boolean openExternal(String url, String title) {
+        /* fork: hand off a video ExoPlayer cannot decode to an external Android player (VLC, Nova, MX, Just Player, Kodi…) with optional OpenSubtitles URL */
+        @JavascriptInterface public boolean openExternal(String url, String title) { return openExternal(url, title, ""); }
+        @JavascriptInterface public boolean openExternal(String url, String title, String subUrl) {
             if (url == null || url.isEmpty()) return false;
             runOnUiThread(() -> {
                 try {
@@ -435,6 +436,12 @@ public class MainActivity extends Activity {
                     if (title != null && !title.isEmpty()) {
                         i.putExtra("title", title);
                         i.putExtra(Intent.EXTRA_TITLE, title);
+                    }
+                    if (subUrl != null && !subUrl.isEmpty()) {
+                        android.net.Uri su = android.net.Uri.parse(subUrl);
+                        i.putExtra("subtitles_location", su);                         // VLC
+                        i.putExtra("subs", new android.net.Uri[] { su });             // MX / Nova / Just Player
+                        i.putExtra("subs.enable", new android.net.Uri[] { su });
                     }
                     i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(Intent.createChooser(i, title != null && !title.isEmpty() ? title : "Open with"));

@@ -1044,14 +1044,25 @@
                 }
                 // a format the screen cannot decode (HEVC 10-bit on a small Android box, AV1 on Shield TV, an old Samsung…)
                 var dec = /DECOD|FORMAT_UNSUPPORTED|NOT_SUPPORTED/i.test(String(e));
-                // fork: automatically fall back to an external Android video player for this video only (next video still uses built-in player)
+                // fork: automatically fall back to an external Android video player for this video only (passing English OpenSubtitles URL if available)
                 if (dec && global.APLAndroid && typeof global.APLAndroid.openExternal === "function") {
                     var cur = TV.player.current && TV.player.current(), realUrl = (cur && cur.url) || o.url;
                     if (realUrl && /^https?:\/\//i.test(realUrl)) {
                         TV.log("osd: decode failed, opening in external player");
+                        var title0 = o.title || "", wantSub = TV.pref("subLang") !== "off";
+                        var subPromise = !wantSub ? Promise.resolve("") :
+                            (ext && ext.url ? Promise.resolve(ext.url) :
+                             osTarget().then(function (u) { return u ? TV.fetchJSON(u, { timeout: 3000 }) : null; }).then(function (j) {
+                                 var subs = (j && j.subtitles) || [];
+                                 var hit = subs.filter(function (s) { return s && s.url && norm(s.lang) === "en"; })[0];
+                                 return hit ? hit.url : "";
+                             }, function () { return ""; }));
                         finish();
                         TV.toast("Opening in external player…");
-                        global.APLAndroid.openExternal(realUrl, o.title || "");
+                        Promise.race([subPromise, new Promise(function (r) { setTimeout(function () { r(""); }, 3000); })]).then(function (subUrl) {
+                            try { global.APLAndroid.openExternal(realUrl, title0, subUrl || ""); }
+                            catch (e2) { global.APLAndroid.openExternal(realUrl, title0); }
+                        });
                         return;
                     }
                 }
