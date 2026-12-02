@@ -398,7 +398,8 @@
 
     function firstEp() { var k = seasonKeys[0]; return k ? seasons[k][0] : null; }
     function findEp(id) { for (var i = 0; i < seasonKeys.length; i++) { var l = seasons[seasonKeys[i]]; for (var j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; } return null; }
-    function nextEp(ep) { var all = allEps(), i = all.indexOf(ep); return i >= 0 ? all[i + 1] || null : null; }
+    // fork: only treat the next episode as immediately available if it has already aired (future episodes wait for New Episodes)
+    function nextEp(ep) { var all = allEps(), i = all.indexOf(ep), nx = i >= 0 ? all[i + 1] || null : null; return nx && !(nx.released && Date.parse(nx.released) > Date.now()) ? nx : null; }
 
     /* ---------- OK held ---------- */
     function titleMenu() {

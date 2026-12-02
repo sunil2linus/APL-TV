@@ -532,10 +532,10 @@
                     var rows = [
                         { title: "New Episodes", kind: "wide", items: newEpisodes(function () { probed(); }), make: function (x) {
                             var e = x.newEp;
-                            return TV.card.wide(x.item, { sub: "New · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
+                            return TV.card.wide(x.item, { sub: "New Episode · " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " · " + e.title : "") });
                         } },
                         { title: T("Continue Watching"), kind: "wide", items: D.continueWatching(), make: function (x) {
-                            var r = x.resume, sub = r.upNext ? T("Up Next") + " · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
+                            var r = x.resume, sub = r.upNext ? "Next Episode · " + (r.epLabel || "") : (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
                             return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
                         } },
                         { title: "Recommended for You", items: rec.rec, sub: "From what you watch" }

@@ -20,9 +20,9 @@
 
     /* ---------- sources ---------- */
     function sources() { return TV.load("sources", []) || []; }
-    /* Watched: 94 % of an episode; a movie in its last 10 minutes or past 90 % (#42: leaving a movie in its end credits,
+    /* Watched: 85 % of an episode (fork); a movie in its last 10 minutes or past 90 % (#42: leaving a movie in its end credits,
        9 minutes long, kept it in Continue Watching) */
-    function finished(pos, dur, movie) { return !!dur && (pos > dur * (movie ? 0.9 : 0.94) || (movie && dur > 40 * 60 && dur - pos <= 10 * 60)); }
+    function finished(pos, dur, movie) { return !!dur && (pos > dur * (movie ? 0.9 : 0.85) || (movie && dur > 40 * 60 && dur - pos <= 10 * 60)); }
     function saveSources(list) { TV.save("sources", list); }
 
     function normServer(s) {
