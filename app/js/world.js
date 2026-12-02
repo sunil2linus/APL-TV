@@ -484,14 +484,26 @@
         try { global.localStorage.setItem(NEWEP, JSON.stringify(newEp)); } catch (e) {}
     }
     function epAfter(it, r, seasons) {
-        var all = [], now = Date.now();
+        var all = [], now = Date.now(), isIptv = !it.virtual;
         Object.keys(seasons || {}).forEach(function (k) { all = all.concat(seasons[k] || []); });
-        all = all.filter(function (e) { return +e.season > 0 && !(e.released && Date.parse(e.released) > now); });
-        all.sort(function (a, b) { return a.season - b.season || a.episode - b.episode; });
-        var w = all.filter(function (e) { return String(e.id) === String(r.ep); })[0], m;
+        all = all.filter(function (e) {
+            var s = isNaN(+e.season) ? 1 : +e.season;
+            return (isIptv ? s >= 0 : s > 0) && !(e.released && Date.parse(e.released) > now);
+        });
+        var hasNum = all.some(function (e) { return +e.episode > 0; });
+        if (hasNum) all.sort(function (a, b) { return (isNaN(+a.season) ? 1 : +a.season) - (isNaN(+b.season) ? 1 : +b.season) || (+a.episode || 0) - (+b.episode || 0); });
+        var wi = -1, w = null, m;
+        all.forEach(function (e, idx) { if (wi < 0 && String(e.id) === String(r.ep)) { wi = idx; w = e; } });
         if (!w && (m = String(r.ep || "").match(/:(\d+):(\d+)$/))) w = { season: +m[1], episode: +m[2] };
         if (!w) return null;
-        return all.filter(function (e) { return (+e.season > +w.season || (+e.season === +w.season && +e.episode > +w.episode)) && !D.watched(it, e); })[0] || null;
+        var ws = isNaN(+w.season) ? 1 : +w.season, we = +w.episode || 0;
+        var byNum = all.filter(function (e) {
+            var es = isNaN(+e.season) ? 1 : +e.season, ee = +e.episode || 0;
+            return (es > ws || (es === ws && ee > we)) && !D.watched(it, e);
+        })[0] || null;
+        if (byNum) return byNum;
+        // IPTV daily serials often have episode_num = 0 or date-based titles: fall back to the next unwatched entry in list order
+        return wi >= 0 ? all.slice(wi + 1).filter(function (e) { return !D.watched(it, e); })[0] || null : null;
     }
     function checkNew(it, r, found) {
         if (checking[it.id]) return;
@@ -516,7 +528,7 @@
         });
         return out;
     }
-    setInterval(function () { if (!document.hidden && view) newEpisodes(function () { probed(); }); }, NEW_FAST);
+    setInterval(function () { if (!document.hidden && view) newEpisodes(function () { view.changed(); }); }, NEW_FAST);
 
     /* ---------- the tab (like js/telugu.js's) ---------- */
     function makeView() {
