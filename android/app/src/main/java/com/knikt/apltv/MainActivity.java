@@ -425,6 +425,25 @@ public class MainActivity extends Activity {
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
         @JavascriptInterface public void restore() { player.restore(); }
+        /* fork: hand off a video ExoPlayer cannot decode to an external Android player (VLC, Nova, MX, Just Player, Kodi…) */
+        @JavascriptInterface public boolean openExternal(String url, String title) {
+            if (url == null || url.isEmpty()) return false;
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_VIEW);
+                    i.setDataAndType(android.net.Uri.parse(url), "video/*");
+                    if (title != null && !title.isEmpty()) {
+                        i.putExtra("title", title);
+                        i.putExtra(Intent.EXTRA_TITLE, title);
+                    }
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(Intent.createChooser(i, title != null && !title.isEmpty() ? title : "Open with"));
+                } catch (Throwable t) {
+                    android.util.Log.e("APLTV", "openExternal failed", t);
+                }
+            });
+            return true;
+        }
     }
 
     @Override protected void onPause() {

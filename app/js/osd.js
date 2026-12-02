@@ -1018,8 +1018,19 @@
                     TV.player.play(a.url, popts);
                     return;
                 }
-                // a format the screen cannot decode (HEVC 10-bit on a small Android box, an old Samsung…)
+                // a format the screen cannot decode (HEVC 10-bit on a small Android box, AV1 on Shield TV, an old Samsung…)
                 var dec = /DECOD|FORMAT_UNSUPPORTED|NOT_SUPPORTED/i.test(String(e));
+                // fork: automatically fall back to an external Android video player for this video only (next video still uses built-in player)
+                if (dec && global.APLAndroid && typeof global.APLAndroid.openExternal === "function") {
+                    var cur = TV.player.current && TV.player.current(), realUrl = (cur && cur.url) || o.url;
+                    if (realUrl && /^https?:\/\//i.test(realUrl)) {
+                        TV.log("osd: decode failed, opening in external player");
+                        finish();
+                        TV.toast("Opening in external player…");
+                        global.APLAndroid.openExternal(realUrl, o.title || "");
+                        return;
+                    }
+                }
                 // refused right after a video of the same provider was left (#27: Next pressed before the end)
                 if (/^held /.test(String(e))) { error(T("Your provider still counts the video you just left."), String(e), T("With an account for one screen, wait a few minutes, then try again.")); return; }
                 error(dec ? T("This screen cannot decode this video.") : T("This video cannot be played."), String(e),

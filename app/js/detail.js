@@ -519,13 +519,13 @@
                 var c = D.catOf(v), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO|HDR)\b/gi) || []).join(" ");
                 items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref, run: function () {
                     if (url) TV.stremio.forget(url);
-                    if (v === item) { if (pref) { TV.toast(T("Version changed: {name}", { name: n })); draw(); } return; }
-                    // the page opens again on this version: its own links, remembered for next time
-                    var vs = it.versions; v.versions = vs;
-                    D.preferVersion(v);
-                    token++;
-                    open(v, { back: true, onClose: onCloseCb });
-                    TV.toast(T("Version changed: {name}", { name: [c.tag, q].filter(Boolean).join(" · ") || c.name || v.name }));
+                    if (v !== item) {
+                        var vs = it.versions; v.versions = vs;
+                        D.preferVersion(v);
+                        item = v;
+                    }
+                    var r = D.resumeOf(v.id);
+                    play(v, r && r.pos > 60 && !r.done ? r.pos : 0);
                 } });
             });
         });
@@ -534,10 +534,10 @@
             byQuality(st).forEach(function (x) {
                 var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
                 items.push({ label: x.label, check: on, focus: on, run: function () {
-                    // chosen, not played: Play then plays it (and next time too)
+                    // fork: selecting a version immediately starts playing it (no need to go back and press Play)
                     TV.stremio.choose(url, x);
-                    TV.toast(T("Version changed: {name}", { name: x.label }));
-                    draw();
+                    var r = D.resumeOf(it.id);
+                    play(it, r && r.pos > 60 && !r.done ? r.pos : 0);
                 } });
             });
         }

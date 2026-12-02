@@ -731,6 +731,16 @@
         if (c && Date.now() - c.at < 600000) return Promise.resolve(c.r);
         return engine(false).then(function () { return streams(u.src, u.type, u.id, onPart ? function (p) { onPart(finish(p, u.type, u.id, u.src)); } : null); }).then(function (r) {
             finish(r, u.type, u.id, u.src);
+            // fork: if a title opened with 0 playable streams, clear any stale "yes" entry in stremioHas so it drops from the VOD rows
+            if (!r.playable.length) {
+                var im = String(u.id || "").split(":")[0], ks = keysOfImdb(im), cleared = false;
+                ks.forEach(function (k) {
+                    [k, k + "~720"].forEach(function (hk2) {
+                        if (has[hk2] && has[hk2][0]) { has[hk2] = [0, jitterNow(HAS_NO), 0]; cleared = true; }
+                    });
+                });
+                if (cleared) { keepSoon(); told(); }
+            }
             cache[url] = { at: Date.now(), r: r };
             return r;
         });
