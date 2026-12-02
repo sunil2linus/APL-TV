@@ -63,12 +63,39 @@ final class Player {
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
     static volatile long audioOffsetUs = 0;
+    /* fork: when USB/Bluetooth/wired headphones are attached (e.g. RIG 900 USB dongle on Shield TV), force PCM decoding
+       instead of raw HDMI Dolby/DTS bitstream passthrough so movie audio routes to the headphones instead of the soundbar */
+    private static boolean hasHeadset(android.content.Context c) {
+        if (android.os.Build.VERSION.SDK_INT < 23) return false;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(android.content.Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
+                int t = d.getType();
+                if (t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
+                    || t == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
+                    || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                    || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                    || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return true;
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             androidx.media3.exoplayer.audio.AudioSink sink = super.buildAudioSink(c, floatOut, params);
             if (sink == null) return null;
+            final android.content.Context ctx = c.getApplicationContext();
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
+                @Override public boolean supportsFormat(Format format) {
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && hasHeadset(ctx)) return false;
+                    return super.supportsFormat(format);
+                }
+                @Override public int getFormatSupport(Format format) {
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && hasHeadset(ctx)) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
+                    return super.getFormatSupport(format);
+                }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
                     long p = super.getCurrentPositionUs(sourceEnded);
                     return p == androidx.media3.exoplayer.audio.AudioSink.CURRENT_POSITION_NOT_SET ? p : Math.max(0, p + audioOffsetUs);
