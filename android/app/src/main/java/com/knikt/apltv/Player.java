@@ -83,6 +83,24 @@ final class Player {
         } catch (Throwable ignored) {}
         return false;
     }
+    /* fork: downmix 3/4/6(5.1)/8(7.1) decoded PCM to 2ch Stereo when USB/BT headphones are connected —
+       Shield TV routes 5.1/7.1 PCM over HDMI to the soundbar because USB headsets only accept 2ch Stereo PCM */
+    private static androidx.media3.common.audio.ChannelMixingAudioProcessor stereoDownmixer() {
+        androidx.media3.common.audio.ChannelMixingAudioProcessor m = new androidx.media3.common.audio.ChannelMixingAudioProcessor();
+        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(3, 2, new float[] {
+            0.6f, 0f,  0f, 0.6f,  0.42f, 0.42f
+        }));
+        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(4, 2, new float[] {
+            0.5f, 0f,  0f, 0.5f,  0.5f, 0f,  0f, 0.5f
+        }));
+        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(6, 2, new float[] {
+            0.5f, 0f,  0f, 0.5f,  0.354f, 0.354f,  0f, 0f,  0.354f, 0f,  0f, 0.354f
+        }));
+        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(8, 2, new float[] {
+            0.45f, 0f,  0f, 0.45f,  0.32f, 0.32f,  0f, 0f,  0.32f, 0f,  0f, 0.32f,  0.32f, 0f,  0f, 0.32f
+        }));
+        return m;
+    }
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
@@ -90,6 +108,7 @@ final class Player {
             androidx.media3.exoplayer.audio.AudioSink sink = hasHeadset(ctx)
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c)
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { stereoDownmixer() })
                     .setEnableFloatOutput(floatOut)
                     .setEnableAudioTrackPlaybackParams(params)
                     .build()
