@@ -268,7 +268,6 @@ final class Player {
             selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false));
             exo.stop();
             exo.clearMediaItems();
-            if (android.os.Build.VERSION.SDK_INT >= 23) exo.setPreferredAudioDevice(findHeadset(act));   // fork: lock AudioTrack to USB/BT headset when connected
             view.setVisibility(View.VISIBLE);
         });
     }
