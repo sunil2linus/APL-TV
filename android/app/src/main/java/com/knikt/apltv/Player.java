@@ -164,7 +164,7 @@ final class Player {
         int bufferBytes = (int) Math.max(16L << 20, Math.min(Crash.small(act) ? 32L << 20 : 128L << 20, (heapMb << 20) / 4));   // little memory: 32 MB (about 50 s of a 1080p channel)
         DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(15000, 50000, 2500, 5000).setTargetBufferBytes(bufferBytes).build();
         meter = new DefaultBandwidthMeter.Builder(act).build();
-        exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true))
+        exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))

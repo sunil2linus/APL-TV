@@ -66,4 +66,6 @@ dependencies {
     implementation "androidx.media3:media3-exoplayer-hls:$media3"
     implementation "androidx.media3:media3-exoplayer-dash:$media3"
     implementation "androidx.media3:media3-ui:$media3"
+    // fork: FFmpeg software audio decoding (TrueHD, DTS, DTS-HD MA, AC3, EAC3, FLAC…) for USB/Bluetooth headphones and boxes without passthrough
+    implementation "org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1"
 }
