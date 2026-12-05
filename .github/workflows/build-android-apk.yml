@@ -16,6 +16,8 @@ on:
     branches: [main]
     paths:
       - "android/**"
+      - "tools/make-android.py"
+      - ".github/workflows/build-android-apk.yml"
 
 permissions:
   contents: write
