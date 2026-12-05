@@ -63,13 +63,13 @@ final class Player {
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
     static volatile long audioOffsetUs = 0;
-    /* fork: when USB/Bluetooth/wired headphones are attached (e.g. RIG 900 USB dongle on Shield TV), force PCM decoding
-       instead of raw HDMI Dolby/DTS bitstream passthrough so movie audio routes to the headphones instead of the soundbar */
-    private static boolean hasHeadset(android.content.Context c) {
-        if (android.os.Build.VERSION.SDK_INT < 23) return false;
+    /* fork: find any attached USB/Bluetooth/wired headset (e.g. RIG 900 USB dongle on Shield TV) so ExoPlayer decodes to
+       2ch Stereo PCM and explicitly locks its AudioTrack to the headset instead of HDMI/soundbar */
+    private static android.media.AudioDeviceInfo findHeadset(android.content.Context c) {
+        if (android.os.Build.VERSION.SDK_INT < 23) return null;
         try {
             android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(android.content.Context.AUDIO_SERVICE);
-            if (am == null) return false;
+            if (am == null) return null;
             for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
                 int t = d.getType();
                 if (t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
@@ -78,11 +78,12 @@ final class Player {
                     || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
                     || t == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
                     || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return true;
+                    || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return d;
             }
         } catch (Throwable ignored) {}
-        return false;
+        return null;
     }
+    private static boolean hasHeadset(android.content.Context c) { return findHeadset(c) != null; }
     /* fork: downmix 3/4/6(5.1)/8(7.1) decoded PCM to 2ch Stereo when USB/BT headphones are connected —
        Shield TV routes 5.1/7.1 PCM over HDMI to the soundbar because USB headsets only accept 2ch Stereo PCM */
     private static androidx.media3.common.audio.ChannelMixingAudioProcessor stereoDownmixer() {
@@ -105,8 +106,9 @@ final class Player {
         SyncedRenderers(android.content.Context c) { super(c); }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
+            // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
             androidx.media3.exoplayer.audio.AudioSink sink = hasHeadset(ctx)
-                ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c)
+                ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { stereoDownmixer() })
                     .setEnableFloatOutput(floatOut)
@@ -122,6 +124,10 @@ final class Player {
                 @Override public int getFormatSupport(Format format) {
                     if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && hasHeadset(ctx)) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
                     return super.getFormatSupport(format);
+                }
+                @Override public androidx.media3.exoplayer.audio.AudioOffloadSupport getFormatOffloadSupport(Format format) {
+                    if (hasHeadset(ctx)) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
+                    return super.getFormatOffloadSupport(format);
                 }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
                     long p = super.getCurrentPositionUs(sourceEnded);
@@ -262,6 +268,7 @@ final class Player {
             selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false));
             exo.stop();
             exo.clearMediaItems();
+            if (android.os.Build.VERSION.SDK_INT >= 23) exo.setPreferredAudioDevice(findHeadset(act));   // fork: lock AudioTrack to USB/BT headset when connected
             view.setVisibility(View.VISIBLE);
         });
     }
