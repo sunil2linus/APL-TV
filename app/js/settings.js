@@ -836,7 +836,7 @@
             redraw();
             TV.toast(D.stillComing(added.id) ? T("“{name}” is ready. Its other movies and series keep coming in the background.", { name: added.name }) : T("“{name}” is ready", { name: added.name }), true);
             TV.epg.loadAll(true);
-            TV.shell.go("home");
+            TV.shell.go(global.TeluguModule ? "telugu" : "home");
         });
     }
 

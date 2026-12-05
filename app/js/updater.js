@@ -85,7 +85,7 @@
                 save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
                 TV.log("update " + v.version + " downloaded");
                 TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
-                restartWhenIdle();
+                restartWhenIdle(manual);
             });
         }).catch(function (e) {
             TV.log("update check failed: " + (e && e.message));
@@ -93,16 +93,18 @@
         }).then(function () { busy = false; });
     }
 
-    /* Restarts on the Home page with nothing open, or while APL TV is in the background */
-    function restartWhenIdle() {
+    /* Restarts on the VOD tab (or Home without VOD) with nothing open, or while APL TV is in the background */
+    function restartWhenIdle(manual) {
+        var step = manual ? 2000 : 5000;
         setTimeout(function wait() {
             var hidden = document.hidden;
-            var idle = TV.shell && (TV.shell.current() === "home" || TV.shell.current() === "telugu") &&   // fork: the Telugu tab too
+            var root = global.TeluguModule ? "telugu" : "home";
+            var idle = TV.shell && TV.shell.current() === root &&
                        TV.topNav && TV.topNav() === TV.shell.screen &&
                        !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
-            if (!hidden && !idle) { setTimeout(wait, 20000); return; }
+            if (!hidden && !idle) { setTimeout(wait, step); return; }
             global.location.reload();
-        }, 4000);
+        }, manual ? 2000 : 4000);
     }
 
     /* Back to the version installed by APL Launcher Setup (or by hand) */
