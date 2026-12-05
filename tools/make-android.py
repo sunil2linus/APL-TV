@@ -115,16 +115,26 @@ for y in range(180):
     for x in range(320):
         t = (x / 320.0) * 0.6 + (y / 180.0) * 0.4
         px[x, y] = (int(28 - 20 * t), int(38 - 28 * t), int(57 - 42 * t))
-logo = icon.resize((112, 112), Image.LANCZOS)
-banner.paste(logo, (26, 34), logo)
+logo = icon.resize((104, 104), Image.LANCZOS)
+banner.paste(logo, (22, 38), logo)
 draw = ImageDraw.Draw(banner)
-font = None
-for f in (os.path.join(A, "fonts", "SFPRODISPLAYBOLD.OTF"), "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"):
-    if os.path.exists(f):
-        font = ImageFont.truetype(f, 36 if banner_sub else 46); break   # fork: smaller for two lines
-draw.text((156, 62 if not banner_sub else 46), "APL TV", fill=(255, 255, 255), font=font or ImageFont.load_default())
-if banner_sub:   # fork: the variant's name under it, so the two apps differ on the home screen
-    draw.text((157, 92), banner_sub, fill=(255, 92, 92), font=font or ImageFont.load_default())
+font_path = next((f for f in (os.path.join(A, "fonts", "SFPRODISPLAYBOLD.OTF"), "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if os.path.exists(f)), None)
+# fork: fit text cleanly within the 320 px banner with right padding (DejaVuSans-Bold on Linux CI is wider than SF Pro)
+def fit_font(text, max_size, max_w):
+    if not font_path:
+        return ImageFont.load_default()
+    for sz in range(max_size, 18, -2):
+        fnt = ImageFont.truetype(font_path, sz)
+        if draw.textbbox((0, 0), text, font=fnt)[2] <= max_w:
+            return fnt
+    return ImageFont.truetype(font_path, 18)
+font = fit_font("APL TV", 36 if banner_sub else 42, 160)
+if not banner_sub:
+    bb = draw.textbbox((0, 0), "APL TV", font=font)
+    draw.text((142, (180 - (bb[3] - bb[1])) // 2 - bb[1]), "APL TV", fill=(255, 255, 255), font=font)
+else:   # fork: the variant's name under it, so the two apps differ on the home screen
+    draw.text((142, 46), "APL TV", fill=(255, 255, 255), font=font)
+    draw.text((143, 92), banner_sub, fill=(255, 92, 92), font=fit_font(banner_sub, 34, 160))
 os.makedirs(os.path.join(MAIN, "res", "drawable"), exist_ok=True)
 banner.save(os.path.join(MAIN, "res", "drawable", "banner.png"))
 
