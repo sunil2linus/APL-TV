@@ -54,6 +54,9 @@
         });
     }
     function viewOf(id) { return TV.views[id]; }
+    function rootTab() {
+        return global.TeluguModule && TABS.some(function (t) { return t.id === "telugu"; }) ? "telugu" : "home";
+    }
 
     function go(id, enter) {
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
@@ -67,7 +70,7 @@
             var t0 = Date.now();
             viewOf(id).show();
             if (TV.DEV) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.log("page " + id + " shown in " + (Date.now() - t0) + " ms"); }); });
-            if (id !== "live" && id !== "guide") TV.setPref("startTab", id === "settings" || id === "search" ? "home" : id);
+            if (id !== "live" && id !== "guide") TV.setPref("startTab", id === "settings" || id === "search" ? rootTab() : id);
         }
         if (enter) toView(); else { focusOn = "tabs"; viewOf(id).blur(); }
         paintTabs();
@@ -98,7 +101,7 @@
                     return;
                 }
                 if (code === K.DOWN) { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
-                if (TV.isBack(code)) { if (current !== "home") go("home"); else askQuit(); return; }
+                if (TV.isBack(code)) { clearTimeout(switchTimer); var rt = rootTab(); if (current !== rt) go(rt); else askQuit(); return; }
                 if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf("live").key(code); return; }
                 return;
             }
@@ -134,7 +137,7 @@
         var was = TABS[tabIndex] && TABS[tabIndex].id;
         buildTabs();
         var ids = TABS.map(function (t) { return t.id; });
-        if (current && ids.indexOf(current) < 0) { go("home"); return; }
+        if (current && ids.indexOf(current) < 0) { go(rootTab()); return; }
         tabIndex = Math.max(0, ids.indexOf(was));
         paintTabs();
     }
