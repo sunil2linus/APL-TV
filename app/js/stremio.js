@@ -194,6 +194,26 @@
     if ((TV.load("stremioHasV", 0) || 0) < 5) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 5); }   // fork: 5: checked again (IMDb ids found by name and year, unlabelled WEB-DL, failed checks not kept)
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
+    // fork: protect public rate-limited proxy addons (AIOStreams / ElfHosted) from background probe bursts
+    var addonCooldown = {}, COOLDOWN_MS = 5 * 60000, SHARED_GAP = 3500, sharedChain = Promise.resolve(), lastSharedAt = 0;
+    function isSharedProxyAddon(ad) {
+        var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
+        return /elfhosted\.com|aiostreams/i.test(u + " " + n);
+    }
+    function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
+    function paceShared(ad, fn) {
+        var run = sharedChain.then(function () {
+            if (addonCooldown[ad.url] > Date.now()) return { skipped: true };
+            var wait = Math.max(0, lastSharedAt + SHARED_GAP - Date.now());
+            return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
+                if (addonCooldown[ad.url] > Date.now()) return { skipped: true };
+                lastSharedAt = Date.now();
+                return fn();
+            });
+        });
+        sharedChain = run.then(function () {}, function () {});
+        return run;
+    }
     function jitterNow(ttl) { return Date.now() - Math.round(Math.random() * ttl * 0.2); }   // fork: spread cache expiry so titles do not all expire in one burst
     var keepSoon = TV.debounce(function () {
         var k = Object.keys(has);
@@ -285,31 +305,49 @@
         if (!a) return Promise.resolve(false);
         return engine(false).then(function () { return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
-            var id = type === "series" ? imdb + ":1:1" : imdb, list = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); }), i = 0;
+            var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
+            // fork: probe direct addons (e.g. Torrentio) before shared rate-limited proxies (AIOStreams / ElfHosted)
+            var list = rawList.filter(function (x) { return !isSharedProxyAddon(x); }).concat(rawList.filter(isSharedProxyAddon)), i = 0;
             function next() {
                 if (i >= list.length) return Promise.resolve(false);
-                var ad = list[i++];
-                return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
-                    var ok = false, ok720 = low(type, tmdbId, imdb);
+                var ad = list[i++], shared = isSharedProxyAddon(ad);
+                if (shared && addonCooldown[ad.url] > Date.now()) { rateLimited = true; failed = true; return next(); }
+                var req = function () { return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000); };
+                return (shared ? paceShared(ad, req) : req()).then(function (r) {
+                    if (r && r.skipped) { rateLimited = true; failed = true; return next(); }
+                    var ok = false, ok720 = low(type, tmdbId, imdb), rl = false;
                     // fork: a Full HD / 4K one (720p too when allowed); the best one's quality kept for the tab's description
                     ((r && r.streams) || []).forEach(function (st) {
                         var x = { s: st };
-                        if (!linkOf(a, st) || !goodQ(x, ok720)) return;
+                        if (!linkOf(a, st)) { if (isRateLimitText(textOf(x))) rl = true; return; }
+                        if (!goodQ(x, ok720)) return;
                         ok = true;
                         var b = badgeOf(textOf(x));
                         languagesOf(textOf(x)).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
                         if (badgeRank(b) > badgeRank(best)) best = b;
                     });
+                    if (rl && !ok) {
+                        addonCooldown[ad.url] = Date.now() + COOLDOWN_MS;
+                        rateLimited = true; failed = true;
+                        TV.log("stremio: rate-limited by " + ((ad.m && ad.m.name) || ad.url) + " (pausing background probes 5m)");
+                    }
                     return ok || next();
-                }, function () { failed = true; return next(); });
+                }, function (e) {
+                    if (isRateLimitText(e && e.message)) {
+                        addonCooldown[ad.url] = Date.now() + COOLDOWN_MS;
+                        rateLimited = true;
+                        TV.log("stremio: rate-limited by " + ((ad.m && ad.m.name) || ad.url) + " (pausing background probes 5m)");
+                    }
+                    failed = true; return next();
+                });
             }
-            var failed = false, best = "", langs = [];   // fork: an addon that did not answer: a "no" kept 10 minutes only
-            return next().then(function (v) { return { v: v, failed: failed, best: best, langs: langs.join(",") }; });
+            var failed = false, rateLimited = false, best = "", langs = [];   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            return next().then(function (v) { return { v: v, failed: failed, rateLimited: rateLimited, best: best, langs: langs.join(",") }; });
         }).then(function (r) {
             var v = r === false ? false : r.v, isFail = !v && r && r.failed;
             // fork: [1, when, 0, best quality, its streams' languages] / [0, when, 1 failed | 2 no IMDb id | 0]
-            has[hasK(type, tmdbId)] = v ? [1, jitterNow(HAS_OK), 0, r.best || "", r.langs || ""] : [0, isFail ? Date.now() : jitterNow(HAS_NO), isFail ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return { v: v, failed: !!isFail };
-        }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return { v: false, failed: true }; });
+            has[hasK(type, tmdbId)] = v ? [1, jitterNow(HAS_OK), 0, r.best || "", r.langs || ""] : [0, isFail ? Date.now() : jitterNow(HAS_NO), isFail ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return { v: v, failed: !!isFail, rateLimited: !!(r && r.rateLimited) };
+        }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return { v: false, failed: true, rateLimited: false }; });
     }
     function scheduleRetries() {
         if (hasRunning || hasQueue.length || !retryQueue.length || retryTimer) return;
@@ -333,10 +371,10 @@
         hasRunning++;
         (function (j) {
             checkHas(j.type, j.id, j.imdb).then(function (res) {
-                var v = !!(res && res.v), failed = !!(res && res.failed);
+                var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
                 hasRunning--;
                 var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
-                if (failed && (j.tries || 0) < 2) {
+                if (failed && !rl && (j.tries || 0) < 2) {
                     retryQueue.push({ k: j.k, type: j.type, id: j.id, imdb: j.imdb, tries: (j.tries || 0) + 1, cbs: cbs });
                 } else {
                     cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
