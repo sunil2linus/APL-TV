@@ -1454,7 +1454,7 @@
                 seasons[s] = (eps[s] || []).map(function (e) {
                     var inf = e.info || {};
                     return { id: e.id, season: parseInt(e.season || s, 10), episode: parseInt(e.episode_num, 10) || 0, title: epTitle(e.title, item), ext: e.container_extension || "mp4",
-                             image: inf.movie_image || inf.cover_big || "", plot: inf.plot || inf.description || "", dur: parseInt(inf.duration_secs, 10) || 0, tmdb: inf.tmdb_id || "" };
+                             image: inf.movie_image || inf.cover_big || "", plot: inf.plot || inf.description || "", dur: parseInt(inf.duration_secs, 10) || 0, tmdb: inf.tmdb_id || "", video: inf.video || null };
                 }).sort(function (a, b) { return a.episode - b.episode; });
             });
             return { seasons: seasons, info: j && j.info || {} };

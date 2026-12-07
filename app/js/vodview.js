@@ -45,11 +45,50 @@
         }
 
         /* ---------- the focused title, described ---------- */
-        /* The best copy known: your addons' best stream ("4K · DV"), or your playlist's */
+        /* The best copy known: your addons' best stream ("4K · DV") or your IPTV server's video metadata ("1080p", "4K"…) */
+        var iptvQual = {};
+        function videoBadge(v) {
+            if (!v || typeof v !== "object") return "";
+            var w = parseInt(v.width, 10) || 0, h = parseInt(v.height, 10) || 0;
+            var q = (w >= 3200 || h >= 1800) ? "4K" : (w >= 2300 || h >= 1300) ? "1440p" : (w >= 1700 || h >= 900) ? "1080p" : (w >= 1100 || h >= 600) ? "720p" : (w > 0 || h > 0) ? "SD" : "";
+            if (!q) return "";
+            if (/smpte2084|arib-std-b67|bt2020/i.test(String(v.color_transfer || v.color_space || ""))) q += " \u00b7 HDR";
+            return q;
+        }
+        function titleBadge(it) {
+            var c = D.catOf ? D.catOf(it) : {}, t = String((it.name || it.title || "") + " " + (c.tag || "") + " " + (c.raw || ""));
+            return /\b(2160p|4k|uhd)\b/i.test(t) ? "4K" : /\b(1440p|2k)\b/i.test(t) ? "1440p" : /\b(1080p|fhd)\b/i.test(t) ? "1080p" : /\b720p\b/i.test(t) ? "720p" : "";
+        }
+        function qRank(b) { return !b ? 0 : (/^4K/.test(b) ? 40 : /^1440p/.test(b) ? 30 : /^1080p/.test(b) ? 20 : /^720p/.test(b) ? 10 : /^WEB/.test(b) ? 6 : /^SD/.test(b) ? 5 : 1) + (/DV/.test(b) ? 2 : /HDR/.test(b) ? 1 : 0); }
         function badge(it) {
-            var S2 = TV.stremio;
-            if (it && it.virtual && it._ref && S2 && S2.badge) return S2.badge(it.kind === "series" ? "series" : "movie", it._ref.id);
-            return it && !it.virtual && it.url ? "IPTV" : "";
+            if (!it) return "";
+            var S2 = TV.stremio, type = it.kind === "series" ? "series" : "movie", tid = (it._ref && it._ref.id) || it.tmdb || 0;
+            var sb = (tid && S2 && S2.badge) ? S2.badge(type, tid) : "";
+            var ib = !it.virtual ? (iptvQual[it.id] || titleBadge(it) || ((it.url || it.sid || it.seriesId) ? "IPTV" : "")) : "";
+            return qRank(sb) >= qRank(ib) ? (sb || ib) : ib;
+        }
+        function probeQuality(it, tid, onDone) {
+            var S2 = TV.stremio, type = it.kind === "series" ? "series" : "movie";
+            if (tid && S2 && S2.account && S2.account() && S2.knownHas && S2.knownHas(type, tid) === null) {
+                S2.wantHas(type, tid, function () { onDone(); }, true);
+            }
+            if (!it.virtual && iptvQual[it.id] === undefined && (it.sid || it.seriesId)) {
+                iptvQual[it.id] = "";
+                var p = it.kind === "movie" ? (D.vodInfo && D.vodInfo(it)) : (D.seriesInfo && D.seriesInfo(it));
+                if (p && p.then) p.then(function (r) {
+                    var v = null;
+                    if (it.kind === "movie") v = r && r.info && r.info.video;
+                    else if (r && r.seasons) {
+                        var ks = Object.keys(r.seasons).sort(function (a, b) { return a - b; });
+                        for (var i = 0; i < ks.length && !v; i++) {
+                            var eps = r.seasons[ks[i]] || [];
+                            for (var j = 0; j < eps.length && !v; j++) if (eps[j] && eps[j].video) v = eps[j].video;
+                        }
+                    }
+                    var q = videoBadge(v);
+                    if (q) { iptvQual[it.id] = q; onDone(); }
+                }, function () {});
+            }
         }
         function showInfo(it) {
             if (!info || !it || it === infoOf) return;
@@ -114,15 +153,23 @@
                 "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'>" + metaHtml(it, null) + "</div>" +
                 "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(it.plot || "") + "</div></div>";
             startPlotScroll(box, still);
-            if (TV.meta && TV.meta.enabled()) {
+            var lastM = null;
+            function paintMeta() {
+                if (!still()) return;
+                var me = box.querySelector(".wfocus__meta");
+                if (me) me.innerHTML = metaHtml(it, lastM);
+            }
+            box._mTimer = setTimeout(function () {
+                box._mTimer = null;
+                if (!still()) return;
                 var tid = it.tmdb || (it._ref && it._ref.id) || 0;
-                box._mTimer = setTimeout(function () {
-                    box._mTimer = null;
-                    if (!still()) return;
+                probeQuality(it, tid, paintMeta);
+                if (TV.meta && TV.meta.enabled()) {
                     TV.meta.lookup(it, tid || undefined).then(function (m) {
                         if (!still() || !m) return;
-                        var me = box.querySelector(".wfocus__meta");
-                        if (me) me.innerHTML = metaHtml(it, m);
+                        lastM = m;
+                        if (m.tmdbId && !it.tmdb) { it.tmdb = m.tmdbId; probeQuality(it, m.tmdbId, paintMeta); }
+                        paintMeta();
                         if (m.overview) {
                             var p = box.querySelector(".wfocus__plotin");
                             if (p && m.overview.length > (p.textContent || "").length) {
@@ -131,8 +178,8 @@
                             }
                         }
                     });
-                }, 220);
-            }
+                }
+            }, 220);
         }
 
         /* ---------- the hero ---------- */
