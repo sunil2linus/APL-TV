@@ -103,6 +103,7 @@
                        TV.topNav && TV.topNav() === TV.shell.screen &&
                        !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
             if (!hidden && !idle) { setTimeout(wait, step); return; }
+            if (TV.blackbox) TV.blackbox.end("update");
             global.location.reload();
         }, manual ? 2000 : 4000);
     }
@@ -111,7 +112,7 @@
     function reset() {
         try { global.localStorage.removeItem(U.KEY); } catch (e) {}
         TV.toast(T("Going back to the installed version…"));
-        setTimeout(function () { global.location.reload(); }, 1200);
+        setTimeout(function () { if (TV.blackbox) TV.blackbox.end("reset"); global.location.reload(); }, 1200);
     }
 
     function auto() { if (TV.pref("autoUpdate")) check(false); }
