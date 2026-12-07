@@ -59,7 +59,9 @@
         { key: "st_kn", kind: "movies", title: "South Hits in Telugu", path: "/discover/movie", lang: "kn", te: true, pages: 3,
           q: function () { return "sort_by=popularity.desc&primary_release_date.gte=" + today(365) + "&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
         { key: "lh", kind: "movies", title: "Latest Hindi Movies", path: "/discover/movie", lang: "hi", pages: 4,
-          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } }
+          q: function () { return "sort_by=primary_release_date.desc&primary_release_date.lte=" + today() + "&vote_count.gte=2"; } },
+        { key: "lhs", kind: "series", title: "Latest Hindi Series", path: "/discover/tv", lang: "hi", pages: 3,
+          q: function () { return "sort_by=first_air_date.desc&first_air_date.lte=" + today() + "&vote_count.gte=2" + NOT_SHOWS; } }
     ];
     var lists = {}, loading = {}, view = null, probed = function () {};
     var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };   // js/stremio.js isCam (the strict one)
@@ -501,6 +503,7 @@
         { title: "Latest Telugu Series", kind: "series", feeds: ["ls"], hero: 3 },
         { title: "Latest Telugu Series on IPTV", kind: "series", feeds: [], iptv: "series" },
         { title: "Latest Hindi Movies", kind: "movies", feeds: ["lh"], iptv: "movies", lang: "hi" },
+        { title: "Latest Hindi Series", kind: "series", feeds: ["lhs"], lang: "hi" },
         { title: "South Hits in Telugu", kind: "movies", feeds: ["st_ta", "st_ml", "st_kn"], needTe: true },
         { title: "Popular Telugu Movies", kind: "movies", feeds: ["pm"] },
         { title: "Popular Telugu Series", kind: "series", feeds: ["ps"] }

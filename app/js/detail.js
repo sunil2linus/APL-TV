@@ -245,6 +245,12 @@
                 var resuming = start && !start.next && start.pos > 60;
                 var label = resuming ? T("Resume S{s} E{e}", { s: first.season, e: first.episode }) : T("Play S{s} E{e}", { s: first.season, e: first.episode });
                 add("btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
+                // fork: show a visible Versions button on Series detail pages (same as Movies) for the current/next episode
+                var epSUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(first) : "";
+                if (epSUrl) add("", TV.icon("quality", 28) + esc(T("Versions")), function () {
+                    TV.toast(T("Loading…"));
+                    TV.stremio.versions(epSUrl).then(function (r) { epVersions(first, epSUrl, r.playable, r.others || []); }, function (e) { TV.toast(e.message); });
+                });
             }
         }
         var plVers = playlistVersions(it), stVers = it.kind === "movie" ? it._streams || [] : [], stOthers = it.kind === "movie" ? it._others || [] : [];
@@ -435,7 +441,8 @@
             items.push({ header: srcName(it) });
             items.push({ label: T("S{s} E{e}", { s: ep.season, e: ep.episode }) + (ep._name || ep.title ? " · " + (ep._name || ep.title) : ""), check: !pref, focus: !pref, run: function () {
                 setSeriesPrefers(it, false); TV.stremio.forget(sUrl);
-                TV.toast(T("Version changed: {name}", { name: srcName(it) })); draw();
+                draw();
+                playEp(ep, 0);
             } });
         }
         if (!st.length && !others.length && !fromPl) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
@@ -447,8 +454,8 @@
                 items.push({ label: x.label, check: on, focus: on, run: function () {
                     TV.stremio.choose(sUrl, x);
                     if (fromPl) setSeriesPrefers(it, true);
-                    TV.toast(T("Version changed: {name}", { name: x.label }));
                     draw();
+                    playEp(ep, 0);
                 } });
             });
         }
