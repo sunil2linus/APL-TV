@@ -660,7 +660,7 @@
          ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i],
          ["EN", /\b(english|eng)\b/i], ["KO", /\b(korean|kor)\b/i], ["ID", /\b(indonesian|indo|bahasa)\b/i], ["JA", /\b(japanese|jpn)\b/i], ["TH", /\bthai\b/i],
          ["DE", /\b(german|deutsch)\b/i], ["IT", /\b(italian|ita)\b/i], ["PT", /\b(portuguese|dublado|pt-?br)\b/i], ["RU", /\b(russian|rus)\b/i],
-         ["TEL", /\btel(ugu)?\b/i], ["TAM", /\b(tamil|tam)\b/i], ["HIN", /\b(hindi|hin)\b/i], ["KAN", /\bkannada\b/i], ["MAL", /\bmalayalam\b/i]   // fork: Indian & Asian languages shown in Versions
+         ["TEL", /(?:^|[^a-z])tel(?:ugu)?(?:$|[^a-z])/i], ["TAM", /(?:^|[^a-z])(tamil|tam)(?:$|[^a-z])/i], ["HIN", /(?:^|[^a-z])(hindi|hin)(?:$|[^a-z])/i], ["KAN", /(?:^|[^a-z])(kannada|kan)(?:$|[^a-z])/i], ["MAL", /(?:^|[^a-z])(malayalam|mal)(?:$|[^a-z])/i], ["BEN", /(?:^|[^a-z])(bengali|bangla|ben)(?:$|[^a-z])/i]   // fork: Indian & Asian languages shown in Versions
         ].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
         if (out.indexOf("VFF") >= 0) out = out.filter(function (x) { return x !== "VF"; });
         var fr = out.indexOf("VFF") >= 0 || out.indexOf("VF") >= 0;
@@ -671,7 +671,7 @@
     var LANG_FLAGS = {
         EN: "\uD83C\uDDFA\uD83C\uDDF8", US: "\uD83C\uDDFA\uD83C\uDDF8", GB: "\uD83C\uDDEC\uD83C\uDDE7",
         KO: "\uD83C\uDDF0\uD83C\uDDF7", KR: "\uD83C\uDDF0\uD83C\uDDF7", ID: "\uD83C\uDDEE\uD83C\uDDE9",
-        TEL: "\uD83C\uDDEE\uD83C\uDDF3", TAM: "\uD83C\uDDEE\uD83C\uDDF3", HIN: "\uD83C\uDDEE\uD83C\uDDF3", KAN: "\uD83C\uDDEE\uD83C\uDDF3", MAL: "\uD83C\uDDEE\uD83C\uDDF3", IN: "\uD83C\uDDEE\uD83C\uDDF3",
+        TEL: "\uD83C\uDDEE\uD83C\uDDF3", TAM: "\uD83C\uDDEE\uD83C\uDDF3", HIN: "\uD83C\uDDEE\uD83C\uDDF3", KAN: "\uD83C\uDDEE\uD83C\uDDF3", MAL: "\uD83C\uDDEE\uD83C\uDDF3", BEN: "\uD83C\uDDEE\uD83C\uDDF3", IN: "\uD83C\uDDEE\uD83C\uDDF3",
         JA: "\uD83C\uDDEF\uD83C\uDDF5", JP: "\uD83C\uDDEF\uD83C\uDDF5", TH: "\uD83C\uDDF9\uD83C\uDDED", CN: "\uD83C\uDDE8\uD83C\uDDF3", ZH: "\uD83C\uDDE8\uD83C\uDDF3",
         FR: "\uD83C\uDDEB\uD83C\uDDF7", VF: "\uD83C\uDDEB\uD83C\uDDF7", VFF: "\uD83C\uDDEB\uD83C\uDDF7", VOSTFR: "\uD83C\uDDEB\uD83C\uDDF7",
         ES: "\uD83C\uDDEA\uD83C\uDDF8", LAT: "\uD83C\uDDF2\uD83C\uDDFD", PT: "\uD83C\uDDE7\uD83C\uDDF7", BR: "\uD83C\uDDE7\uD83C\uDDF7",
@@ -690,8 +690,8 @@
     function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
     var FOREIGN_DUB = /\b(lektor|dublado|dublaj|only polish|polish audio|pl ?dub|rus|russian|ukr|ukrainian|lat(?:ino)?\.?dub|latino|castellano|truefrench|vff|vf2|ita(?:lian)? ?dub|german ?dl|deutsch)\b/i;   // fork
     function score(x) {
-        var t = textOf(x), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
-        if (L.strong.test(t)) n += 30; else if (L.weak.test(t)) n += TV.lang === "en" ? 5 : 15;
+        var t = textOf(x), tAudio = t.replace(/\b(eng(?:lish)?[\s._-]*subs?|e-?subs?|multi[\s._-]*subs?|msubs?|hc[\s._-]*eng)\b/ig, " "), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
+        if (L.strong.test(tAudio)) n += 30; else if (L.weak.test(tAudio)) n += TV.lang === "en" ? 5 : 15;
         n += { "1080p": 15, "2160p": 11, "1440p": 12, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
         if (x.s.url && !(x.s.behaviorHints || {}).proxyHeaders) n += 20;                    // plays at once (a debrid service's cached link…)
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
@@ -745,8 +745,16 @@
     function hqOnly(l, ok720) { return (l || []).filter(function (x) { return goodQ(x, ok720); }); }
     function finish(r, type, id, src) {
         var im = String(id || "").split(":")[0], ok720 = !!(TV.stremio.allow720 && (TV.stremio.allow720("", im) || keysOfImdb(im).some(function (k) { return TV.stremio.allow720(k, im); })));   // fork: js/world.js (Indonesian titles)
-        r.playable = hqOnly(r.playable, ok720); r.others = hqOnly(r.others, ok720);
         var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
+        var origP = r.playable || [], origO = r.others || [];
+        r.playable = hqOnly(origP, ok720); r.others = hqOnly(origO, ok720);
+        // fork: if a preferred-language stream (e.g. Telugu series) is only available in 720p/WEB-DL while other dubs are 1080p, keep those preferred-language streams too
+        if (!ok720 && TV.stremio.bonus && !r.playable.some(function (x) { return bonus(textOf(x), id) > 0; })) {
+            var extraP = hqOnly(origP, true).filter(function (x) { return bonus(textOf(x), id) > 0 && r.playable.indexOf(x) < 0; });
+            if (extraP.length) r.playable = r.playable.concat(extraP);
+            var extraO = hqOnly(origO, true).filter(function (x) { return bonus(textOf(x), id) > 0 && r.others.indexOf(x) < 0; });
+            if (extraO.length) r.others = r.others.concat(extraO);
+        }
         r.playable.forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
         r.playable.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
         (r.others || []).forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });

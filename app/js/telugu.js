@@ -68,12 +68,23 @@
        A film out in Telugu, Tamil, Hindi… has a stream per language at your addons, often with the same quality:
        for a Telugu title (IMDb ids below), the streams named Telugu ("Telugu", "Tel", "Tel+Tam+Hin") come first, the
        ones named only in another Indian language last. Play takes the first; Versions shows them in that order. */
-    var TE_IDS = {}, TE_LANG = /\btel(?:ugu)?\b/i, OTHER_LANG = /\b(tamil|tam|hindi|hin|kannada|malayalam|bengali|marathi)\b/i;
-    function markTe(imdb) { if (imdb) TE_IDS[String(imdb).split(":")[0]] = 1; }
+    var TE_IDS = TV.load("teluguTeIds", {}) || {};
+    var saveTeIds = TV.debounce(function () {
+        var ks = Object.keys(TE_IDS);
+        if (ks.length > 1000) ks.slice(0, ks.length - 1000).forEach(function (k) { delete TE_IDS[k]; });
+        TV.save("teluguTeIds", TE_IDS);
+    }, 3000);
+    var TE_LANG = /(?:^|[^a-z])tel(?:ugu)?(?:$|[^a-z])/i;
+    var OTHER_LANG = /(?:^|[^a-z])(tamil|tam|hindi|hin|kannada|kan|malayalam|mal|bengali|bangla|ben|marathi|mar|gujarati|guj|punjabi|pun|odia|assamese)(?:$|[^a-z])/i;
+    function markTe(imdb) {
+        var k = imdb && String(imdb).split(":")[0];
+        if (!k || TE_IDS[k]) return;
+        TE_IDS[k] = 1; saveTeIds();
+    }
     function bonus(text, id) {
         if (!TE_IDS[String(id || "").split(":")[0]]) return 0;
-        // a Telugu stream, the 4K one before the Full HD one (Play takes the best quality with Telugu sound)
-        return TE_LANG.test(text) ? 40 + (/\b(2160p|4k|uhd)\b/i.test(text) ? 8 : 0) : OTHER_LANG.test(text) ? -40 : 0;
+        // a Telugu stream decisively beats non-Telugu Indian dubs (Hindi, Bangla, Tamil…); 4K Telugu before 1080p Telugu
+        return TE_LANG.test(text) ? 80 + (/\b(2160p|4k|uhd)\b/i.test(text) ? 8 : 0) : OTHER_LANG.test(text) ? -80 : 0;
     }
     if (TV.stremio) TV.stremio.bonus = bonus;
     /* Play on a movie in your playlist and at your Stremio addons (js/detail.js playUrl): the Stremio stream when it has
@@ -105,6 +116,7 @@
         if (!te) return;
         markTe(m && m.imdbId);
         if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
+        if (!(m && m.imdbId) && it.tmdb && TV.stremio && TV.stremio.imdbOf) TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", it.tmdb).then(markTe);
     };
 
     function today(n) { return new Date(Date.now() - (n || 0) * 864e5).toISOString().slice(0, 10); }
