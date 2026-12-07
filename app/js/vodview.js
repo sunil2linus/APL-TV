@@ -94,29 +94,44 @@
             }
             cycle();
         }
-        /* box: the name, year, rating, language, quality and plot of it (the plot asked of TMDB when the card has none) */
+        /* box: the name, year, rating, IMDb, genres, quality and plot of it (enriched from TMDB when focused) */
+        function metaHtml(it, m) {
+            var bits = [], q = badge(it);
+            var yr = (m && m.year) || it.year;
+            if (yr) bits.push("<span>" + esc(String(yr)) + "</span>");
+            var vote = it.wVote || it.rating || (m && m.rating) || 0;
+            if (vote) bits.push("<span>\u2605 " + esc((+vote).toFixed(1)) + "</span>");
+            if (m && m.imdb && TV.meta && TV.meta.imdbBadge) bits.push(TV.meta.imdbBadge(m.imdb));
+            if (m && m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 3).join(", ")) + "</span>");
+            var html = bits.join("<span class='dot'></span>");
+            if (q) html += " <span style='display:inline-block;margin-left:14px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>";
+            return html;
+        }
         function fillInfo(box, it, still) {
             stopPlotScroll(box);
-            var bits = [], q = badge(it), lang = cfg.lang ? cfg.lang(it) : "";
-            if (it.year) bits.push(String(it.year));
-            var vote = it.wVote || it.rating || 0;
-            if (vote) bits.push("★ " + (+vote).toFixed(1));
-            if (lang) bits.push(lang);
-            bits.push(it.kind === "series" ? "Series" : "Movie");
+            if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
             box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
-                "<div style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.75);margin-bottom:12px'>" + esc(bits.join("  ·  ")) +
-                (q ? " <span style='display:inline-block;margin-left:16px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>" : "") + "</div>" +
+                "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'>" + metaHtml(it, null) + "</div>" +
                 "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(it.plot || "") + "</div></div>";
             startPlotScroll(box, still);
-            if ((!it.plot || it.plot.length >= 398) && TV.meta && TV.meta.enabled()) {
-                TV.meta.lookup(it).then(function (m) {
-                    if (!still() || !m || !m.overview) return;
-                    var p = box.querySelector(".wfocus__plotin");
-                    if (p && m.overview.length > (p.textContent || "").length) {
-                        p.textContent = m.overview;
-                        startPlotScroll(box, still);
-                    }
-                });
+            if (TV.meta && TV.meta.enabled()) {
+                var tid = it.tmdb || (it._ref && it._ref.id) || 0;
+                box._mTimer = setTimeout(function () {
+                    box._mTimer = null;
+                    if (!still()) return;
+                    TV.meta.lookup(it, tid || undefined).then(function (m) {
+                        if (!still() || !m) return;
+                        var me = box.querySelector(".wfocus__meta");
+                        if (me) me.innerHTML = metaHtml(it, m);
+                        if (m.overview) {
+                            var p = box.querySelector(".wfocus__plotin");
+                            if (p && m.overview.length > (p.textContent || "").length) {
+                                p.textContent = m.overview;
+                                startPlotScroll(box, still);
+                            }
+                        }
+                    });
+                }, 220);
             }
         }
 
@@ -127,9 +142,8 @@
             heroEl.appendChild(el("div", "hero__kicker", esc((cfg.kicker && cfg.kicker(item)) || "VOD")));
             var title = el("div", "hero__title", esc(item.title || item.name));
             heroEl.appendChild(title);
-            var bits = [];
-            if (item.year) bits.push("<span>" + item.year + "</span>");
-            heroEl.appendChild(el("div", "hero__meta", bits.join("<span class='dot'></span>")));
+            var metaEl = el("div", "hero__meta", metaHtml(item, null));
+            heroEl.appendChild(metaEl);
             var desc = el("div", "hero__desc", esc(item.plot || ""));
             heroEl.appendChild(desc);
             var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
@@ -144,8 +158,9 @@
             heroNav.setTiles([play, more], 0);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
             if (visible && zone === -1) TV.bg(item.backdrop || "");
-            TV.meta.lookup(item).then(function (m) {
+            TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
+                metaEl.innerHTML = metaHtml(item, m);
                 if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
                 if (m.overview && !item.plot) desc.textContent = m.overview;
                 if (!item.backdrop && m.backdrop && visible && zone === -1) TV.bg(m.backdrop);
