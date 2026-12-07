@@ -172,7 +172,16 @@
                 var w = wants[i], hit = null;
                 if (!w || w === "none") continue;
                 if (w === "orig") hit = audio[0];
-                else audio.forEach(function (a) { if (!hit && (norm(a.lang) === wantLang(w) || ((!a.lang || norm(a.lang) === "und") && norm(String(a.name || "").split(/[^A-Za-z]+/)[0]) === wantLang(w)))) hit = a; });   // fork: a track named "Telugu" with no language
+                else audio.forEach(function (a) {
+                    if (hit) return;
+                    var wL = wantLang(w);
+                    if (norm(a.lang) === wL) { hit = a; return; }
+                    // fork: match language word anywhere in track name (e.g. "[Telugu] AAC 2.0", "Track 3 - Telugu") when lang tag is missing/und
+                    if (!a.lang || norm(a.lang) === "und") {
+                        var words = String(a.name || "").split(/[^A-Za-z]+/);
+                        for (var wi = 0; wi < words.length; wi++) if (words[wi] && norm(words[wi]) === wL) { hit = a; return; }
+                    }
+                });
                 if (hit) { chosenAudio = hit; if (hit.index !== curA) TV.player.selectTrack("AUDIO", hit.index); break; }
             }
         }

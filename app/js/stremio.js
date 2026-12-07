@@ -584,7 +584,7 @@
         if (s.url && /^https?:\/\//i.test(s.url)) {
             var px = h.proxyHeaders && h.proxyHeaders.request;
             if (!px || !Object.keys(px).length) return s.url;
-            if (!srv) return "";
+            if (!srv) return TV.ANDROID ? s.url : "";   // fork: Android ExoPlayer plays direct debrid/TorBox URLs without a Stremio local proxy
             // headers the screen cannot send itself: through the Stremio server, as Stremio does
             var m = s.url.match(/^(https?:\/\/[^\/]+)(\/[^?]*)?(\?.*)?$/), q = "d=" + encodeURIComponent(m[1]);
             Object.keys(px).forEach(function (k) { q += "&h=" + encodeURIComponent(k + ":" + px[k]); });
@@ -605,7 +605,7 @@
             return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
         }
         return Promise.all(list.map(function (a, n) {
-            return getJSON(a.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000).then(function (r) {
+            return getJSON(a.url + "/stream/" + type + "/" + pathId(id) + ".json", 25000).then(function (r) {
                 got[n] = ((r && r.streams) || []).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
                 if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
                 return got[n];
