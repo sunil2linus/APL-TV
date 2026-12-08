@@ -84,23 +84,52 @@ final class Player {
         return null;
     }
     private static boolean hasHeadset(android.content.Context c) { return findHeadset(c) != null; }
-    /* fork: downmix 3/4/6(5.1)/8(7.1) decoded PCM to 2ch Stereo when USB/BT headphones are connected —
-       Shield TV routes 5.1/7.1 PCM over HDMI to the soundbar because USB headsets only accept 2ch Stereo PCM */
-    private static androidx.media3.common.audio.ChannelMixingAudioProcessor stereoDownmixer() {
-        androidx.media3.common.audio.ChannelMixingAudioProcessor m = new androidx.media3.common.audio.ChannelMixingAudioProcessor();
-        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(3, 2, new float[] {
-            0.6f, 0f,  0f, 0.6f,  0.42f, 0.42f
-        }));
-        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(4, 2, new float[] {
-            0.5f, 0f,  0f, 0.5f,  0.5f, 0f,  0f, 0.5f
-        }));
-        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(6, 2, new float[] {
-            0.5f, 0f,  0f, 0.5f,  0.354f, 0.354f,  0f, 0f,  0.354f, 0f,  0f, 0.354f
-        }));
-        m.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(8, 2, new float[] {
-            0.45f, 0f,  0f, 0.45f,  0.32f, 0.32f,  0f, 0f,  0.32f, 0f,  0f, 0.32f,  0.32f, 0f,  0f, 0.32f
-        }));
-        return m;
+    /* fork: downmix 3/4/5/6(5.1)/7(6.1)/8(7.1) decoded PCM to 2ch Stereo when USB/BT headphones are connected —
+       pass 1ch/2ch (mono/stereo) and any unsupported PCM format straight through instead of throwing ConfigurationException */
+    private static final class SafeStereoDownmixer implements androidx.media3.common.audio.AudioProcessor {
+        private final androidx.media3.common.audio.ChannelMixingAudioProcessor inner = new androidx.media3.common.audio.ChannelMixingAudioProcessor();
+        private boolean active = false;
+        SafeStereoDownmixer() {
+            inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(3, 2, new float[] {
+                0.6f, 0f,  0f, 0.6f,  0.42f, 0.42f
+            }));
+            inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(4, 2, new float[] {
+                0.5f, 0f,  0f, 0.5f,  0.5f, 0f,  0f, 0.5f
+            }));
+            inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(5, 2, new float[] {
+                0.5f, 0f,  0f, 0.5f,  0.354f, 0.354f,  0.354f, 0f,  0f, 0.354f
+            }));
+            inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(6, 2, new float[] {
+                0.5f, 0f,  0f, 0.5f,  0.354f, 0.354f,  0f, 0f,  0.354f, 0f,  0f, 0.354f
+            }));
+            inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(7, 2, new float[] {
+                0.45f, 0f,  0f, 0.45f,  0.32f, 0.32f,  0f, 0f,  0.32f, 0.32f,  0.32f, 0f,  0f, 0.32f
+            }));
+            inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(8, 2, new float[] {
+                0.45f, 0f,  0f, 0.45f,  0.32f, 0.32f,  0f, 0f,  0.32f, 0f,  0f, 0.32f,  0.32f, 0f,  0f, 0.32f
+            }));
+        }
+        @Override public AudioFormat configure(AudioFormat inputAudioFormat) {
+            if (inputAudioFormat.channelCount <= 2) {
+                active = false;
+                return AudioFormat.NOT_SET;
+            }
+            try {
+                AudioFormat out = inner.configure(inputAudioFormat);
+                active = !AudioFormat.NOT_SET.equals(out);
+                return out;
+            } catch (UnhandledAudioFormatException e) {
+                active = false;
+                return AudioFormat.NOT_SET;
+            }
+        }
+        @Override public boolean isActive() { return active && inner.isActive(); }
+        @Override public void queueInput(java.nio.ByteBuffer inputBuffer) { if (active) inner.queueInput(inputBuffer); }
+        @Override public void queueEndOfStream() { if (active) inner.queueEndOfStream(); }
+        @Override public java.nio.ByteBuffer getOutput() { return active ? inner.getOutput() : EMPTY_BUFFER; }
+        @Override public boolean isEnded() { return !active || inner.isEnded(); }
+        @Override public void flush() { if (active) inner.flush(); }
+        @Override public void reset() { active = false; inner.reset(); }
     }
     private static final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
@@ -110,7 +139,7 @@ final class Player {
             androidx.media3.exoplayer.audio.AudioSink sink = hasHeadset(ctx)
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { stereoDownmixer() })
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer() })
                     .setEnableFloatOutput(floatOut)
                     .setEnableAudioTrackPlaybackParams(params)
                     .build()
