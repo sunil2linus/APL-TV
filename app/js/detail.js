@@ -58,7 +58,7 @@
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
         else if (!opts.push && !opts.back) history = [];
         item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
-        var my = ++token;
+        var my = ++token, wantResume = !!(opts.resume && it.kind === "series");
         isOpen = true;
         root.classList.add("is-open");
         bgEl.style.backgroundImage = "";
@@ -99,6 +99,11 @@
                 if (!it.plot && info.info && info.info.plot) it.plot = info.info.plot;
                 var start = startEp();
                 if (start) seasonKeys.forEach(function (k, i) { if (seasons[k].indexOf(start.ep) >= 0) seasonIndex = i; });
+                // fork: opened from Continue Watching for a series: resume the episode (or play Up Next) straight away
+                if (wantResume && start) {
+                    wantResume = false;
+                    setTimeout(function () { if (my === token) playEp(start.ep, start.next ? 0 : start.pos); }, 0);
+                }
                 // another version chosen during an episode (its sound in your language): the same episode, where it was
                 if (opts.playEp) {
                     var want = opts.playEp, found = null;
@@ -223,11 +228,11 @@
         mainEl.appendChild(el("div", "detail__desc", esc(m.overview || it._plot || it.plot || (meta === null ? "" : T("No description available.")))));
 
         var r = D.resumeOf(it.id), start = it.kind === "series" ? startEp() : null;
-        if (it.kind === "movie" && r && r.dur && r.pos > 60 && !r.done) {
+        if (it.kind === "movie" && r && r.dur && r.pos >= 10 && !r.done) {
             mainEl.appendChild(el("div", "detail__progress", "<div class='bar'><i style='width:" + Math.round(100 * r.pos / r.dur) + "%'></i></div><span>" +
                 esc(T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) })) + "</span>"));
         }
-        if (start && !start.next && start.pos > 60) {
+        if (start && !start.next && start.pos >= 10) {
             var er = D.resumeOf(it.id + "|" + start.ep.id);
             if (er && er.dur) mainEl.appendChild(el("div", "detail__progress", "<div class='bar'><i style='width:" + Math.round(100 * er.pos / er.dur) + "%'></i></div><span>" +
                 esc(T("S{s} E{e}", { s: start.ep.season, e: start.ep.episode }) + " · " + T("{n} min left", { n: Math.max(1, Math.round((er.dur - er.pos) / 60)) })) + "</span>"));
@@ -235,14 +240,14 @@
         var btnsEl = el("div", "detail__btns"), btns = [], acts = [];
         function add(cls, html, act) { var b = el("div", "btn" + (cls ? " " + cls : ""), html); btnsEl.appendChild(b); btns.push(b); acts.push(act); }
         if (it.kind === "movie") {
-            if (r && r.pos > 60 && !r.done) {
+            if (r && r.pos >= 10 && !r.done) {
                 add("btn--primary", TV.icon("play", 28) + esc(T("Resume")), function () { play(it, r.pos); });
                 add("", TV.icon("restart", 28) + esc(T("Start Over")), function () { play(it, 0); });
             } else add("btn--primary", TV.icon("play", 28) + esc(T("Play")), function () { play(it, 0); });
         } else {
             var first = start ? start.ep : firstEp();
             if (first) {
-                var resuming = start && !start.next && start.pos > 60;
+                var resuming = start && !start.next && start.pos >= 10;
                 var label = resuming ? T("Resume S{s} E{e}", { s: first.season, e: first.episode }) : T("Play S{s} E{e}", { s: first.season, e: first.episode });
                 add("btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
                 // fork: show a visible Versions button on Series detail pages (same as Movies) for the current/next episode
@@ -533,7 +538,7 @@
                         item = v;
                     }
                     var r = D.resumeOf(v.id);
-                    play(v, r && r.pos > 60 && !r.done ? r.pos : 0);
+                    play(v, r && r.pos >= 10 && !r.done ? r.pos : 0);
                 } });
             });
         });
@@ -545,7 +550,7 @@
                     // fork: selecting a version immediately starts playing it (no need to go back and press Play)
                     TV.stremio.choose(url, x);
                     var r = D.resumeOf(it.id);
-                    play(it, r && r.pos > 60 && !r.done ? r.pos : 0);
+                    play(it, r && r.pos >= 10 && !r.done ? r.pos : 0);
                 } });
             });
         }
@@ -607,7 +612,7 @@
         var sub = T("S{s} E{e}", { s: ep.season, e: ep.episode }) + ((ep._name || ep.title) ? " · " + (ep._name || ep.title) : "");
         var key = it.id + "|" + ep.id, n = nextEp(ep), all = allEps(), p = all[all.indexOf(ep) - 1] || null;
         function label(e) { return T("S{s} E{e}", { s: e.season, e: e.episode }) + ((e._name || e.title) ? " · " + (e._name || e.title) : ""); }
-        if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos > 60) start = r.pos; }
+        if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos >= 10) start = r.pos; }
         // Stremio chosen for this series (or an episode only Stremio has): from Stremio
         var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep);
         TV.osd.vod({ url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,

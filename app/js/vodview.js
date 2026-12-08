@@ -194,14 +194,14 @@
             var desc = el("div", "hero__desc", esc(item.plot || ""));
             heroEl.appendChild(desc);
             var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
-            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && r.pos > 60 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
+            var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && !r.done && r.pos >= 10 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
             var more = el("div", "btn", TV.icon("info", 28) + esc(T("More Info")));
             btns.appendChild(play); btns.appendChild(more);
             heroEl.appendChild(btns);
             var dots = el("div", "hero__dots");
             featured.forEach(function (f, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
             heroEl.appendChild(dots);
-            heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item); else TV.detail.open(item); } });
+            heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], 0);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
             if (visible && zone === -1) TV.bg(item.backdrop || "");

@@ -329,6 +329,7 @@
             var pr = v.play(); if (pr && pr.catch) pr.catch(function (e) { if (v._token === my && e && e.name !== "AbortError") TV.log("video play: " + e.message); });
             return;
         }
+        var startMs = opts.start && !opts.live ? Math.floor(opts.start * 1000) : 0, startSeekRetried = false;
         try {
             av.open(url);
             // A server that only lets some players in (core.js remembered which): the same name for its streams
@@ -343,6 +344,11 @@
                     if (TV.DEV && Math.floor(ms / 5000) !== Math.floor(lastTime / 5000)) TV.log("playing " + (ms / 1000).toFixed(1) + " s, " + av.getState());
                     if (!started) {
                         started = true; goodSince = Date.now();
+                        // fork: if ExoPlayer/AVPlay ignored the pre-play seekTo (e.g. track switch or MKV/HLS start at 0), seek once playback begins
+                        if (startMs > 5000 && !startSeekRetried && ms < startMs - 5000) {
+                            startSeekRetried = true;
+                            setTimeout(function () { if (cur && cur.token === my && lastTime < startMs - 5000) { try { av.seekTo(startMs); } catch (e) {} } }, 300);
+                        }
                         var si = streamInfo();
                         if (si) TV.log("picture " + si.w + "x" + si.h + " " + si.codec + " " + si.fps + "fps");
                         if (si && si.h) bestPicture(url, opts, si.h, my, ms);
