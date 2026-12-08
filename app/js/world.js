@@ -35,7 +35,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var ID = "telugu", API = "https://api.themoviedb.org/3";   // ID: the core's name for the fork's tab
-    var CACHE = "world_cache_v7_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "world_cache_v8_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
     // prune orphaned caches from older versions (v4/v5/v6…) so WebView localStorage (5 MB) never fills up
     try {
         var oldK = [];
@@ -73,9 +73,9 @@
     // (Ain, Tumbal Proyek…) out of the newest pages and never have streams
     function homeOut(l) { return (l === "en" ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5" : "&primary_release_date.lte=" + day()) + "&with_runtime.gte=60"; }
     function recent(kind) { return (kind === "series" ? "&first_air_date.gte=" : "&primary_release_date.gte=") + day(RECENT_DAYS); }
-    var NOT_KIDS = "&without_genres=16%2C99%2C10402%2C10751%2C10762%2C10764%2C10767";   // no animation, docs, concert films, family, kids, reality or talk shows
-    // preferred genres for English & Korean: Action, Thriller, Horror, Sci-Fi, Crime, Mystery, Comedy (no pure romance/melodrama/docs)
-    var PREF_M = "28%7C53%7C27%7C878%7C80%7C9648%7C35", PREF_S = "10759%7C10765%7C80%7C9648%7C35";
+    var NOT_KIDS = "&without_genres=16%2C35%2C99%2C10402%2C10749%2C10751%2C10762%2C10764%2C10767";   // no animation, comedy, docs, concert films, romance, family, kids, reality or talk shows
+    // preferred genres for English & Korean: Action, Thriller, Horror, Sci-Fi, Crime, Mystery only
+    var PREF_M = "28%7C53%7C27%7C878%7C80%7C9648", PREF_S = "10759%7C10765%7C80%7C9648";
     var FEEDS = [];
     function feed(k, kind, lang, q, pages) { FEEDS.push({ key: k, kind: kind, lang: lang, q: q, pages: pages || 1 }); }
     // the language's own genre filter: Indonesian ones are horror; English & Korean default to preferred genres
