@@ -732,8 +732,8 @@
     }
     /* A title's versions, the best first (asked again after 10 minutes: a debrid link does not last) */
     /* fork: only Full HD and 4K, never a camera or screener copy (nothing else is listed or played) */
-    /* fork: a camera copy, also written as one word (HDCAMRip, HDTSRip, CAM-HD…). A file's ".ts" ending is not one. */
-    var CAM = /\b((?:hd|hq|new)?-?cam(?:-?rip|-?hd)?|(?:hd-?)?ts(?:-?rip)?|hdts\w*|telesync|tele(?:sync|cine|scr(?:een)?)|(?:hd-?)?tc(?:-?rip)?|pre-?dvd(?:rip)?|pdvd|(?:dvd|hd|web|bd)?scr|screener|workprint)\b/i;
+    /* fork: a camera/theater/betting-ad copy, including underscore-separated tags (_HDCAM_, HQ-S-Print, HQ-HDRip, Pre-HDRip, 1xBet…). A file's ".ts" ending is not one. */
+    var CAM = /(?:^|[^a-z])((?:hd|hq|new|clean|pro)?[-_.]?cam(?:[-_.]?(?:rip|hd|v\d))?|(?:hd|hq)?[-_.]?(?:ts|tc)(?:[-_.]?rip)?|hdts\w*|hdtc\w*|hqts\w*|hqtc\w*|telesync|tele(?:sync|cine|scr(?:een)?)|pre[-_.]?(?:dvd|hd)(?:rip)?|pdvd|hq[-_.]?(?:hdrip|dvdscr|s[-_.]?print|print|line)|s[-_.]?print|hall[-_.]?print|theat(?:er|re)[-_. ]?print|(?:dvd|hd|web|bd)?scr(?:eener)?|workprint|1x[-_.]?bet|melbet|linebet|mic[-_.]?dub(?:bed)?)(?:$|[^a-z])/i;
     function isCam(t) { return CAM.test(String(t || "").replace(/\.(m2)?ts(?=\s|$)/ig, " ")); }
     /* fork: a release that names no quality but is a home release (WEB-DL, WEBRip, BluRay…): 720p or better (Indonesian titles) */
     var HOME_SRC = /\b(web-?dl(?:-?rip)?|web-?rip|webrip|bluray|blu-ray|bd-?rip|br-?rip|hdrip|amzn|nf|dsnp)\b/i;
