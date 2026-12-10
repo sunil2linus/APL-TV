@@ -194,11 +194,11 @@
     if ((TV.load("stremioHasV", 0) || 0) < 5) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 5); }   // fork: 5: checked again (IMDb ids found by name and year, unlabelled WEB-DL, failed checks not kept)
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
-    // fork: protect public rate-limited proxy addons (AIOStreams / ElfHosted) from background probe bursts
+    // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
     var addonCooldown = {}, COOLDOWN_MS = 15 * 60000, SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
     function isSharedProxyAddon(ad) {
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
-        return /elfhosted\.com|aiostreams/i.test(u + " " + n);
+        return /elfhosted\.com|aiostreams|torrentsdb|mediafusion|comet|stremthru|jackettio/i.test(u + " " + n);
     }
     function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
     function paceShared(ad, fn) {
@@ -312,7 +312,7 @@
             function next() {
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++], shared = isSharedProxyAddon(ad);
-                if (shared && addonCooldown[ad.url] > Date.now()) { rateLimited = true; failed = true; return next(); }
+                if (addonCooldown[ad.url] > Date.now()) { rateLimited = true; failed = true; return next(); }
                 var req = function () { return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000); };
                 return (shared ? paceShared(ad, req) : req()).then(function (r) {
                     if (r && r.skipped) { rateLimited = true; failed = true; return next(); }
