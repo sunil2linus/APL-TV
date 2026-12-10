@@ -693,15 +693,17 @@
     function score(x) {
         var t = textOf(x), tAudio = t.replace(/\b(eng(?:lish)?[\s._-]*subs?|e-?subs?|multi[\s._-]*subs?|msubs?|hc[\s._-]*eng)\b/ig, " "), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
         if (L.strong.test(tAudio)) n += 30; else if (L.weak.test(tAudio)) n += TV.lang === "en" ? 5 : 15;
-        n += { "1080p": 15, "2160p": 11, "1440p": 12, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
-        if (x.s.url && !(x.s.behaviorHints || {}).proxyHeaders) n += 20;                    // plays at once (a debrid service's cached link…)
+        // fork: prefer 4K / DV / HDR and higher-bitrate streams on Shield TV (no >15 GB size penalty)
+        n += { "2160p": 24, "1440p": 18, "1080p": 15, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
+        if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) n += 4; else if (/\bhdr(10\+?)?\b/i.test(t)) n += 2;
+        if (x.s.url && (TV.ANDROID || !(x.s.behaviorHints || {}).proxyHeaders)) n += 20;    // plays at once (a debrid service's cached link…)
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
         if (/\bav1\b/i.test(t)) n -= 6;                                                     // many TVs cannot decode it
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
         // fork: a copy with betting ads burnt in, or dubbed into a language you did not choose (Polish voice-over…): last
         if (/1x-?bet/i.test(t)) n -= 40;
         if (FOREIGN_DUB.test(t) && !L.strong.test(t) && !/\bmulti\b/i.test(t)) n -= 30;
-        var g = gigs(t); if (g > 25) n -= 6; else if (g > 15) n -= 2;
+        var g = gigs(t); if (g > 0) n += Math.min(6, Math.round(Math.log(g + 1) / Math.LN2));
         // a torrent: more seeders, a faster start (Torrentio's 👤 count)
         if (x.s.infoHash && !x.s.url) { var sd = t.match(/👤\s*(\d+)/); n += sd ? Math.min(10, Math.round(Math.log(+sd[1] + 1) / Math.LN2)) : 0; if (sd && +sd[1] < 3) n -= 8; }
         return n;
