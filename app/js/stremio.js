@@ -195,7 +195,7 @@
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect public rate-limited proxy addons (AIOStreams / ElfHosted) from background probe bursts
-    var addonCooldown = {}, COOLDOWN_MS = 5 * 60000, SHARED_GAP = 3500, sharedChain = Promise.resolve(), lastSharedAt = 0;
+    var addonCooldown = {}, COOLDOWN_MS = 15 * 60000, SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
     function isSharedProxyAddon(ad) {
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
         return /elfhosted\.com|aiostreams/i.test(u + " " + n);
@@ -306,8 +306,9 @@
         return engine(false).then(function () { return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
-            // fork: probe direct addons (e.g. Torrentio) before shared rate-limited proxies (AIOStreams / ElfHosted)
-            var list = rawList.filter(function (x) { return !isSharedProxyAddon(x); }).concat(rawList.filter(isSharedProxyAddon)), i = 0;
+            // fork: when direct addons (e.g. Torrentio) exist, never hit shared rate-limited proxies (AIOStreams / ElfHosted / TorrentsDB) during background VOD probing
+            var direct = rawList.filter(function (x) { return !isSharedProxyAddon(x); });
+            var list = direct.length ? direct : rawList, i = 0;
             function next() {
                 if (i >= list.length) return Promise.resolve(false);
                 var ad = list[i++], shared = isSharedProxyAddon(ad);
@@ -326,10 +327,10 @@
                         languagesOf(textOf(x)).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
                         if (badgeRank(b) > badgeRank(best)) best = b;
                     });
-                    if (rl && !ok) {
+                    if (rl) {
                         addonCooldown[ad.url] = Date.now() + COOLDOWN_MS;
-                        rateLimited = true; failed = true;
-                        TV.log("stremio: rate-limited by " + ((ad.m && ad.m.name) || ad.url) + " (pausing background probes 5m)");
+                        if (!ok) { rateLimited = true; failed = true; }
+                        TV.log("stremio: rate-limited by " + ((ad.m && ad.m.name) || ad.url) + " (pausing background probes 15m)");
                     }
                     return ok || next();
                 }, function (e) {
