@@ -63,28 +63,7 @@ final class Player {
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
     static volatile long audioOffsetUs = 0;
-    /* fork: find any attached USB/Bluetooth/wired headset (e.g. RIG 900 USB dongle on Shield TV) so ExoPlayer decodes to
-       2ch Stereo PCM and explicitly locks its AudioTrack to the headset instead of HDMI/soundbar */
-    private static android.media.AudioDeviceInfo findHeadset(android.content.Context c) {
-        if (android.os.Build.VERSION.SDK_INT < 23) return null;
-        try {
-            android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(android.content.Context.AUDIO_SERVICE);
-            if (am == null) return null;
-            for (android.media.AudioDeviceInfo d : am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)) {
-                int t = d.getType();
-                if (t == android.media.AudioDeviceInfo.TYPE_USB_HEADSET
-                    || t == android.media.AudioDeviceInfo.TYPE_USB_DEVICE
-                    || t == android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY
-                    || t == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
-                    || t == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET
-                    || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    || t == android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES) return d;
-            }
-        } catch (Throwable ignored) {}
-        return null;
-    }
-    private static boolean hasHeadset(android.content.Context c) { return findHeadset(c) != null; }
-    /* fork: downmix 3/4/5/6(5.1)/7(6.1)/8(7.1) decoded PCM to 2ch Stereo when USB/BT headphones are connected —
+    /* fork: downmix 3/4/5/6(5.1)/7(6.1)/8(7.1) decoded PCM to 2ch Stereo when headphones are the active output —
        pass 1ch/2ch (mono/stereo) and any unsupported PCM format straight through instead of throwing ConfigurationException */
     private static final class SafeStereoDownmixer implements androidx.media3.common.audio.AudioProcessor {
         private final androidx.media3.common.audio.ChannelMixingAudioProcessor inner = new androidx.media3.common.audio.ChannelMixingAudioProcessor();
@@ -136,7 +115,7 @@ final class Player {
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
-            androidx.media3.exoplayer.audio.AudioSink sink = hasHeadset(ctx)
+            androidx.media3.exoplayer.audio.AudioSink sink = AudioRouter.detect(ctx).isHeadphones
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer() })
@@ -147,15 +126,15 @@ final class Player {
             if (sink == null) return null;
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
                 @Override public boolean supportsFormat(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && hasHeadset(ctx)) return false;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.detect(ctx).isHeadphones) return false;
                     return super.supportsFormat(format);
                 }
                 @Override public int getFormatSupport(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && hasHeadset(ctx)) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.detect(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
                     return super.getFormatSupport(format);
                 }
                 @Override public androidx.media3.exoplayer.audio.AudioOffloadSupport getFormatOffloadSupport(Format format) {
-                    if (hasHeadset(ctx)) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
+                    if (AudioRouter.detect(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
                     return super.getFormatOffloadSupport(format);
                 }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
