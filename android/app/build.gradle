@@ -16,7 +16,7 @@ android {
         // fork: installs beside the official app; tools/make-android.py --variant world: APL TV World, beside this one
         applicationId project.findProperty("aplAppId") ?: "com.sunil2linus.apltv"
         manifestPlaceholders = [aplLabel: project.findProperty("aplLabel") ?: "APL TV"]
-        minSdk 21
+        minSdk 26
         targetSdk 35
         versionCode parts[0] * 10000 + parts[1] * 100 + parts[2]
         versionName aplVersion
@@ -69,5 +69,5 @@ dependencies {
     implementation "androidx.media3:media3-ui:$media3"
     // fork: FFmpeg software audio decoding (TrueHD, DTS, DTS-HD MA, AC3, EAC3, FLAC…) for USB/Bluetooth headphones and boxes without passthrough
     implementation "org.jellyfin.media3:media3-ffmpeg-decoder:1.5.0+1"
-    implementation "dev.jdtech.mpv:libmpv:1.0.0"
+    implementation "dev.jdtech.mpv:libmpv:1.1.0"
 }

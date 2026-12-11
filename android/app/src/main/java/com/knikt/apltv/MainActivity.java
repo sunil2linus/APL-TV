@@ -90,20 +90,9 @@ public class MainActivity extends Activity {
         applyFullscreen();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        // The page and the video are 16:9 (1920 x 1080): they go on a stage of that shape, as large as the
-        // screen allows and centred. A screen of another shape (a phone, a tablet, MEmu's window) gets
-        // black bars instead of a page cut on one side.
+        // Aura TV: fill the entire display edge-to-edge (including across phone front camera cutouts)
         final FrameLayout stage = new FrameLayout(this);
         root.addView(stage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-        root.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int w = r - l, h = b - t;
-            if (w <= 0 || h <= 0) return;
-            int sw = Math.min(w, Math.round(h * 16f / 9f)), sh = Math.min(h, Math.round(sw * 9f / 16f));
-            FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) stage.getLayoutParams();
-            if (p.width == sw && p.height == sh) return;
-            p.width = sw; p.height = sh; p.gravity = Gravity.CENTER;
-            stage.post(() -> stage.setLayoutParams(p));
-        });
 
         this.stage = stage;
         player = new Player(this, stage);
