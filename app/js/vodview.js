@@ -268,7 +268,7 @@
             rows.forEach(function (l) { if (l.hero) featured = featured.concat((l.items || []).filter(function (x) { return x.backdrop; }).slice(0, l.hero)); });
             if (featured.length < 3) featured = all.filter(function (x) { return x.backdrop; }).slice(0, 8);
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
-            heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = "0";
+            heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "360px";
             drawHero(featured[heroIndex]);
             rows.forEach(addRow);
             lastRows = rows;
@@ -328,11 +328,12 @@
             });
         }
         function scrollTo() {
+            var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
             var inRows = zone >= 0 && !!strips[zone];
             page.classList.toggle("is-rows", inRows);
-            document.body.classList.toggle("in-rows", inRows && visible && !!TV.shell && TV.shell.focusOn() === "view");
+            document.body.classList.toggle("in-rows", inRows && visible && inView);
             if (info) {
-                info.style.display = inRows && visible ? "" : "none";
+                info.style.display = inRows && visible && inView ? "" : "none";
                 var cur = inRows && strips[zone].current();
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
