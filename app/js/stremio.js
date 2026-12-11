@@ -289,8 +289,8 @@
     }
     function clearHas() { has = {}; retryQueue = []; clearTimeout(retryTimer); retryTimer = null; TV.save("stremioHas", has); told(); }
     /* true / false when known lately, null when not asked yet */
-    /* fork: a title js/world.js lets play in 720p (Indonesian): its answer kept apart from the Full HD / 4K one */
-    function low(type, tmdbId, imdb) { return !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
+    /* fork: series (and Indonesian movies in js/world.js) allow 720p / WEB-DL; kept apart from the 1080p/4K-only cache */
+    function low(type, tmdbId, imdb) { return type === "series" || !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
     /* fork: the TMDB keys ("m123") an IMDb id was found for (js/world.js allow720 knows titles by TMDB id) */
     function keysOfImdb(imdb) { var out = []; if (imdb) Object.keys(imdbs).forEach(function (k) { if (imdbs[k] === imdb) out.push(k); }); return out; }
     function hasK(type, tmdbId) { return hk(type, tmdbId) + (low(type, tmdbId) ? "~720" : ""); }
@@ -747,7 +747,7 @@
     }
     function hqOnly(l, ok720) { return (l || []).filter(function (x) { return goodQ(x, ok720); }); }
     function finish(r, type, id, src) {
-        var im = String(id || "").split(":")[0], ok720 = !!(TV.stremio.allow720 && (TV.stremio.allow720("", im) || keysOfImdb(im).some(function (k) { return TV.stremio.allow720(k, im); })));   // fork: js/world.js (Indonesian titles)
+        var im = String(id || "").split(":")[0], ok720 = type === "series" || !!(TV.stremio.allow720 && (TV.stremio.allow720("", im) || keysOfImdb(im).some(function (k) { return TV.stremio.allow720(k, im); })));   // fork: 720p allowed for all series + Indonesian movies
         var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
         var origP = r.playable || [], origO = r.others || [];
         r.playable = hqOnly(origP, ok720); r.others = hqOnly(origO, ok720);
