@@ -451,6 +451,44 @@ public class MainActivity extends Activity {
             });
             return true;
         }
+        private void auraCb(int reqId, String payload) {
+            final String js = "window.__auraCb&&__auraCb(" + reqId + "," + org.json.JSONObject.quote(payload != null ? payload : "") + ")";
+            runOnUiThread(() -> { WebView w = web; if (w != null) w.evaluateJavascript(js, null); });
+        }
+        /* Aura TV: direct on-device Real-Debrid / TorBox & torrent scrapers */
+        @JavascriptInterface public String debridStatus() { return Debrid.statusJson(MainActivity.this); }
+        @JavascriptInterface public void setDebridKeys(String rdKey, String tbKey) { Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
+        @JavascriptInterface public void setScrapersEnabled(boolean on) { Debrid.setScrapersEnabled(MainActivity.this, on); }
+        @JavascriptInterface public void testDebridAsync(int reqId, String service, String key) {
+            new Thread(() -> {
+                boolean ok = "rd".equalsIgnoreCase(service) ? Debrid.testRd(key) : "tb".equalsIgnoreCase(service) && Debrid.testTb(key);
+                auraCb(reqId, "{\"ok\":" + ok + "}");
+            }, "aura-debrid-test").start();
+        }
+        @JavascriptInterface public void scrapeAsync(int reqId, String type, String imdb, String title, int year, int season, int ep) {
+            new Thread(() -> {
+                String json = Scraper.scrapeJson(MainActivity.this, type, imdb, title, year, season, ep);
+                auraCb(reqId, json);
+            }, "aura-scrape").start();
+        }
+        @JavascriptInterface public void resolveDebridAsync(int reqId, String debridUri) {
+            new Thread(() -> {
+                try {
+                    String url = Debrid.resolve(MainActivity.this, debridUri);
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("url", url);
+                    o.put("error", "");
+                    auraCb(reqId, o.toString());
+                } catch (Throwable t) {
+                    try {
+                        org.json.JSONObject o = new org.json.JSONObject();
+                        o.put("url", "");
+                        o.put("error", t.getMessage() != null ? t.getMessage() : "Debrid resolution failed");
+                        auraCb(reqId, o.toString());
+                    } catch (Throwable ignored) { auraCb(reqId, "{\"url\":\"\",\"error\":\"Debrid resolution failed\"}"); }
+                }
+            }, "aura-debrid-resolve").start();
+        }
     }
 
     @Override protected void onPause() {

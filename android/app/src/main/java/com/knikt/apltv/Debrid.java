@@ -1,0 +1,780 @@
+package com.knikt.apltv;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.net.Uri;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UnsupportedEncodingException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Debrid preferences, key validation, TorBox instant-cache checks, and on-demand
+ * magnet/infoHash resolution for Real-Debrid and TorBox.
+ */
+final class Debrid {
+    private static final String PREFS_NAME = "aura_debrid";
+    private static final String KEY_RD = "rd_key";
+    private static final String KEY_TB = "tb_key";
+    private static final String KEY_SCRAPERS = "scrapers_enabled";
+
+    private static final String UA = "APL TV (Android)";
+    private static final int VALIDATE_TIMEOUT_MS = 8000;
+    private static final int RESOLVE_CONNECT_TIMEOUT_MS = 10000;
+    private static final int RESOLVE_READ_TIMEOUT_MS = 15000;
+    private static final int TB_BATCH_SIZE = 60;
+    private static final int RD_META_ATTEMPTS = 3;
+    private static final long RD_META_INTERVAL_MS = 500L;
+    private static final int RD_POLL_ATTEMPTS = 5;
+    private static final long RD_POLL_INTERVAL_MS = 800L;
+
+    private static final String RD_BASE = "https://api.real-debrid.com/rest/1.0";
+    private static final String TB_BASE = "https://api.torbox.app/v1/api";
+
+    private static final Pattern HASH_PATTERN = Pattern.compile("^[0-9a-fA-F]{40}$");
+    private static final Pattern SEASON_TAG_PATTERN = Pattern.compile("(?i)(?:^|[^a-z0-9])s0*(\\d+)");
+    private static final String[] VIDEO_EXTS = {
+            ".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".webm"
+    };
+
+    private Debrid() {
+    }
+
+    static final class FileItem {
+        final int id;
+        final String name;
+        final long size;
+
+        FileItem(int id, String name, long size) {
+            this.id = id;
+            this.name = name == null ? "" : name;
+            this.size = size;
+        }
+    }
+
+    private static final class HttpResponse {
+        final int code;
+        final String body;
+
+        HttpResponse(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    /* ---------- preferences ---------- */
+
+    private static SharedPreferences prefs(Context ctx) {
+        if (ctx == null) {
+            throw new IllegalArgumentException("Context must not be null");
+        }
+        Context app = ctx.getApplicationContext();
+        return (app != null ? app : ctx).getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    static void setKeys(Context ctx, String rdKey, String tbKey) {
+        SharedPreferences.Editor ed = prefs(ctx).edit();
+        if (rdKey != null) {
+            String trimmed = rdKey.trim();
+            if (trimmed.isEmpty()) {
+                ed.remove(KEY_RD);
+            } else {
+                ed.putString(KEY_RD, trimmed);
+            }
+        }
+        if (tbKey != null) {
+            String trimmed = tbKey.trim();
+            if (trimmed.isEmpty()) {
+                ed.remove(KEY_TB);
+            } else {
+                ed.putString(KEY_TB, trimmed);
+            }
+        }
+        ed.apply();
+    }
+
+    static void setScrapersEnabled(Context ctx, boolean on) {
+        prefs(ctx).edit().putBoolean(KEY_SCRAPERS, on).apply();
+    }
+
+    static boolean scrapersEnabled(Context ctx) {
+        if (ctx == null) return true;
+        return prefs(ctx).getBoolean(KEY_SCRAPERS, true);
+    }
+
+    static String rdKey(Context ctx) {
+        if (ctx == null) return "";
+        String key = prefs(ctx).getString(KEY_RD, "");
+        return key == null ? "" : key.trim();
+    }
+
+    static String tbKey(Context ctx) {
+        if (ctx == null) return "";
+        String key = prefs(ctx).getString(KEY_TB, "");
+        return key == null ? "" : key.trim();
+    }
+
+    static boolean hasRd(Context ctx) {
+        return !rdKey(ctx).isEmpty();
+    }
+
+    static boolean hasTb(Context ctx) {
+        return !tbKey(ctx).isEmpty();
+    }
+
+    static boolean hasAny(Context ctx) {
+        return hasRd(ctx) || hasTb(ctx);
+    }
+
+    static String statusJson(Context ctx) {
+        JSONObject obj = new JSONObject();
+        try {
+            obj.put("rd", hasRd(ctx));
+            obj.put("tb", hasTb(ctx));
+            obj.put("scrapers", scrapersEnabled(ctx));
+        } catch (JSONException ignored) {
+        }
+        return obj.toString();
+    }
+
+    /* ---------- key validation ---------- */
+
+    static boolean testRd(String key) {
+        if (key == null) return false;
+        String trimmed = key.trim();
+        if (trimmed.isEmpty()) return false;
+        try {
+            HttpResponse res = request(
+                    "GET",
+                    RD_BASE + "/user",
+                    trimmed,
+                    null,
+                    null,
+                    VALIDATE_TIMEOUT_MS,
+                    VALIDATE_TIMEOUT_MS
+            );
+            if (res.code != 200) return false;
+            JSONObject obj = new JSONObject(res.body);
+            return obj.has("id") && !obj.isNull("id");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    static boolean testTb(String key) {
+        if (key == null) return false;
+        String trimmed = key.trim();
+        if (trimmed.isEmpty()) return false;
+        try {
+            HttpResponse res = request(
+                    "GET",
+                    TB_BASE + "/user/me",
+                    trimmed,
+                    null,
+                    null,
+                    VALIDATE_TIMEOUT_MS,
+                    VALIDATE_TIMEOUT_MS
+            );
+            if (res.code != 200) return false;
+            JSONObject obj = new JSONObject(res.body);
+            return obj.optBoolean("success", false);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /* ---------- TorBox instant cache check ---------- */
+
+    static Set<String> checkTorBoxCached(Context ctx, List<String> hashes) {
+        String key = tbKey(ctx);
+        if (key.isEmpty() || hashes == null || hashes.isEmpty()) {
+            return Collections.emptySet();
+        }
+        List<String> unique = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (String h : hashes) {
+            if (h == null) continue;
+            String norm = h.trim().toLowerCase(Locale.US);
+            if (!norm.isEmpty() && seen.add(norm)) {
+                unique.add(norm);
+            }
+        }
+        if (unique.isEmpty()) {
+            return Collections.emptySet();
+        }
+
+        Set<String> cached = new HashSet<>();
+        for (int start = 0; start < unique.size(); start += TB_BATCH_SIZE) {
+            int end = Math.min(start + TB_BATCH_SIZE, unique.size());
+            try {
+                StringBuilder url = new StringBuilder(TB_BASE).append("/torrents/checkcached?");
+                for (int i = start; i < end; i++) {
+                    if (i > start) url.append('&');
+                    url.append("hash=").append(urlEncode(unique.get(i)));
+                }
+                url.append("&format=object&list_files=false");
+
+                HttpResponse res = request(
+                        "GET",
+                        url.toString(),
+                        key,
+                        null,
+                        null,
+                        VALIDATE_TIMEOUT_MS,
+                        VALIDATE_TIMEOUT_MS
+                );
+                if (res.code != 200 || res.body.isEmpty()) continue;
+
+                JSONObject root = new JSONObject(res.body);
+                JSONObject data = root.optJSONObject("data");
+                if (data == null) continue;
+
+                Iterator<String> keys = data.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    if (!data.isNull(k)) {
+                        cached.add(k.toLowerCase(Locale.US));
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return cached;
+    }
+
+    /* ---------- on-demand resolution ---------- */
+
+    static String resolve(Context ctx, String debridUri) throws IOException {
+        if (ctx == null) {
+            throw new IOException("Missing Android context");
+        }
+        if (debridUri == null || debridUri.trim().isEmpty()) {
+            throw new IOException("Empty debrid URI");
+        }
+
+        Uri uri = Uri.parse(debridUri.trim());
+        if (!"debrid".equalsIgnoreCase(uri.getScheme())) {
+            throw new IOException("Invalid debrid URI scheme");
+        }
+
+        String host = uri.getHost();
+        String service = host == null ? "" : host.trim().toLowerCase(Locale.US);
+        String rawPath = uri.getPath();
+        String hash = rawPath == null ? "" : rawPath.replaceFirst("^/+", "").trim();
+        if (!HASH_PATTERN.matcher(hash).matches()) {
+            throw new IOException("Invalid infoHash in debrid URI");
+        }
+        String infoHash = hash.toLowerCase(Locale.US);
+
+        int season = parsePositiveInt(uri.getQueryParameter("s"));
+        int episode = parsePositiveInt(uri.getQueryParameter("e"));
+
+        if ("rd".equals(service)) {
+            return resolveRd(ctx, infoHash, season, episode);
+        }
+        if ("tb".equals(service)) {
+            return resolveTb(ctx, infoHash, season, episode);
+        }
+        throw new IOException("Unsupported debrid service: " + service);
+    }
+
+    private static String resolveRd(Context ctx, String hash, int season, int episode) throws IOException {
+        String key = rdKey(ctx);
+        if (key.isEmpty()) {
+            throw new IOException("Real-Debrid API key not configured");
+        }
+
+        String magnet = "magnet:?xt=urn:btih:" + hash;
+        JSONObject added = rdPostForm(
+                RD_BASE + "/torrents/addMagnet",
+                key,
+                "magnet=" + urlEncode(magnet)
+        );
+        String torrentId = optStr(added, "id");
+        if (torrentId.isEmpty()) {
+            throw new IOException("Real-Debrid did not return a torrent ID");
+        }
+
+        JSONObject info = null;
+        List<FileItem> files = Collections.emptyList();
+        for (int attempt = 0; attempt < RD_META_ATTEMPTS; attempt++) {
+            if (attempt > 0) {
+                sleepSilently(RD_META_INTERVAL_MS, "Interrupted while loading Real-Debrid torrent info");
+            }
+            info = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(torrentId), key);
+            files = parseRdFiles(info.optJSONArray("files"));
+            if (!files.isEmpty()) break;
+            String status = optStr(info, "status");
+            if (!"magnet_conversion".equals(status)) break;
+        }
+
+        FileItem chosen = pickVideoFile(files, season, episode);
+        if (chosen == null) {
+            throw new IOException("No playable video file found in Real-Debrid torrent");
+        }
+
+        rdPostForm(
+                RD_BASE + "/torrents/selectFiles/" + urlEncode(torrentId),
+                key,
+                "files=" + chosen.id
+        );
+
+        String link = null;
+        String lastStatus = "";
+        for (int attempt = 0; attempt < RD_POLL_ATTEMPTS; attempt++) {
+            if (attempt > 0) {
+                sleepSilently(RD_POLL_INTERVAL_MS, "Interrupted while waiting for Real-Debrid");
+            }
+            JSONObject polled = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(torrentId), key);
+            lastStatus = optStr(polled, "status");
+            if ("magnet_error".equals(lastStatus) || "error".equals(lastStatus)
+                    || "virus".equals(lastStatus) || "dead".equals(lastStatus)) {
+                throw new IOException("Real-Debrid torrent failed (" + lastStatus + ")");
+            }
+            JSONArray links = polled.optJSONArray("links");
+            if (links != null && links.length() > 0 && !links.isNull(0)) {
+                String first = links.optString(0, "").trim();
+                if (!first.isEmpty()) {
+                    link = first;
+                    break;
+                }
+            }
+        }
+
+        if (link == null) {
+            if ("downloading".equals(lastStatus) || "queued".equals(lastStatus)
+                    || "compressing".equals(lastStatus) || "uploading".equals(lastStatus)
+                    || "magnet_conversion".equals(lastStatus)
+                    || "waiting_files_selection".equals(lastStatus)) {
+                throw new IOException("Not cached on Real-Debrid yet");
+            }
+            throw new IOException("Real-Debrid returned no playable links"
+                    + (lastStatus.isEmpty() ? "" : " (" + lastStatus + ")"));
+        }
+
+        JSONObject unrestricted = rdPostForm(
+                RD_BASE + "/unrestrict/link",
+                key,
+                "link=" + urlEncode(link)
+        );
+        String downloadUrl = optStr(unrestricted, "download");
+        if (downloadUrl.isEmpty()) {
+            throw new IOException("Real-Debrid unrestrict returned no download URL");
+        }
+        return downloadUrl;
+    }
+
+    private static String resolveTb(Context ctx, String hash, int season, int episode) throws IOException {
+        String key = tbKey(ctx);
+        if (key.isEmpty()) {
+            throw new IOException("TorBox API key not configured");
+        }
+
+        String magnet = "magnet:?xt=urn:btih:" + hash;
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("magnet", magnet);
+        fields.put("allow_zip", "false");
+
+        JSONObject created = tbPostMultipart(TB_BASE + "/torrents/createtorrent", key, fields);
+        JSONObject createdData = created.optJSONObject("data");
+        long torrentId = -1L;
+        if (createdData != null) {
+            torrentId = createdData.optLong("torrent_id", -1L);
+            if (torrentId < 0L) {
+                torrentId = createdData.optLong("id", -1L);
+            }
+        }
+        if (torrentId < 0L) {
+            throw new IOException("TorBox did not return a torrent ID");
+        }
+
+        JSONObject listRoot = tbGetJson(
+                TB_BASE + "/torrents/mylist?id=" + torrentId + "&bypass_cache=true",
+                key
+        );
+        JSONObject torrentObj = extractTorBoxTorrent(listRoot);
+        if (torrentObj == null) {
+            throw new IOException("TorBox torrent details unavailable");
+        }
+
+        List<FileItem> files = parseTbFiles(torrentObj.optJSONArray("files"));
+        FileItem chosen = pickVideoFile(files, season, episode);
+        if (chosen == null) {
+            String state = optStr(torrentObj, "download_state");
+            if ("downloading".equalsIgnoreCase(state) || "metaDL".equalsIgnoreCase(state)) {
+                throw new IOException("Not cached on TorBox yet");
+            }
+            throw new IOException("No playable video file found in TorBox torrent");
+        }
+
+        String dlEndpoint = TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
+                + "&torrent_id=" + torrentId
+                + "&file_id=" + chosen.id
+                + "&zip_link=false";
+        JSONObject dlRoot = tbGetJson(dlEndpoint, key);
+        String downloadUrl = optStr(dlRoot, "data");
+        if (downloadUrl.isEmpty() || !downloadUrl.startsWith("http")) {
+            throw new IOException("TorBox returned an invalid download URL");
+        }
+        return downloadUrl;
+    }
+
+    /* ---------- file selection ---------- */
+
+    static FileItem pickVideoFile(List<FileItem> files, int season, int episode) {
+        if (files == null || files.isEmpty()) return null;
+
+        List<FileItem> candidates = new ArrayList<>();
+        for (FileItem item : files) {
+            if (item == null || item.name.isEmpty()) continue;
+            String lower = item.name.trim().toLowerCase(Locale.US);
+            if (lower.contains("sample")) continue;
+            if (isVideoFilename(lower)) {
+                candidates.add(item);
+            }
+        }
+        if (candidates.isEmpty()) return null;
+
+        if (season > 0 && episode > 0) {
+            Pattern sxe = Pattern.compile(
+                    "(?i)(?:^|[^a-z0-9])s0*" + season + "[ ._-]*e0*" + episode + "(?:[^0-9]|$)"
+            );
+            Pattern xPattern = Pattern.compile(
+                    "(?i)(?:^|[^0-9])0*" + season + "x0*" + episode + "(?:[^0-9]|$)"
+            );
+            Pattern ePattern = Pattern.compile(
+                    "(?i)(?:^|[^a-z0-9])e(?:p)?0*" + episode + "(?:[^0-9]|$)"
+            );
+
+            FileItem bestStrict = null;
+            FileItem bestEpisodeOnly = null;
+            for (FileItem item : candidates) {
+                if (sxe.matcher(item.name).find() || xPattern.matcher(item.name).find()) {
+                    if (bestStrict == null || item.size > bestStrict.size) {
+                        bestStrict = item;
+                    }
+                } else if (ePattern.matcher(item.name).find() && !hasDifferentSeason(item.name, season)) {
+                    if (bestEpisodeOnly == null || item.size > bestEpisodeOnly.size) {
+                        bestEpisodeOnly = item;
+                    }
+                }
+            }
+            if (bestStrict != null) return bestStrict;
+            if (bestEpisodeOnly != null) return bestEpisodeOnly;
+        }
+
+        FileItem largest = null;
+        for (FileItem item : candidates) {
+            if (largest == null || item.size > largest.size) {
+                largest = item;
+            }
+        }
+        return largest;
+    }
+
+    private static boolean isVideoFilename(String lowerName) {
+        for (String ext : VIDEO_EXTS) {
+            if (lowerName.endsWith(ext)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasDifferentSeason(String name, int targetSeason) {
+        Matcher m = SEASON_TAG_PATTERN.matcher(name);
+        while (m.find()) {
+            try {
+                int found = Integer.parseInt(m.group(1));
+                if (found != targetSeason) return true;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static List<FileItem> parseRdFiles(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return Collections.emptyList();
+        List<FileItem> out = new ArrayList<>(arr.length());
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            int id = obj.optInt("id", -1);
+            if (id < 0) continue;
+            String name = optStr(obj, "path");
+            if (name.isEmpty()) {
+                name = optStr(obj, "name");
+            }
+            long size = obj.optLong("bytes", obj.optLong("size", 0L));
+            out.add(new FileItem(id, name, size));
+        }
+        return out;
+    }
+
+    private static List<FileItem> parseTbFiles(JSONArray arr) {
+        if (arr == null || arr.length() == 0) return Collections.emptyList();
+        List<FileItem> out = new ArrayList<>(arr.length());
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            int id = obj.optInt("id", -1);
+            if (id < 0) continue;
+            String name = optStr(obj, "name");
+            if (name.isEmpty()) {
+                name = optStr(obj, "short_name");
+            }
+            long size = obj.optLong("size", 0L);
+            out.add(new FileItem(id, name, size));
+        }
+        return out;
+    }
+
+    private static JSONObject extractTorBoxTorrent(JSONObject root) {
+        Object data = root.opt("data");
+        if (data instanceof JSONObject) {
+            return (JSONObject) data;
+        }
+        if (data instanceof JSONArray) {
+            JSONArray arr = (JSONArray) data;
+            if (arr.length() > 0) {
+                return arr.optJSONObject(0);
+            }
+        }
+        return null;
+    }
+
+    /* ---------- HTTP & JSON helpers ---------- */
+
+    private static JSONObject rdGetJson(String url, String key) throws IOException {
+        HttpResponse res = request(
+                "GET",
+                url,
+                key,
+                null,
+                null,
+                RESOLVE_CONNECT_TIMEOUT_MS,
+                RESOLVE_READ_TIMEOUT_MS
+        );
+        return parseRdResponse(res);
+    }
+
+    private static JSONObject rdPostForm(String url, String key, String formBody) throws IOException {
+        byte[] bodyBytes = formBody.getBytes(StandardCharsets.UTF_8);
+        HttpResponse res = request(
+                "POST",
+                url,
+                key,
+                "application/x-www-form-urlencoded; charset=UTF-8",
+                bodyBytes,
+                RESOLVE_CONNECT_TIMEOUT_MS,
+                RESOLVE_READ_TIMEOUT_MS
+        );
+        return parseRdResponse(res);
+    }
+
+    private static JSONObject parseRdResponse(HttpResponse res) throws IOException {
+        if (res.code < 200 || res.code >= 300) {
+            String apiErr = extractJsonField(res.body, "error");
+            if (apiErr.isEmpty()) {
+                throw new IOException("Real-Debrid HTTP " + res.code);
+            }
+            throw new IOException("Real-Debrid error (" + res.code + "): " + apiErr);
+        }
+        if (res.body.isEmpty()) {
+            return new JSONObject();
+        }
+        try {
+            return new JSONObject(res.body);
+        } catch (JSONException e) {
+            throw new IOException("Invalid JSON from Real-Debrid", e);
+        }
+    }
+
+    private static JSONObject tbGetJson(String url, String key) throws IOException {
+        HttpResponse res = request(
+                "GET",
+                url,
+                key,
+                null,
+                null,
+                RESOLVE_CONNECT_TIMEOUT_MS,
+                RESOLVE_READ_TIMEOUT_MS
+        );
+        return parseTbResponse(res);
+    }
+
+    private static JSONObject tbPostMultipart(String url, String key, Map<String, String> fields) throws IOException {
+        String boundary = "----AuraDebrid" + System.currentTimeMillis();
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        for (Map.Entry<String, String> entry : fields.entrySet()) {
+            String part = "--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"" + entry.getKey() + "\"\r\n\r\n"
+                    + entry.getValue() + "\r\n";
+            baos.write(part.getBytes(StandardCharsets.UTF_8));
+        }
+        baos.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
+
+        HttpResponse res = request(
+                "POST",
+                url,
+                key,
+                "multipart/form-data; boundary=" + boundary,
+                baos.toByteArray(),
+                RESOLVE_CONNECT_TIMEOUT_MS,
+                RESOLVE_READ_TIMEOUT_MS
+        );
+        return parseTbResponse(res);
+    }
+
+    private static JSONObject parseTbResponse(HttpResponse res) throws IOException {
+        JSONObject obj = null;
+        if (!res.body.isEmpty()) {
+            try {
+                obj = new JSONObject(res.body);
+            } catch (JSONException e) {
+                if (res.code >= 200 && res.code < 300) {
+                    throw new IOException("Invalid JSON from TorBox", e);
+                }
+            }
+        }
+        if (res.code < 200 || res.code >= 300) {
+            String detail = extractTbError(obj);
+            if (detail.isEmpty()) {
+                throw new IOException("TorBox HTTP " + res.code);
+            }
+            throw new IOException("TorBox error (" + res.code + "): " + detail);
+        }
+        if (obj == null) {
+            throw new IOException("Empty response from TorBox");
+        }
+        if (!obj.optBoolean("success", true)) {
+            String detail = extractTbError(obj);
+            throw new IOException(detail.isEmpty() ? "TorBox request failed" : detail);
+        }
+        return obj;
+    }
+
+    private static String extractTbError(JSONObject obj) {
+        if (obj == null) return "";
+        String detail = optStr(obj, "detail");
+        if (!detail.isEmpty()) return detail;
+        return optStr(obj, "error");
+    }
+
+    private static String extractJsonField(String body, String field) {
+        if (body == null || body.isEmpty()) return "";
+        try {
+            return optStr(new JSONObject(body), field);
+        } catch (JSONException e) {
+            return "";
+        }
+    }
+
+    private static String optStr(JSONObject obj, String key) {
+        if (obj == null || key == null || obj.isNull(key)) return "";
+        String val = obj.optString(key, "");
+        return val == null ? "" : val.trim();
+    }
+
+    private static HttpResponse request(
+            String method,
+            String urlStr,
+            String bearerToken,
+            String contentType,
+            byte[] body,
+            int connectTimeoutMs,
+            int readTimeoutMs
+    ) throws IOException {
+        HttpURLConnection conn = null;
+        try {
+            URL url = new URL(urlStr);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod(method);
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(readTimeoutMs);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Accept", "application/json");
+            if (bearerToken != null && !bearerToken.isEmpty()) {
+                conn.setRequestProperty("Authorization", "Bearer " + bearerToken);
+            }
+            if (body != null) {
+                conn.setDoOutput(true);
+                if (contentType != null) {
+                    conn.setRequestProperty("Content-Type", contentType);
+                }
+                conn.setFixedLengthStreamingMode(body.length);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(body);
+                }
+            }
+            int code = conn.getResponseCode();
+            InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String respBody = stream == null ? "" : readStream(stream);
+            return new HttpResponse(code, respBody);
+        } finally {
+            if (conn != null) {
+                conn.disconnect();
+            }
+        }
+    }
+
+    private static String readStream(InputStream in) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        try (InputStream stream = in) {
+            while ((n = stream.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+        }
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static String urlEncode(String value) {
+        try {
+            return URLEncoder.encode(value, "UTF-8");
+        } catch (UnsupportedEncodingException e) {
+            throw new IllegalStateException("UTF-8 encoding unsupported", e);
+        }
+    }
+
+    private static int parsePositiveInt(String raw) {
+        if (raw == null) return 0;
+        try {
+            int v = Integer.parseInt(raw.trim());
+            return Math.max(v, 0);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static void sleepSilently(long ms, String interruptedMessage) throws IOException {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException(interruptedMessage, e);
+        }
+    }
+}

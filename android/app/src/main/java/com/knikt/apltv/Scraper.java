@@ -1,0 +1,625 @@
+package com.knikt.apltv;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UnsupportedEncodingException;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.GZIPInputStream;
+
+/**
+ * Parallel public torrent scraper emitting Stremio-compatible stream JSON for Real-Debrid and TorBox.
+ */
+final class Scraper {
+    private static final int THREAD_COUNT = 5;
+    private static final int CONNECT_TIMEOUT_MS = 8000;
+    private static final int READ_TIMEOUT_MS = 8000;
+    private static final long DEADLINE_MS = 10000L;
+    private static final int MAX_HITS = 60;
+    private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+    private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
+    private static final String ZERO_HASH = "0000000000000000000000000000000000000000";
+    private static final String UA =
+            "Mozilla/5.0 (Linux; Android 13; AuraTV) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+    private static final Pattern IMDB_PATTERN = Pattern.compile("^tt\\d+$");
+    private static final Pattern HEX40_PATTERN = Pattern.compile("^[0-9a-f]{40}$");
+    private static final Pattern RES_2160 = Pattern.compile("(?i)(?<![A-Za-z0-9])(?:2160p|4k|uhd)(?![A-Za-z0-9])");
+    private static final Pattern RES_1080 = Pattern.compile("(?i)(?<![A-Za-z0-9])1080p(?![A-Za-z0-9])");
+    private static final Pattern RES_720 = Pattern.compile("(?i)(?<![A-Za-z0-9])720p(?![A-Za-z0-9])");
+    private static final Pattern SE_PATTERN = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])(?:S(\\d{1,2})E(\\d{1,3})(?:-?E(\\d{1,3}))?|(\\d{1,2})x(\\d{1,3}))(?![A-Za-z0-9])");
+    private static final Pattern SEASON_ONLY_PATTERN = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9])(?:S(\\d{1,2})(?!E?\\d)|Season[ ._-]*(\\d{1,2}))(?![A-Za-z0-9])");
+
+    private Scraper() {}
+
+    private static final class Hit {
+        final String hash;
+        final String title;
+        final long sizeBytes;
+        final int seeders;
+        final String source;
+
+        Hit(String hash, String title, long sizeBytes, int seeders, String source) {
+            this.hash = hash;
+            this.title = title;
+            this.sizeBytes = sizeBytes;
+            this.seeders = seeders;
+            this.source = source;
+        }
+    }
+
+    static String scrapeJson(Context ctx, String type, String imdb, String title, int year, int season, int episode) {
+        try {
+            if (ctx == null || !Debrid.scrapersEnabled(ctx) || !Debrid.hasAny(ctx)) {
+                return "[]";
+            }
+
+            final String cleanImdb = imdb == null ? "" : imdb.trim();
+            final String cleanTitle = title == null ? "" : title.trim().replaceAll("\\s+", " ");
+            final boolean isSeries = "series".equalsIgnoreCase(type)
+                    || "tv".equalsIgnoreCase(type)
+                    || (season > 0 && episode > 0);
+            final boolean validImdb = IMDB_PATTERN.matcher(cleanImdb).matches();
+
+            final String primaryQuery;
+            final String seasonPackQuery;
+            if (isSeries) {
+                if (cleanTitle.isEmpty()) {
+                    primaryQuery = "";
+                    seasonPackQuery = "";
+                } else if (season > 0 && episode > 0) {
+                    primaryQuery = cleanTitle + " S" + pad2(season) + "E" + pad2(episode);
+                    seasonPackQuery = cleanTitle + " S" + pad2(season);
+                } else if (season > 0) {
+                    primaryQuery = cleanTitle + " S" + pad2(season);
+                    seasonPackQuery = "";
+                } else {
+                    primaryQuery = cleanTitle;
+                    seasonPackQuery = "";
+                }
+            } else {
+                if (cleanTitle.isEmpty()) {
+                    primaryQuery = "";
+                } else {
+                    primaryQuery = cleanTitle + (year > 0 ? " " + year : "");
+                }
+                seasonPackQuery = "";
+            }
+
+            final long deadlineAt = System.currentTimeMillis() + DEADLINE_MS;
+            List<Callable<List<Hit>>> tasks = new ArrayList<>();
+
+            if (validImdb) {
+                tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode));
+            }
+            if (!primaryQuery.isEmpty()) {
+                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, isSeries, season, episode, deadlineAt));
+                tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, isSeries, season, episode, deadlineAt));
+            }
+            if (isSeries && validImdb) {
+                tasks.add(() -> scrapeEztv(cleanImdb, season, episode));
+            }
+            if (!isSeries && validImdb) {
+                tasks.add(() -> scrapeYts(cleanImdb, cleanTitle));
+            }
+
+            if (tasks.isEmpty()) {
+                return "[]";
+            }
+
+            Map<String, Hit> deduped = new LinkedHashMap<>();
+            ExecutorService pool = Executors.newFixedThreadPool(THREAD_COUNT);
+            try {
+                List<Future<List<Hit>>> futures = pool.invokeAll(tasks, DEADLINE_MS, TimeUnit.MILLISECONDS);
+                for (Future<List<Hit>> f : futures) {
+                    if (f.isDone() && !f.isCancelled()) {
+                        try {
+                            List<Hit> part = f.get();
+                            if (part != null) {
+                                mergeHits(deduped, part, isSeries);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            } finally {
+                pool.shutdownNow();
+            }
+
+            if (deduped.isEmpty()) {
+                return "[]";
+            }
+
+            List<Hit> sorted = new ArrayList<>(deduped.values());
+            Collections.sort(sorted, new Comparator<Hit>() {
+                @Override
+                public int compare(Hit a, Hit b) {
+                    int resCmp = Integer.compare(resolutionRank(b.title), resolutionRank(a.title));
+                    if (resCmp != 0) return resCmp;
+                    int seedCmp = Integer.compare(b.seeders, a.seeders);
+                    if (seedCmp != 0) return seedCmp;
+                    return Long.compare(b.sizeBytes, a.sizeBytes);
+                }
+            });
+
+            if (sorted.size() > MAX_HITS) {
+                sorted = new ArrayList<>(sorted.subList(0, MAX_HITS));
+            }
+
+            boolean hasTb = Debrid.hasTb(ctx);
+            boolean hasRd = Debrid.hasRd(ctx);
+            Set<String> tbCached = Collections.emptySet();
+            if (hasTb) {
+                List<String> hashes = new ArrayList<>(sorted.size());
+                for (Hit h : sorted) {
+                    hashes.add(h.hash);
+                }
+                try {
+                    Set<String> res = Debrid.checkTorBoxCached(ctx, hashes);
+                    if (res != null) {
+                        tbCached = res;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+
+            JSONArray out = new JSONArray();
+            if (hasTb && !tbCached.isEmpty()) {
+                for (Hit h : sorted) {
+                    if (tbCached.contains(h.hash)) {
+                        out.put(buildStream(h, "[TB ⚡] ", "tb", season, episode));
+                    }
+                }
+            }
+            if (hasRd) {
+                for (Hit h : sorted) {
+                    out.put(buildStream(h, "[RD] ", "rd", season, episode));
+                }
+            }
+
+            return out.toString();
+        } catch (Throwable ignored) {
+            return "[]";
+        }
+    }
+
+    private static JSONObject buildStream(Hit hit, String prefix, String provider, int season, int episode) {
+        JSONObject stream = new JSONObject();
+        try {
+            stream.put("name", prefix + hit.source);
+            StringBuilder titleSb = new StringBuilder();
+            titleSb.append(hit.title).append("\n💾 ").append(formatSize(hit.sizeBytes));
+            if (hit.seeders > 0) {
+                titleSb.append(" · 👤 ").append(hit.seeders);
+            }
+            stream.put("title", titleSb.toString());
+            stream.put("url", "debrid://" + provider + "/" + hit.hash + "?s=" + season + "&e=" + episode);
+
+            JSONObject hints = new JSONObject();
+            hints.put("filename", hit.title);
+            stream.put("behaviorHints", hints);
+        } catch (Throwable ignored) {
+        }
+        return stream;
+    }
+
+    private static void mergeHits(Map<String, Hit> deduped, List<Hit> incoming, boolean isSeries) {
+        for (Hit h : incoming) {
+            if (h == null || h.hash == null) continue;
+            String normHash = h.hash.trim().toLowerCase(Locale.US);
+            if (normHash.isEmpty() || ZERO_HASH.equals(normHash) || !HEX40_PATTERN.matcher(normHash).matches()) {
+                continue;
+            }
+            String normTitle = h.title == null ? "" : h.title.trim();
+            if (normTitle.isEmpty()) continue;
+            if (!isSeries && h.sizeBytes > 0 && h.sizeBytes < MIN_MOVIE_BYTES) {
+                continue;
+            }
+
+            long size = Math.max(0L, h.sizeBytes);
+            int seeders = Math.max(0, h.seeders);
+            String source = (h.source == null || h.source.trim().isEmpty()) ? "Torrent" : h.source.trim();
+
+            Hit existing = deduped.get(normHash);
+            if (existing == null) {
+                deduped.put(normHash, new Hit(normHash, normTitle, size, seeders, source));
+            } else {
+                long bestSize = Math.max(existing.sizeBytes, size);
+                int bestSeeders = Math.max(existing.seeders, seeders);
+                boolean preferNew = seeders > existing.seeders
+                        || (seeders == existing.seeders && size > existing.sizeBytes);
+                String bestTitle = preferNew ? normTitle : existing.title;
+                String bestSource = preferNew ? source : existing.source;
+                deduped.put(normHash, new Hit(normHash, bestTitle, bestSize, bestSeeders, bestSource));
+            }
+        }
+    }
+
+    private static List<Hit> scrapeZilean(String imdb, boolean isSeries, int season, int episode) {
+        List<Hit> hits = new ArrayList<>();
+        try {
+            StringBuilder url = new StringBuilder("https://zilean.elfhosted.com/dmm/filtered?ImdbId=")
+                    .append(urlEncode(imdb));
+            if (isSeries && season > 0) {
+                url.append("&Season=").append(season);
+                if (episode > 0) {
+                    url.append("&Episode=").append(episode);
+                }
+            }
+            String body = httpGet(url.toString());
+            if (body == null || body.isEmpty()) return hits;
+
+            JSONArray arr = new JSONArray(body);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String hash = obj.optString("info_hash", "");
+                String name = obj.optString("raw_title", "");
+                if (name.isEmpty()) name = obj.optString("title", "");
+                long size = parseLong(obj, "size");
+                hits.add(new Hit(hash, name, size, 0, "Zilean"));
+            }
+        } catch (Throwable ignored) {
+        }
+        return hits;
+    }
+
+    private static List<Hit> scrapeKnaben(
+            String query, String seasonPackQuery, boolean isSeries, int season, int episode, long deadlineAt) {
+        List<Hit> hits = new ArrayList<>();
+        queryKnabenOnce(query, isSeries, season, episode, hits);
+        if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
+            queryKnabenOnce(seasonPackQuery, true, season, episode, hits);
+        }
+        return hits;
+    }
+
+    private static void queryKnabenOnce(String query, boolean isSeries, int season, int episode, List<Hit> out) {
+        try {
+            JSONObject req = new JSONObject();
+            req.put("search_type", "100%");
+            req.put("search_field", "title");
+            req.put("query", query);
+            req.put("order_by", "seeders");
+            req.put("order_direction", "desc");
+            req.put("from", 0);
+            req.put("size", 40);
+            req.put("hide_unsafe", true);
+            req.put("hide_xxx", true);
+
+            String body = httpPostJson("https://api.knaben.org/v1", req.toString());
+            if (body == null || body.isEmpty()) return;
+
+            JSONObject root = new JSONObject(body);
+            JSONArray arr = root.optJSONArray("hits");
+            if (arr == null) return;
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String hash = obj.optString("hash", "");
+                String name = obj.optString("title", "");
+                if (isSeries && !isAcceptableSeriesHit(name, season, episode)) {
+                    continue;
+                }
+                long size = parseLong(obj, "bytes");
+                int seeders = parseInt(obj, "seeders");
+                String tracker = obj.optString("tracker", "").trim();
+                String source = tracker.isEmpty() ? "Knaben" : tracker;
+                out.add(new Hit(hash, name, size, seeders, source));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static List<Hit> scrapeTpb(
+            String query, String seasonPackQuery, boolean isSeries, int season, int episode, long deadlineAt) {
+        List<Hit> hits = new ArrayList<>();
+        queryTpbOnce(query, isSeries, season, episode, hits);
+        if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
+            queryTpbOnce(seasonPackQuery, true, season, episode, hits);
+        }
+        return hits;
+    }
+
+    private static void queryTpbOnce(String query, boolean isSeries, int season, int episode, List<Hit> out) {
+        try {
+            String url = "https://apibay.org/q.php?q=" + urlEncode(query) + "&cat=200";
+            String body = httpGet(url);
+            if (body == null || body.isEmpty()) return;
+
+            JSONArray arr = new JSONArray(body);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String hash = obj.optString("info_hash", "");
+                if (ZERO_HASH.equals(hash.trim())) continue;
+                String name = obj.optString("name", "");
+                if (isSeries && !isAcceptableSeriesHit(name, season, episode)) {
+                    continue;
+                }
+                long size = parseLong(obj, "size");
+                int seeders = parseInt(obj, "seeders");
+                out.add(new Hit(hash, name, size, seeders, "TPB"));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static List<Hit> scrapeEztv(String imdb, int season, int episode) {
+        List<Hit> hits = new ArrayList<>();
+        try {
+            String numericImdb = imdb.substring(2).replaceFirst("^0+", "");
+            if (numericImdb.isEmpty()) numericImdb = "0";
+            String url = "https://eztvx.to/api/get-torrents?imdb_id=" + urlEncode(numericImdb) + "&limit=60";
+            String body = httpGet(url);
+            if (body == null || body.isEmpty()) return hits;
+
+            JSONObject root = new JSONObject(body);
+            JSONArray arr = root.optJSONArray("torrents");
+            if (arr == null) return hits;
+
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String hash = obj.optString("hash", "");
+                String name = obj.optString("filename", "");
+                if (name.isEmpty()) name = obj.optString("title", "");
+
+                int s = parseInt(obj, "season");
+                int e = parseInt(obj, "episode");
+                if (season > 0) {
+                    if (s > 0 && s != season) continue;
+                    if (episode > 0) {
+                        if (e > 0 && e != episode) continue;
+                        if ((s <= 0 || e <= 0) && !isAcceptableSeriesHit(name, season, episode)) continue;
+                    } else if (s <= 0 && !isAcceptableSeriesHit(name, season, 0)) {
+                        continue;
+                    }
+                }
+
+                long size = parseLong(obj, "size_bytes");
+                int seeders = parseInt(obj, "seeds");
+                hits.add(new Hit(hash, name, size, seeders, "EZTV"));
+            }
+        } catch (Throwable ignored) {
+        }
+        return hits;
+    }
+
+    private static List<Hit> scrapeYts(String imdb, String fallbackTitle) {
+        List<Hit> hits = new ArrayList<>();
+        try {
+            String url = "https://yts.mx/api/v2/list_movies.json?query_term=" + urlEncode(imdb);
+            String body = httpGet(url);
+            if (body == null || body.isEmpty()) return hits;
+
+            JSONObject root = new JSONObject(body);
+            JSONObject data = root.optJSONObject("data");
+            if (data == null) return hits;
+            JSONArray movies = data.optJSONArray("movies");
+            if (movies == null || movies.length() == 0) return hits;
+
+            JSONObject movie = movies.optJSONObject(0);
+            if (movie == null) return hits;
+
+            String movieTitle = movie.optString("title_long", "");
+            if (movieTitle.isEmpty()) movieTitle = movie.optString("title", fallbackTitle);
+            JSONArray torrents = movie.optJSONArray("torrents");
+            if (torrents == null) return hits;
+
+            for (int i = 0; i < torrents.length(); i++) {
+                JSONObject t = torrents.optJSONObject(i);
+                if (t == null) continue;
+                String hash = t.optString("hash", "");
+                String quality = t.optString("quality", "").trim();
+                String tType = t.optString("type", "").trim();
+                StringBuilder titleSb = new StringBuilder(movieTitle);
+                if (!quality.isEmpty()) titleSb.append(' ').append(quality);
+                if (!tType.isEmpty()) titleSb.append(' ').append(tType);
+                long size = parseLong(t, "size_bytes");
+                int seeders = parseInt(t, "seeds");
+                hits.add(new Hit(hash, titleSb.toString().trim(), size, seeders, "YTS"));
+            }
+        } catch (Throwable ignored) {
+        }
+        return hits;
+    }
+
+    private static boolean isAcceptableSeriesHit(String title, int season, int episode) {
+        if (season <= 0 || title == null || title.isEmpty()) return true;
+
+        Matcher m = SE_PATTERN.matcher(title);
+        boolean foundAnySe = false;
+        while (m.find()) {
+            foundAnySe = true;
+            int s;
+            int eStart;
+            int eEnd;
+            if (m.group(1) != null) {
+                s = safeInt(m.group(1));
+                eStart = safeInt(m.group(2));
+                eEnd = m.group(3) != null ? safeInt(m.group(3)) : eStart;
+            } else {
+                s = safeInt(m.group(4));
+                eStart = safeInt(m.group(5));
+                eEnd = eStart;
+            }
+            if (s == season) {
+                if (episode <= 0) return true;
+                if (episode >= eStart && episode <= Math.max(eStart, eEnd)) return true;
+            }
+        }
+        if (foundAnySe) {
+            return false;
+        }
+
+        Matcher sm = SEASON_ONLY_PATTERN.matcher(title);
+        boolean foundSeason = false;
+        while (sm.find()) {
+            foundSeason = true;
+            String g = sm.group(1) != null ? sm.group(1) : sm.group(2);
+            if (safeInt(g) == season) return true;
+        }
+        return !foundSeason;
+    }
+
+    private static int resolutionRank(String title) {
+        if (title == null) return 0;
+        if (RES_2160.matcher(title).find()) return 3;
+        if (RES_1080.matcher(title).find()) return 2;
+        if (RES_720.matcher(title).find()) return 1;
+        return 0;
+    }
+
+    private static String httpGet(String urlStr) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        try {
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Accept", "application/json");
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            return readBody(conn);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String httpPostJson(String urlStr, String jsonBody) throws IOException {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        try {
+            byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(READ_TIMEOUT_MS);
+            conn.setInstanceFollowRedirects(true);
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(payload.length);
+            conn.setRequestProperty("User-Agent", UA);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(payload);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) return null;
+            return readBody(conn);
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String readBody(HttpURLConnection conn) throws IOException {
+        InputStream raw = conn.getInputStream();
+        if (raw == null) return null;
+        InputStream in = "gzip".equalsIgnoreCase(conn.getContentEncoding())
+                ? new GZIPInputStream(raw)
+                : raw;
+        try (InputStream is = in; ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_RESPONSE_BYTES) break;
+                baos.write(buf, 0, n);
+            }
+            return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String pad2(int n) {
+        return (n >= 0 && n < 10) ? "0" + n : String.valueOf(n);
+    }
+
+    private static String urlEncode(String s) {
+        try {
+            return URLEncoder.encode(s, "UTF-8");
+        } catch (UnsupportedEncodingException e) {
+            return s;
+        }
+    }
+
+    private static long parseLong(JSONObject obj, String key) {
+        Object v = obj.opt(key);
+        if (v instanceof Number) return ((Number) v).longValue();
+        if (v instanceof String) {
+            try {
+                return Long.parseLong(((String) v).trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0L;
+    }
+
+    private static int parseInt(JSONObject obj, String key) {
+        Object v = obj.opt(key);
+        if (v instanceof Number) return ((Number) v).intValue();
+        if (v instanceof String) {
+            try {
+                return Integer.parseInt(((String) v).trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0;
+    }
+
+    private static int safeInt(String s) {
+        if (s == null) return 0;
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes <= 0) return "0 B";
+        final String[] units = {"B", "KB", "MB", "GB", "TB"};
+        double val = bytes;
+        int idx = 0;
+        while (val >= 1024.0 && idx < units.length - 1) {
+            val /= 1024.0;
+            idx++;
+        }
+        if (idx == 0) {
+            return bytes + " B";
+        }
+        if (idx <= 2) {
+            return String.format(Locale.US, "%.1f %s", val, units[idx]);
+        }
+        return String.format(Locale.US, "%.2f %s", val, units[idx]);
+    }
+}

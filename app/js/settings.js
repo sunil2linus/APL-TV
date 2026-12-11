@@ -69,6 +69,80 @@
                 desc: "Choose which languages, Movies or Series, and genres appear on Home, and sort their order.",
                 run: function () { push(homeConfigPage()); } });
         }
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.debridStatus) {
+            var dst = { rd: false, tb: false, scrapers: false };
+            try { dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst; } catch (e) {}
+            rows.push({ section: "Debrid & Built-in Scrapers" });
+            function debridRow(label, service, connected, desc) {
+                return {
+                    label: label,
+                    value: connected ? "Connected" : "Not set",
+                    acc: "chevron",
+                    desc: desc,
+                    run: function (row) {
+                        var items = [{
+                            label: "Enter Key",
+                            icon: "keyboard",
+                            run: function () {
+                                edit(row, {
+                                    value: "",
+                                    secret: true,
+                                    onCancel: function () { redraw(); },
+                                    onDone: function (v) {
+                                        v = String(v || "").replace(/\s+/g, "");
+                                        if (!v) { redraw(); return; }
+                                        var call = TV.stremio && TV.stremio.auraCall;
+                                        if (!call || !global.APLAndroid.testDebridAsync) { redraw(); return; }
+                                        TV.toast("Checking API key…");
+                                        call(function (reqId) {
+                                            global.APLAndroid.testDebridAsync(reqId, service, v);
+                                        }, 15000).then(function (res) {
+                                            if (!res || !res.ok) {
+                                                TV.toast("Invalid " + label.replace(" API Key", "") + " key.");
+                                                redraw();
+                                                return;
+                                            }
+                                            global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+                                            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                                            TV.toast("Key saved");
+                                            redraw();
+                                        }, function () {
+                                            TV.toast("Could not verify key.");
+                                            redraw();
+                                        });
+                                    }
+                                });
+                            }
+                        }];
+                        if (connected) {
+                            items.push({
+                                label: "Remove Key",
+                                danger: true,
+                                run: function () {
+                                    global.APLAndroid.setDebridKeys(service === "rd" ? "" : null, service === "tb" ? "" : null);
+                                    if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                                    TV.toast("Key removed");
+                                    redraw();
+                                }
+                            });
+                        }
+                        TV.menu(label, items);
+                    }
+                };
+            }
+            rows.push(debridRow("Real-Debrid API Key", "rd", !!dst.rd, "Play cached Real-Debrid streams directly on your TV using built-in scrapers."));
+            rows.push(debridRow("TorBox API Key", "tb", !!dst.tb, "Play cached TorBox streams directly on your TV using built-in scrapers."));
+            rows.push({
+                label: "Built-in On-Device Scrapers",
+                value: dst.scrapers ? "On" : "Off",
+                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account.",
+                run: function () {
+                    global.APLAndroid.setScrapersEnabled(!dst.scrapers);
+                    if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                    redraw();
+                }
+            });
+        }
         rows.push({ section: T("Playback") });
         rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
         rows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
