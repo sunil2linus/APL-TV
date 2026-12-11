@@ -10,7 +10,7 @@ def parts = aplVersion.tokenize(".").collect { it as int } + [0, 0, 0]
 
 android {
     namespace "com.knikt.apltv"
-    compileSdk 35
+    compileSdk 36
 
     defaultConfig {
         // fork: installs beside the official app; tools/make-android.py --variant world: APL TV World, beside this one

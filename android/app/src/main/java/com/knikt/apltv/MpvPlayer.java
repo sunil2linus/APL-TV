@@ -59,6 +59,7 @@ final class MpvPlayer {
     private boolean isPaused = true;
     private boolean suspended = false;
     private boolean wasPlaying = false;
+    private boolean eofReached = false;
     private boolean stoppedByUser = false;
     private boolean inFile = false;
     private int pendingStarts = 0;
@@ -196,7 +197,6 @@ final class MpvPlayer {
             applyAudioProfile();
 
             lib.init();
-            lib.requestLogMessages("warn");
             initialized = true;
 
             lib.addObserver(observer);
@@ -204,6 +204,7 @@ final class MpvPlayer {
             lib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_INT64);
             lib.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
             lib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
+            lib.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
             lib.observeProperty("sub-text", MPVLib.MpvFormat.MPV_FORMAT_STRING);
             lib.observeProperty("video-params/fps", MPVLib.MpvFormat.MPV_FORMAT_STRING);
             lib.observeProperty("track-list/count", MPVLib.MpvFormat.MPV_FORMAT_INT64);
@@ -296,11 +297,6 @@ final class MpvPlayer {
         public void event(int eventId) {
             postMpv(() -> handleEvent(eventId));
         }
-
-        @Override
-        public void eventEndFile(int reason, int error) {
-            postMpv(() -> handleEndFile(reason, error));
-        }
     };
 
     private void handleLongProperty(String property, long value) {
@@ -348,6 +344,9 @@ final class MpvPlayer {
             case "paused-for-cache":
                 event("buffering", value ? "true" : "false");
                 break;
+            case "eof-reached":
+                eofReached = value;
+                break;
         }
     }
 
@@ -369,6 +368,7 @@ final class MpvPlayer {
         if (!initialized || lib == null) return;
         if (eventId == MPVLib.MpvEvent.MPV_EVENT_START_FILE) {
             if (pendingStarts > 0) pendingStarts--;
+            eofReached = false;
             inFile = true;
         } else if (eventId == MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED) {
             Double dur = lib.getPropertyDouble("duration");
@@ -381,23 +381,21 @@ final class MpvPlayer {
                 event("prepared", null);
             }
             event("buffering", "false");
+        } else if (eventId == MPVLib.MpvEvent.MPV_EVENT_END_FILE) {
+            handleEndFile();
         }
     }
 
-    private void handleEndFile(int reason, int error) {
+    private void handleEndFile() {
         if (!initialized || lib == null) return;
-        if (pendingStarts > 0) {
-            // Replacement loadfile already queued; ignore END_FILE from the previous stream.
-            return;
-        }
+        if (pendingStarts > 0) return;
         boolean userStop = stoppedByUser;
         inFile = false;
         if (userStop) return;
-        if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_EOF) {
+        if (eofReached || (prepared && durationMs > 0 && positionMs >= durationMs - 2500)) {
             event("ended", null);
-        } else if (reason == MPVLib.MpvEndFileReason.MPV_END_FILE_REASON_ERROR) {
-            String msg = (prepared ? "playback_error" : "load_failed") + (error != 0 ? " (" + error + ")" : "");
-            event("error", JSONObject.quote(msg));
+        } else {
+            event("error", JSONObject.quote(prepared ? "playback_error" : "load_failed"));
         }
     }
 

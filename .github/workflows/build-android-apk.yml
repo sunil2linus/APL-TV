@@ -32,10 +32,10 @@ jobs:
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.10.2"
-      - name: Android SDK 35 and Pillow
+          gradle-version: "8.11.1"
+      - name: Android SDK 36 and Pillow
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null
           python3 -m pip install --quiet pillow
 
       - name: Signing key
