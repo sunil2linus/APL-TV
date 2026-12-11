@@ -36,7 +36,6 @@
         if (TV.SMALL && TV.pref("tvGuide") === false) base = base.filter(function (t) { return t.id !== "guide"; });
         // Settings > Display > Guide Tab off (#48)
         if (TV.pref("guideTab") === false) base = base.filter(function (t) { return t.id !== "guide"; });
-        if (global.TeluguModule) base = global.TeluguModule.tabs().concat(base);   // fork: the Telugu tab first (js/telugu.js)
         var after = base.map(function (t) { return t.id; }).indexOf("series") + 1;
         TABS = base.slice(0, after).concat(media, base.slice(after));
         var nav = TV.$("tabs");
@@ -55,7 +54,7 @@
     }
     function viewOf(id) { return TV.views[id]; }
     function rootTab() {
-        return global.TeluguModule && TABS.some(function (t) { return t.id === "telugu"; }) ? "telugu" : "home";
+        return "home";
     }
 
     function go(id, enter) {
@@ -294,13 +293,20 @@
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}
         D.start(function (m) { bootMsg.textContent = m; }).then(function () {
             var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
-            var tab = global.TeluguModule ? "telugu" : TV.pref("startTab") || "home";   // fork: always opens on the Telugu tab
+            var tab = TV.pref("startTab") || "home";
             if (tab === "settings" || tab === "search" || !TV.views[tab] || !TABS.some(function (t) { return t.id === tab; })) tab = "home";
             go(hasData ? tab : "home", true);
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
-                if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(function () { if (hasData) setTimeout(offerResume, 800); }); }, 700);
-                else if (hasData) setTimeout(offerResume, 1200);
+                function afterSetup() {
+                    if (hasData) setTimeout(offerResume, 800);
+                    if (TV.homeConfig && TV.homeConfig.firstRunPrompt) setTimeout(function () { TV.homeConfig.firstRunPrompt(); }, 900);
+                }
+                if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(afterSetup); }, 700);
+                else {
+                    if (hasData) setTimeout(offerResume, 1200);
+                    if (TV.homeConfig && TV.homeConfig.firstRunPrompt) setTimeout(function () { TV.homeConfig.firstRunPrompt(); }, 900);
+                }
             }
             // a stop without warning last time (js/crash.js): its box comes first
             if (TV.crash) TV.crash.check(offers); else offers();

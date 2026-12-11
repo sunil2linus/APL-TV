@@ -61,6 +61,14 @@
         if (D.sources().length) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
             run: function () { push(editPhonePage()); } });
         rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
+        if (TV.homeConfig) {
+            var hc = TV.homeConfig, hcCfg = hc.get() || {};
+            var hcSummary = (hcCfg.languages || []).map(function (l) { return hc.langName(l.code); }).join(", ");
+            rows.push({ section: "Home Screen" });
+            rows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary,
+                desc: "Choose which languages, Movies or Series, and genres appear on Home, and sort their order.",
+                run: function () { push(homeConfigPage()); } });
+        }
         rows.push({ section: T("Playback") });
         rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
         rows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
@@ -213,6 +221,126 @@
         rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
             T("Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licences), video summaries on YouTube from the official channels.") });
         return { title: T("Settings"), icon: "gear", desc: T("Your playlists and how APL TV works."), rows: rows };
+    }
+
+    /* ---------- Home screen languages & genres (Aura TV) ---------- */
+    function hcTypeLabel(type) {
+        return type === "movies" ? "Movies Only" : type === "series" ? "Series Only" : "Movies & Series";
+    }
+    function homeConfigPage() {
+        var hc = TV.homeConfig;
+        if (!hc) {
+            return {
+                title: "Home Languages & Genres",
+                icon: "star",
+                desc: "Home screen settings are unavailable.",
+                rows: [],
+                rebuild: homeConfigPage
+            };
+        }
+        var cfg = hc.get() || {}, langs = cfg.languages || [], rows = [];
+        rows.push({ section: "Languages (in Home order)" });
+        langs.forEach(function (l, idx) {
+            var gList = l.genres || [];
+            var gSummary = gList.length
+                ? gList.slice(0, 3).map(function (gid) { return hc.genreName(gid); }).join(", ") + (gList.length > 3 ? " +" + (gList.length - 3) : "")
+                : "All Genres";
+            rows.push({
+                label: (idx + 1) + ". " + hc.langName(l.code),
+                value: hcTypeLabel(l.type) + " \u00B7 " + gSummary,
+                acc: "chevron",
+                desc: "Reorder this language, choose Movies or Series, filter genres, or remove it from Home.",
+                run: function () {
+                    var items = [];
+                    if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.move(idx, -1); redraw(); } });
+                    if (idx < langs.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
+                    items.push({ label: "Movies & Series", check: !l.type || l.type === "both", run: function () { hc.setType(l.code, "both"); redraw(); } });
+                    items.push({ label: "Movies Only", check: l.type === "movies", run: function () { hc.setType(l.code, "movies"); redraw(); } });
+                    items.push({ label: "Series Only", check: l.type === "series", run: function () { hc.setType(l.code, "series"); redraw(); } });
+                    items.push({ label: "Choose Genres\u2026", run: function () { push(homeGenresPage(l.code)); } });
+                    if (langs.length > 1) items.push({ label: "Remove Language", icon: "trash", danger: true, run: function () { hc.remove(l.code); redraw(); } });
+                    TV.menu(hc.langName(l.code), items);
+                }
+            });
+        });
+        rows.push({
+            label: "+ Add Language",
+            icon: "plus",
+            acc: "chevron",
+            desc: "Add another language row to the Home screen.",
+            run: function () {
+                var used = {};
+                langs.forEach(function (l) { used[l.code] = true; });
+                var avail = (hc.LANGUAGES || []).map(function (item) {
+                    var c = typeof item === "string" ? item : item.code;
+                    var nm = (typeof item === "object" && item && item.name) ? item.name : hc.langName(c);
+                    return { code: c, name: nm };
+                }).filter(function (item) { return item.code && !used[item.code]; });
+                if (!avail.length) { TV.toast("All languages are already added"); return; }
+                TV.menu("Add Language", avail.map(function (item) {
+                    return { label: item.name, run: function () { hc.add(item.code); redraw(); } };
+                }));
+            }
+        });
+        rows.push({ section: "Home Rows" });
+        var showMyList = cfg.showMyList !== false;
+        rows.push({
+            label: "Show My List on Home",
+            value: showMyList ? T("On") : T("Off"),
+            desc: "Show your saved My List row on the Home screen.",
+            run: function () { hc.setFlag("showMyList", !showMyList); redraw(); }
+        });
+        var showRecommended = cfg.showRecommended !== false;
+        rows.push({
+            label: "Show Recommended for You",
+            value: showRecommended ? T("On") : T("Off"),
+            desc: "Show personalized recommendations on the Home screen.",
+            run: function () { hc.setFlag("showRecommended", !showRecommended); redraw(); }
+        });
+        rows.push({
+            label: "Reset to Default (English, Telugu, Hindi)",
+            desc: "Restore the default Home languages, genres, and rows.",
+            run: function () { hc.reset(); TV.toast("Home reset to default"); redraw(); }
+        });
+        return {
+            title: "Home Languages & Genres",
+            icon: "star",
+            desc: "Choose which languages, Movies or Series, and genres appear on Home, and sort their order.",
+            rows: rows,
+            rebuild: homeConfigPage
+        };
+    }
+    function homeGenresPage(code) {
+        var hc = TV.homeConfig;
+        if (!hc) return homeConfigPage();
+        var cfg = hc.get() || {};
+        var l = (cfg.languages || []).filter(function (x) { return x.code === code; })[0];
+        if (!l) return homeConfigPage();
+        var selected = l.genres || [], rows = [];
+        rows.push({
+            label: "All Genres",
+            value: !selected.length ? T("On") : "",
+            desc: "Show all genres for " + hc.langName(code) + ".",
+            run: function () { hc.clearGenres(code); redraw(); }
+        });
+        (hc.GENRES || []).forEach(function (g) {
+            var gid = typeof g === "string" ? g : g.id;
+            var gname = (typeof g === "object" && g && g.name) ? g.name : hc.genreName(gid);
+            var on = selected.indexOf(gid) >= 0;
+            rows.push({
+                label: gname,
+                value: on ? T("On") : "",
+                desc: "Include or exclude " + gname + " for " + hc.langName(code) + ".",
+                run: function () { hc.toggleGenre(code, gid); redraw(); }
+            });
+        });
+        return {
+            title: hc.langName(code) + " \u00B7 Genres",
+            icon: "star",
+            desc: "Select specific genres for " + hc.langName(code) + ", or choose All Genres.",
+            rows: rows,
+            rebuild: function () { return homeGenresPage(code); }
+        };
     }
 
     /* ---------- languages, subtitles, hidden titles ---------- */
@@ -1080,6 +1208,15 @@
 
     TV.views = TV.views || {};
     TV.views.settings = view;
+    TV.settings = TV.settings || {};
+    TV.settings.openHomeConfig = function () {
+        if (!TV.homeConfig) return;
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        TV.shell.go("settings", true);
+        push(homeConfigPage());
+    };
     TV.setup = {
         phone: function () { view.openPage("phone"); TV.shell.go("settings", true); },
         remote: function () { view.openPage("remote"); TV.shell.go("settings", true); },

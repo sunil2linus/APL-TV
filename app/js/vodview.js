@@ -35,6 +35,7 @@
             root = TV.$("v-" + cfg.id);
             root.innerHTML = "";
             page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
+            page.style.willChange = "transform";
             page.appendChild(heroEl); page.appendChild(rowsEl);
             root.appendChild(page);
             // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
@@ -105,7 +106,7 @@
             stopPlotScroll(box);
             var outer = box.querySelector(".wfocus__plot"), inner = box.querySelector(".wfocus__plotin");
             if (!outer || !inner) return;
-            inner.style.transform = "translateY(0)";
+            inner.style.transform = "translate3d(0, 0, 0)";
             function cycle() {
                 if (!still()) { stopPlotScroll(box); return; }
                 var max = inner.scrollHeight - outer.clientHeight;
@@ -118,13 +119,13 @@
                         if (!still()) { stopPlotScroll(box); return; }
                         if (!t0) t0 = ts;
                         var y = Math.min(max, ((ts - t0) / 1000) * speed);
-                        inner.style.transform = "translateY(" + (-y).toFixed(1) + "px)";
+                        inner.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
                         if (y < max) { box._pRaf = global.requestAnimationFrame(step); return; }
                         box._pRaf = null;
                         box._pTimer = setTimeout(function () {
                             box._pTimer = null;
                             if (!still()) return;
-                            inner.style.transform = "translateY(0)";
+                            inner.style.transform = "translate3d(0, 0, 0)";
                             cycle();
                         }, 4000);
                     }
@@ -253,7 +254,7 @@
             heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
             var e = el("div", "empty");
             e.style.top = "300px";
-            e.innerHTML = "<div class='empty__title'>VOD</div><div class='empty__text'>" + esc(text) + "</div>";
+            e.innerHTML = "<div class='empty__title'>" + esc(cfg.title || "Home") + "</div><div class='empty__text'>" + esc(text) + "</div>";
             page.appendChild(e);
         }
         function draw(d) {
@@ -328,8 +329,8 @@
                 var cur = inRows && strips[zone].current();
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
-            if (!inRows) { page.style.transform = "translateY(0)"; return; }
-            page.style.transform = "translateY(" + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px)";
+            if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
+            page.style.transform = "translate3d(0, " + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px, 0)";
         }
         function paint(active) {
             if (!page) return;
@@ -428,7 +429,7 @@
             if (!g.inPills) g.cards[i].classList.add("is-focused");
             if (!g.step && g.cards.length > 7) g.step = g.cards[7].offsetTop - g.cards[0].offsetTop;
             var line = Math.floor(i / 7), step = g.step || 440;
-            g.inner.style.transform = "translateY(" + (-line * step) + "px)";   // the focused line at the top, under its description
+            g.inner.style.transform = "translate3d(0, " + (-line * step) + "px, 0)";   // the focused line at the top, under its description
             var it = g.items[i];
             if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
             for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
@@ -572,6 +573,18 @@
         // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
         var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
         D.onChange(function (what) { if (!SKIP_EVT[what]) changed(); });
+        var homeCfgSub = false;
+        function bindHomeConfig() {
+            if (!homeCfgSub && TV.homeConfig && TV.homeConfig.onChange) {
+                homeCfgSub = true;
+                TV.homeConfig.onChange(function () {
+                    lastSig = "";
+                    dirty = true;
+                    if (visible) changed();
+                });
+            }
+        }
+        bindHomeConfig();
         /* New titles found (or gone): redraw promptly when on the Hero, or only after a calm 15 s pause while browsing rows
            so posters finish loading and the focused card never flickers during background probing */
         var lastKey = 0;
@@ -586,7 +599,7 @@
         return {
             changed: changed,
             probed: function () { dirty = true; settle(); gridSoon(); },
-            show: function () { if (!page) build(); visible = true; if (dirty || !strips.length) render(); paint(); },
+            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (dirty || !strips.length) render(); paint(); },
             hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },

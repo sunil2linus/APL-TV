@@ -93,13 +93,12 @@
         }).then(function () { busy = false; });
     }
 
-    /* Restarts on the VOD tab (or Home without VOD) with nothing open, or while APL TV is in the background */
+    /* Restarts on Home with nothing open, or while APL TV is in the background */
     function restartWhenIdle(manual) {
         var step = manual ? 2000 : 5000;
         setTimeout(function wait() {
             var hidden = document.hidden;
-            var root = global.TeluguModule ? "telugu" : "home";
-            var idle = TV.shell && TV.shell.current() === root &&
+            var idle = TV.shell && TV.shell.current() === "home" &&
                        TV.topNav && TV.topNav() === TV.shell.screen &&
                        !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
             if (!hidden && !idle) { setTimeout(wait, step); return; }

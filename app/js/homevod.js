@@ -1,0 +1,1002 @@
+/* ============================================================
+   homevod.js: Unified dynamic Home screen for Aura TV (replaces
+   home.js, telugu.js and world.js).
+
+   User-configurable languages, display order, type (movies / series /
+   both) and genres via TV.homeConfig, persisted in localStorage
+   ("auraHomeConfig"). Preserves all audio, Stremio and Cinemeta hooks
+   used by detail.js, osd.js and stremio.js.
+   ============================================================ */
+(function (global) {
+    "use strict";
+
+    var TV = global.TV, T = TV.t, D = TV.data;
+    var ID = "home", API = "https://api.themoviedb.org/3";
+    var CACHE = "aura_cache_v1_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+
+    // Prune orphaned caches from older builds so WebView localStorage stays clean
+    try {
+        var oldK = [];
+        for (var ci = 0; ci < global.localStorage.length; ci++) {
+            var ck = global.localStorage.key(ci);
+            if (ck && (/^(world_cache_|telugu_cache_)/.test(ck) || (/^aura_cache_/.test(ck) && ck.indexOf(CACHE) !== 0))) {
+                oldK.push(ck);
+            }
+        }
+        oldK.forEach(function (k) { global.localStorage.removeItem(k); });
+    } catch (e) {}
+
+    var CAM = { test: function (t) { return !!(TV.stremio && TV.stremio.isCam && TV.stremio.isCam(t)); } };
+
+    /* ---------- Configuration Catalog & Persistence ---------- */
+    var LANGUAGES = [
+        { code: "en", name: "English" },
+        { code: "te", name: "Telugu" },
+        { code: "hi", name: "Hindi" },
+        { code: "ko", name: "Korean" },
+        { code: "id", name: "Indonesian" },
+        { code: "ta", name: "Tamil" },
+        { code: "ml", name: "Malayalam" },
+        { code: "kn", name: "Kannada" },
+        { code: "ja", name: "Japanese" },
+        { code: "th", name: "Thai" },
+        { code: "es", name: "Spanish" },
+        { code: "fr", name: "French" },
+        { code: "de", name: "German" },
+        { code: "it", name: "Italian" }
+    ];
+    var LANG_MAP = {};
+    LANGUAGES.forEach(function (l) { LANG_MAP[l.code] = l.name; });
+
+    var GENRES = [
+        { id: 28, name: "Action", tv: "10759" },
+        { id: 53, name: "Thriller", tv: "9648|80" },
+        { id: 27, name: "Horror", tv: "9648|10765" },
+        { id: 878, name: "Sci-Fi", tv: "10765" },
+        { id: 80, name: "Crime", tv: "80" },
+        { id: 9648, name: "Mystery", tv: "9648" },
+        { id: 35, name: "Comedy", tv: "35" },
+        { id: 18, name: "Drama", tv: "18" },
+        { id: 10749, name: "Romance", tv: "10749" },
+        { id: 12, name: "Adventure", tv: "10759" },
+        { id: 14, name: "Fantasy", tv: "10765" },
+        { id: 16, name: "Animation", tv: "16" }
+    ];
+    var GENRE_MAP = {};
+    GENRES.forEach(function (g) { GENRE_MAP[g.id] = g; });
+
+    var DEFAULT = {
+        languages: [
+            { code: "en", type: "both", genres: [] },
+            { code: "te", type: "both", genres: [] },
+            { code: "hi", type: "both", genres: [] }
+        ],
+        showMyList: true,
+        showRecommended: true
+    };
+
+    function cloneConfig(c) {
+        return {
+            languages: (c.languages || []).map(function (l) {
+                return { code: l.code, type: l.type, genres: (l.genres || []).slice() };
+            }),
+            showMyList: c.showMyList !== false,
+            showRecommended: c.showRecommended !== false
+        };
+    }
+
+    function normalizeConfig(raw) {
+        if (!raw || typeof raw !== "object" || !Array.isArray(raw.languages)) return cloneConfig(DEFAULT);
+        var seen = {}, langs = [];
+        raw.languages.forEach(function (l) {
+            if (!l || !l.code || !LANG_MAP[l.code] || seen[l.code]) return;
+            seen[l.code] = 1;
+            var tp = (l.type === "movies" || l.type === "series" || l.type === "both") ? l.type : "both";
+            var gs = [];
+            if (Array.isArray(l.genres)) {
+                var gSeen = {};
+                l.genres.forEach(function (gid) {
+                    var n = +gid;
+                    if (GENRE_MAP[n] && !gSeen[n]) { gSeen[n] = 1; gs.push(n); }
+                });
+            }
+            langs.push({ code: l.code, type: tp, genres: gs });
+        });
+        return {
+            languages: langs,
+            showMyList: raw.showMyList !== false,
+            showRecommended: raw.showRecommended !== false
+        };
+    }
+
+    var currentCfg = null, cfgListeners = [];
+    function getCfg() {
+        if (!currentCfg) currentCfg = normalizeConfig(TV.load("auraHomeConfig", null));
+        return cloneConfig(currentCfg);
+    }
+    function saveCfg(cfg) {
+        currentCfg = normalizeConfig(cfg);
+        TV.save("auraHomeConfig", currentCfg);
+        var snap = cloneConfig(currentCfg);
+        cfgListeners.forEach(function (fn) { try { fn(snap); } catch (e) {} });
+        return cloneConfig(currentCfg);
+    }
+    function findLangEntry(cfg, code) {
+        for (var i = 0; i < cfg.languages.length; i++) {
+            if (cfg.languages[i].code === code) return cfg.languages[i];
+        }
+        return null;
+    }
+
+    TV.homeConfig = {
+        LANGUAGES: LANGUAGES,
+        GENRES: GENRES,
+        DEFAULT: DEFAULT,
+        get: getCfg,
+        save: saveCfg,
+        reset: function () { return saveCfg(cloneConfig(DEFAULT)); },
+        move: function (idx, delta) {
+            var cfg = getCfg(), to = idx + delta;
+            if (idx < 0 || idx >= cfg.languages.length || to < 0 || to >= cfg.languages.length || to === idx) return cfg;
+            var item = cfg.languages.splice(idx, 1)[0];
+            cfg.languages.splice(to, 0, item);
+            return saveCfg(cfg);
+        },
+        add: function (code) {
+            var cfg = getCfg();
+            if (!LANG_MAP[code] || findLangEntry(cfg, code)) return cfg;
+            cfg.languages.push({ code: code, type: "both", genres: [] });
+            return saveCfg(cfg);
+        },
+        remove: function (code) {
+            var cfg = getCfg();
+            var next = cfg.languages.filter(function (l) { return l.code !== code; });
+            if (next.length === cfg.languages.length) return cfg;
+            cfg.languages = next;
+            return saveCfg(cfg);
+        },
+        setType: function (code, type) {
+            if (type !== "both" && type !== "movies" && type !== "series") return getCfg();
+            var cfg = getCfg(), entry = findLangEntry(cfg, code);
+            if (!entry || entry.type === type) return cfg;
+            entry.type = type;
+            return saveCfg(cfg);
+        },
+        toggleGenre: function (code, gid) {
+            var id = +gid, cfg = getCfg(), entry = findLangEntry(cfg, code);
+            if (!entry || !GENRE_MAP[id]) return cfg;
+            var idx = entry.genres.indexOf(id);
+            if (idx >= 0) entry.genres.splice(idx, 1);
+            else entry.genres.push(id);
+            return saveCfg(cfg);
+        },
+        clearGenres: function (code) {
+            var cfg = getCfg(), entry = findLangEntry(cfg, code);
+            if (!entry || !entry.genres.length) return cfg;
+            entry.genres = [];
+            return saveCfg(cfg);
+        },
+        setFlag: function (k, v) {
+            var cfg = getCfg();
+            cfg[k] = !!v;
+            return saveCfg(cfg);
+        },
+        onChange: function (fn) {
+            if (typeof fn === "function") cfgListeners.push(fn);
+        },
+        langName: function (code) { return LANG_MAP[code] || code || ""; },
+        genreName: function (id) { return GENRE_MAP[+id] ? GENRE_MAP[+id].name : ""; },
+        firstRunPrompt: function () {
+            if (TV.load("auraHomeSetupV1", 0)) return;
+            TV.alert({
+                title: "Welcome to Aura TV",
+                message: "Your Home screen is set to English \u2192 Telugu \u2192 Hindi. Keep this or customize your languages, order, and genres now?",
+                buttons: [
+                    { label: "Keep Default", run: function () { TV.save("auraHomeSetupV1", 1); } },
+                    { label: "Customize", run: function () {
+                        TV.save("auraHomeSetupV1", 1);
+                        if (TV.settings && TV.settings.openHomeConfig) TV.settings.openHomeConfig();
+                    } }
+                ],
+                onCancel: function () { TV.save("auraHomeSetupV1", 1); }
+            });
+        }
+    };
+
+    /* ---------- Core Audio, Stream Bonus, 720p & Cinemeta Hooks ---------- */
+    var TE_IDS = TV.load("teluguTeIds", {}) || {};
+    var saveTeIds = TV.debounce(function () {
+        var ks = Object.keys(TE_IDS);
+        if (ks.length > 1000) ks.slice(0, ks.length - 1000).forEach(function (k) { delete TE_IDS[k]; });
+        TV.save("teluguTeIds", TE_IDS);
+    }, 3000);
+    var TE_LANG = /(?:^|[^a-z])tel(?:ugu)?(?:$|[^a-z])/i;
+    var OTHER_LANG = /(?:^|[^a-z])(tamil|tam|hindi|hin|kannada|kan|malayalam|mal|bengali|bangla|ben|marathi|mar|gujarati|guj|punjabi|pun|odia|assamese)(?:$|[^a-z])/i;
+
+    function markTe(imdb) {
+        var k = imdb && String(imdb).split(":")[0];
+        if (!k || TE_IDS[k]) return;
+        TE_IDS[k] = 1;
+        saveTeIds();
+    }
+    function bonus(text, id) {
+        if (!TE_IDS[String(id || "").split(":")[0]]) return 0;
+        return TE_LANG.test(text) ? 80 + (/\b(2160p|4k|uhd)\b/i.test(text) ? 8 : 0) : OTHER_LANG.test(text) ? -80 : 0;
+    }
+    if (TV.stremio) TV.stremio.bonus = bonus;
+
+    function qualityOf(t) {
+        t = String(t || "");
+        return /\b(2160p?|4k|uhd)\b/i.test(t) ? 2160 : /\b(1440p?|2k)\b/i.test(t) ? 1440 : /\b(1080p?|fhd)\b/i.test(t) ? 1080 : /\b(720p?|hd)\b/i.test(t) ? 720 : /\b(sd|480p?|576p?)\b/i.test(t) ? 480 : 0;
+    }
+    TV.teluguPlayUrl = function (it, playlist) {
+        var st = it._streams || [], best = st[0];
+        if (!it._sUrl || !best || !(best.te > 0) || TV.stremio.prefers(it._sUrl)) return "";
+        var mine = 0;
+        playlist.forEach(function (v) {
+            var c = D.catOf ? D.catOf(v) : {};
+            mine = Math.max(mine, qualityOf((v.name || v.title || "") + " " + (c.tag || "") + " " + (c.raw || c.name || "")) || 1080);
+        });
+        return qualityOf(best.label) > mine ? it._sUrl : "";
+    };
+
+    var SOUND_LANG = {}, LOW = {};
+    var TE_CAT = /telugu|tollywood|(^|[^a-z])(te|tel)([^a-z]|$)/i;
+    var CAT_RE = {
+        te: TE_CAT,
+        hi: /hindi|bollywood|(^|[^a-z])(hi|hin)([^a-z]|$)/i,
+        ko: /korea|k-?drama|(^|[^a-z])(kr|kor)([^a-z]|$)/i,
+        ta: /tamil|kollywood|(^|[^a-z])(ta|tam)([^a-z]|$)/i,
+        ml: /malayalam|mollywood|(^|[^a-z])(ml|mal)([^a-z]|$)/i,
+        kn: /kannada|sandalwood|(^|[^a-z])(kn|kan)([^a-z]|$)/i,
+        ja: /japan|anime|(^|[^a-z])(ja|jp|jpn)([^a-z]|$)/i,
+        th: /thai|(^|[^a-z])(th|tha)([^a-z]|$)/i,
+        id: /indonesia|(^|[^a-z])(id|ind)([^a-z]|$)/i,
+        es: /spanish|espa[n\u00f1]ol|latino|(^|[^a-z])(es|esp|spa)([^a-z]|$)/i,
+        fr: /french|fran[c\u00e7]ais|(^|[^a-z])(fr|fre|fra)([^a-z]|$)/i,
+        de: /german|deutsch|(^|[^a-z])(de|ger|deu)([^a-z]|$)/i,
+        it: /italian|italiano|(^|[^a-z])(it|ita)([^a-z]|$)/i
+    };
+
+    function teCats() {
+        var cat = D.catalog && D.catalog(), out = {};
+        if (!cat) return out;
+        ["movies", "series"].forEach(function (kind) {
+            ((cat[kind] && cat[kind].cats) || []).forEach(function (c) {
+                if (!c.media && TE_CAT.test(c.raw || c.name || "")) out[c.id] = 1;
+            });
+        });
+        return out;
+    }
+
+    TV.teluguAudio = function (item) {
+        if (!item) return "";
+        if (SOUND_LANG[item.id]) return SOUND_LANG[item.id];
+        if (item.isTeluguTmdb || (item.cat && teCats()[item.cat])) return "te";
+        var l = item.tLang || item.wLang || "";
+        return l && l !== "en" ? l : "";
+    };
+
+    TV.teluguMark = function (it, m) {
+        if (!it) return;
+        var inTeCat = !!(it.cat && teCats()[it.cat]);
+        var te = (m && m.olang === "te") || !!it.isTeluguTmdb || inTeCat;
+        var lang = inTeCat ? "te" : ((m && m.olang) || it.tLang || it.wLang || (te ? "te" : ""));
+        if (lang && lang !== "en") SOUND_LANG[it.id] = lang;
+        if (m && m.olang === "id" && m.imdbId) LOW[m.imdbId] = 1;
+        if (!te) return;
+        markTe(m && m.imdbId);
+        if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
+        if (!(m && m.imdbId) && it.tmdb && TV.stremio && TV.stremio.imdbOf) {
+            TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", it.tmdb).then(markTe);
+        }
+    };
+
+    if (TV.stremio) {
+        TV.stremio.allow720 = function (tmdbKey, imdb) {
+            return !!((tmdbKey && LOW[tmdbKey]) || (imdb && LOW[imdb]));
+        };
+    }
+
+    var REFS = {};
+    var COUNTRY = {
+        te: /india/i, hi: /india/i, ta: /india/i, ml: /india/i, kn: /india/i,
+        ko: /korea/i, id: /indonesia/i, th: /thailand/i, ja: /japan/i,
+        en: /\b(united states|usa|united kingdom|uk|canada|australia|ireland|new zealand)\b/i,
+        es: /spain|mexico|argentina|colombia|chile|peru/i,
+        fr: /france|belgium|canada|switzerland/i,
+        de: /germany|austria|switzerland/i,
+        it: /italy/i
+    };
+    if (TV.stremio) {
+        TV.stremio.imdbFallback = function (type, tmdbId) {
+            var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
+            if (!r) return Promise.resolve("");
+            return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null);
+        };
+    }
+
+    /* ---------- TMDB Fetching & Caching ---------- */
+    function day(n) { return new Date(Date.now() - (n || 0) * 864e5).toISOString().slice(0, 10); }
+    function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
+
+    var queue = [], running = 0;
+    function pump() {
+        while (running < 4 && queue.length) {
+            var j = queue.shift();
+            running++;
+            (function (j) {
+                TV.fetchJSON(j.url, { timeout: 15000, noProxy: true }).then(
+                    function (r) { running--; j.ok(r); pump(); },
+                    function (e) { running--; j.ko(e); pump(); }
+                );
+            })(j);
+        }
+    }
+    function tmdb(url) { return new Promise(function (ok, ko) { queue.push({ url: url, ok: ok, ko: ko }); pump(); }); }
+
+    function readCache(k) { try { return JSON.parse(global.localStorage.getItem(CACHE + k) || "null"); } catch (e) { return null; } }
+    function writeCache(k, list) {
+        try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now(), list: list })); }
+        catch (e) { TV.log("homevod: cache " + k + ": " + e.message); }
+    }
+    function ref(r) {
+        var d = r.release_date || r.first_air_date || "";
+        return {
+            id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "",
+            y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
+            p: r.poster_path || "", b: r.backdrop_path || "",
+            ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0
+        };
+    }
+
+    var MOVIE_VOTES = { en: 15, hi: 2, ko: 2, te: 0, ta: 1, ml: 1, kn: 1, id: 0, ja: 3, th: 2, es: 5, fr: 5, de: 5, it: 5 };
+    var SERIES_VOTES = { en: 10, hi: 2, ko: 2, te: 0, ta: 0, ml: 0, kn: 0, id: 0, ja: 2, th: 1, es: 3, fr: 3, de: 3, it: 3 };
+
+    function homeOut(code) {
+        return (code === "en"
+            ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5"
+            : "&primary_release_date.lte=" + day()) + "&with_runtime.gte=60";
+    }
+    function withoutGenresParam(baseIds, selectedIds) {
+        var sel = {};
+        (selectedIds || []).forEach(function (id) { sel[+id] = 1; });
+        var out = baseIds.filter(function (id) { return !sel[id]; });
+        return out.length ? "&without_genres=" + out.join("%2C") : "";
+    }
+    function movieGenresParam(genres) {
+        return genres && genres.length ? "&with_genres=" + genres.join("%7C") : "";
+    }
+    function seriesGenresParam(genres) {
+        if (!genres || !genres.length) return "";
+        var seen = {}, out = [];
+        genres.forEach(function (gid) {
+            var g = GENRE_MAP[+gid], tv = g ? g.tv : String(gid);
+            String(tv).split("|").forEach(function (t) {
+                if (t && !seen[t]) { seen[t] = 1; out.push(t); }
+            });
+        });
+        return out.length ? "&with_genres=" + out.join("%7C") : "";
+    }
+
+    var FEEDS = [], ROWDEFS = [], byKey = {};
+    var lists = {}, loading = {}, morePage = {}, moreBusy = null, view = null, probed = function () {};
+
+    function rebuildFeeds() {
+        var cfg = getCfg();
+        FEEDS = [];
+        ROWDEFS = [];
+        byKey = {};
+        cfg.languages.forEach(function (langCfg, idx) {
+            var code = langCfg.code, tp = langCfg.type || "both", genres = langCfg.genres || [];
+            var gSig = genres.length ? genres.slice().sort(function (a, b) { return a - b; }).join("_") : "all";
+            var lName = LANG_MAP[code] || code;
+            var heroCount = idx === 0 ? 4 : idx === 1 ? 3 : idx === 2 ? 2 : 0;
+            var mvExclude = withoutGenresParam([99, 10762, 10764, 10767], genres);
+            var tvExclude = withoutGenresParam([99, 10762, 10763, 10764, 10767], genres);
+            var mvWith = movieGenresParam(genres);
+            var tvWith = seriesGenresParam(genres);
+            var mvVotes = MOVIE_VOTES[code] !== undefined ? MOVIE_VOTES[code] : 2;
+            var tvVotes = SERIES_VOTES[code] !== undefined ? SERIES_VOTES[code] : 2;
+
+            if (tp === "both" || tp === "movies") {
+                var mFeeds = [];
+                var kLm = "lm_" + code + "_" + gSig;
+                mFeeds.push(kLm);
+                FEEDS.push({
+                    key: kLm, kind: "movies", lang: code, pages: code === "en" ? 3 : 4,
+                    q: (function (c, votes, w, ex, hasG) {
+                        return function () {
+                            var extra = c === "en" ? "&release_date.gte=" + day(hasG ? 365 : 90) + "&primary_release_date.gte=" + day(hasG ? 1095 : 400) : "";
+                            return "sort_by=primary_release_date.desc" + homeOut(c) + extra + "&vote_count.gte=" + votes + w + ex;
+                        };
+                    })(code, mvVotes, mvWith, mvExclude, genres.length > 0)
+                });
+                if (code !== "en") {
+                    var kLn = "ln_" + code + "_" + gSig;
+                    mFeeds.push(kLn);
+                    FEEDS.push({
+                        key: kLn, kind: "movies", lang: code, anyLength: true, pages: 1,
+                        q: (function (w, ex) {
+                            return function () {
+                                return "sort_by=primary_release_date.desc&primary_release_date.lte=" + day() + "&primary_release_date.gte=" + day(120) + "&vote_count.gte=0" + w + ex;
+                            };
+                        })(mvWith, mvExclude)
+                    });
+                    if (mvVotes < 2) {
+                        var kLmp = "lmp_" + code + "_" + gSig;
+                        mFeeds.push(kLmp);
+                        FEEDS.push({
+                            key: kLmp, kind: "movies", lang: code, pages: 3,
+                            q: (function (c, w, ex) {
+                                return function () {
+                                    return "sort_by=primary_release_date.desc" + homeOut(c) + "&vote_count.gte=2" + w + ex;
+                                };
+                            })(code, mvWith, mvExclude)
+                        });
+                    }
+                }
+                ROWDEFS.push({
+                    title: "Latest " + lName + " Movies",
+                    kind: "movies",
+                    lang: code,
+                    feeds: mFeeds,
+                    hero: heroCount,
+                    iptv: !genres.length && !!CAT_RE[code],
+                    byDate: code !== "en"
+                });
+            }
+
+            if (tp === "both" || tp === "series") {
+                var kLs = "ls_" + code + "_" + gSig;
+                FEEDS.push({
+                    key: kLs, kind: "series", lang: code, pages: code === "en" ? 2 : 3,
+                    q: (function (votes, w, ex) {
+                        return function () {
+                            return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + votes + w + ex;
+                        };
+                    })(tvVotes, tvWith, tvExclude)
+                });
+                ROWDEFS.push({
+                    title: "Latest " + lName + " Series",
+                    kind: "series",
+                    lang: code,
+                    feeds: [kLs],
+                    hero: tp === "series" ? heroCount : 0
+                });
+            }
+        });
+        FEEDS.forEach(function (f) { byKey[f.key] = f; });
+        Object.keys(lists).forEach(function (k) {
+            if (k !== "recm" && k !== "recs" && !byKey[k]) delete lists[k];
+        });
+        Object.keys(morePage).forEach(function (k) { if (!byKey[k]) delete morePage[k]; });
+    }
+
+    function feedUrl(f) {
+        return API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") + "?api_key=" + key() +
+            "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + f.lang + "&" + f.q();
+    }
+    function fetchFeed(f) {
+        var base = feedUrl(f), pages = [];
+        for (var p = 1; p <= (f.pages || 2); p++) pages.push(p);
+        return Promise.all(pages.map(function (n) {
+            return tmdb(base + "&page=" + n).then(function (j) { return (j && j.results) || []; }, function () { return null; });
+        })).then(function (r) {
+            if (r[0] === null) throw new Error("TMDB did not answer");
+            var seen = {}, out = [];
+            r.forEach(function (l) {
+                (l || []).forEach(function (x) {
+                    if (x && x.id && !seen[x.id] && (x.poster_path || x.backdrop_path)) { seen[x.id] = 1; out.push(ref(x)); }
+                });
+            });
+            return out;
+        });
+    }
+    function fetchMore(keys) {
+        if (moreBusy) return moreBusy;
+        if (!key()) return Promise.resolve(false);
+        return moreBusy = Promise.all(keys.map(function (k) {
+            var f = byKey[k];
+            if (!f) return false;
+            var n = (morePage[k] || f.pages || 2) + 1;
+            if (n > 10 || morePage[k] === -1) return false;
+            return tmdb(feedUrl(f) + "&page=" + n).then(function (j) {
+                var res = (j && j.results) || [], have = {}, add = 0;
+                (lists[k] || []).forEach(function (x) { have[x.id] = 1; });
+                res.forEach(function (x) {
+                    if (x && x.id && !have[x.id] && (x.poster_path || x.backdrop_path)) {
+                        have[x.id] = 1; (lists[k] = lists[k] || []).push(ref(x)); add++;
+                    }
+                });
+                morePage[k] = n < ((j && j.total_pages) || 0) ? n : -1;
+                return add > 0;
+            }, function () { return false; });
+        })).then(function (r) { moreBusy = null; return r.some(function (x) { return x; }); });
+    }
+    function load(f, changed) {
+        var c = readCache(f.key);
+        if (c && c.list && !lists[f.key]) lists[f.key] = c.list;
+        if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
+        loading[f.key] = true;
+        fetchFeed(f).then(function (list) {
+            loading[f.key] = false;
+            writeCache(f.key, list);
+            if (byKey[f.key]) {
+                lists[f.key] = list;
+                delete morePage[f.key];
+                changed();
+            }
+        }, function (e) { loading[f.key] = false; TV.log("homevod: " + f.key + ": " + e.message); });
+    }
+    function loadAll(changed) { FEEDS.forEach(function (f) { load(f, changed); }); }
+    function refresh(changed) {
+        FEEDS.forEach(function (f) { try { global.localStorage.removeItem(CACHE + f.key); } catch (e) {} });
+        try { global.localStorage.removeItem(REC); } catch (e) {}
+        loadAll(changed);
+        if (getCfg().showRecommended) loadRec(changed);
+    }
+
+    /* ---------- Cards & Stremio Matching ---------- */
+    function virtual(kind, r) {
+        var a = TV.stremio && TV.stremio.account(), type = kind === "series" ? "series" : "movie";
+        if (!a || !r || !r.id) return null;
+        var l = r.l || "";
+        var x = {
+            src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, released: r.d || "",
+            cat: a.id + ":tmdb", added: 0,
+            poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "",
+            plot: r.ov || "", rating: 0, tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y },
+            virtual: true, isTeluguTmdb: l === "te", tLang: l, wLang: l, wVote: r.v || 0, noIptvSource: true,
+            id: a.id + (type === "series" ? "|st" : "|mt") + r.id
+        };
+        if (type === "series") x.seriesId = "tmdb:" + r.id;
+        else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }
+        return D.addVirtual ? D.addVirtual(x) : x;
+    }
+
+    var pending = 0;
+    function itemsOf(f, max, first) {
+        var refs = lists[f.key] || [];
+        if (max) refs = refs.slice(0, max);
+        if (!refs.length) return Promise.resolve([]);
+        return D.findTitles(f.kind, refs, true).then(null, function () { return []; }).then(function (hits) {
+            var mine = {}, used = {}, out = [];
+            hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
+            var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
+            refs.forEach(function (r) {
+                var x = mine[r.id], l = r.l || f.lang || "", te = l === "te";
+                REFS[(type === "series" ? "s" : "m") + r.id] = r;
+                if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
+                if (!x) {
+                    if (!S2 || !S2.account()) return;
+                    var known = S2.knownHas(type, r.id);
+                    if (known === null) {
+                        pending++;
+                        S2.wantHas(type, r.id, function (v) {
+                            if (v) { probed(); if (te) S2.imdbOf(type, r.id).then(markTe); }
+                        }, !!first);
+                    }
+                    if (known !== true) return;
+                    if (te) S2.imdbOf(type, r.id).then(markTe);
+                }
+                x = x || virtual(f.kind, r);
+                if (!x || used[x.id]) return;
+                used[x.id] = 1;
+                if (l && l !== "en") SOUND_LANG[x.id] = l;
+                out.push(x);
+            });
+            return out;
+        });
+    }
+
+    /* ---------- IPTV Category Merging & Dub Filtering ---------- */
+    var DUB = /(\b(hollywood|bollywood|english|eng|hindi|hin)\b.*\bdub)|(\bdub\w*\b.*\b(hollywood|bollywood|english|eng|hindi|hin)\b)/i;
+    var OK_SOUTH = { te: 1, ta: 1, kn: 1, ml: 1 }, OLANG = "telugu_olang_v2", ol = null, olWait = [], olBusy = 0, olAsked = {};
+    var keepOl = TV.debounce(function () {
+        var k = Object.keys(ol);
+        if (k.length > 3000) k.slice(0, k.length - 3000).forEach(function (x) { delete ol[x]; });
+        try { global.localStorage.setItem(OLANG, JSON.stringify(ol)); } catch (e) {}
+    }, 2000);
+    function olStore() {
+        if (!ol) { try { ol = JSON.parse(global.localStorage.getItem(OLANG) || "{}") || {}; } catch (e) { ol = {}; } }
+        return ol;
+    }
+    function olKey(x) { return String(x.title || x.name || "").toLowerCase() + "|" + (x.year || ""); }
+    var JUNK = /\b(telugu|tel|tamil|tam|hindi|hin|kannada|kan|malayalam|mal|english|eng|dubbed|dubs?|dual|multi|audio|hq|hd|org|original|uncut|fhd|uhd|4k|1080p|720p|480p)\b/ig;
+    function clean(x) {
+        var t = TV.smart.title(x.name || x.title || ""), n = String(t.title || "");
+        n = n.replace(/^\s*[a-z]{2,3}\s*[-|:]\s*/i, "").replace(/[\[(][^\])]*[\])]/g, " ").replace(JUNK, " ").replace(/\b(19|20)\d\d\b/, " ");
+        n = n.replace(/[-|:+_.]+\s*$/, "").replace(/\s+/g, " ").trim();
+        var y = t.year || x.year || 0;
+        if (!y) { var m = String(x.name || x.title || "").match(/\b(19[5-9]\d|20[0-4]\d)\b/); if (m) y = +m[1]; }
+        return { id: x.id, kind: "movie", name: n, title: n, year: y };
+    }
+    function askOl(x) {
+        olBusy++;
+        var c = clean(x);
+        (c.name ? TV.meta.lookup(c) : Promise.resolve(null)).then(null, function () { return null; }).then(function (m) {
+            olBusy--;
+            if (m && m.olang) { olStore()[olKey(x)] = m.olang; keepOl(); probed(); }
+            pumpOl();
+        });
+    }
+    function pumpOl() { while (olBusy < 2 && olWait.length) askOl(olWait.shift()); }
+    function hollywood(x) {
+        if (DUB.test(x.name || x.title || "")) return true;
+        var l = olStore()[olKey(x)];
+        if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
+        return !!l && !OK_SOUTH[l];
+    }
+    function madeIn(x, lang) {
+        if (/\bdub/i.test(x.name || x.title || "")) return false;
+        var l = olStore()[olKey(x)];
+        if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
+        return !l || l === lang;
+    }
+
+    function iptvRow(kind, lang) {
+        var cat = D.catalog && D.catalog(), out = [], seen = {}, re = CAT_RE[lang];
+        if (!re || !cat || !cat[kind]) return out;
+        cat[kind].cats.forEach(function (c) {
+            var n = c.raw || c.name || "";
+            if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "te" ? DUB.test(n) : /\bdub/i.test(n)))) return;
+            D.itemsIn(kind, c.id).forEach(function (x) {
+                if (!seen[x.id] && !CAM.test(x.name || x.title || "")) {
+                    seen[x.id] = 1;
+                    if (lang !== "en" && !SOUND_LANG[x.id]) SOUND_LANG[x.id] = lang;
+                    out.push(x);
+                }
+            });
+        });
+        out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
+        if (kind === "movies") {
+            out = out.slice(0, 120).filter(function (x) {
+                return lang === "te" ? !hollywood(x) : madeIn(x, lang);
+            });
+        }
+        return out.slice(0, 60);
+    }
+
+    function norm(x) {
+        return String(x.title || x.name || "").toLowerCase().replace(/\(\d{4}\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9\u0c00-\u0c7f\uac00-\ud7af]+/g, "");
+    }
+    function dateOf(x) {
+        var d = x.released ? Date.parse(x.released) : 0;
+        if (d) return d;
+        if (x.added > 1e9) return Math.min(Date.now(), x.added * (x.added > 1e12 ? 1 : 1000));
+        return x.year ? Date.UTC(x.year, 6, 1) : 0;
+    }
+    function byDateDesc(items) {
+        return items.map(function (x, i) { return { x: x, d: dateOf(x), i: i }; })
+            .sort(function (a, b) { return b.d - a.d || a.i - b.i; }).map(function (o) { return o.x; });
+    }
+    function mergeLatest(iptv, tmdbItems, max) {
+        var seen = {}, out = [];
+        iptv.concat(tmdbItems).forEach(function (x, i) {
+            if (!x || seen[x.id]) return;
+            var bareTitle = norm(x), k = bareTitle + "|" + (x.year || "");
+            if (bareTitle && seen[k]) return;
+            seen[x.id] = 1;
+            if (bareTitle) seen[k] = 1;
+            out.push({ x: x, d: dateOf(x), i: i });
+        });
+        out.sort(function (a, b) { return b.d - a.d || a.i - b.i; });
+        return out.slice(0, max || 80).map(function (o) { return o.x; });
+    }
+    function blend(all, max) {
+        var out = [], seen = {}, i = 0, more = true;
+        while (more && out.length < max) {
+            more = false;
+            for (var k = 0; k < all.length && out.length < max; k++) {
+                var x = all[k][i];
+                if (i < all[k].length) more = true;
+                if (x && !seen[x.id]) { seen[x.id] = 1; out.push(x); }
+            }
+            i++;
+        }
+        return out;
+    }
+    function rowItems(def, by) {
+        var items = blend(def.feeds.map(function (k) { return by[k] || []; }), 2000);
+        if (def.byDate) items = byDateDesc(items);
+        if (def.iptv) items = mergeLatest(iptvRow("movies", def.lang), items, 2000);
+        return items;
+    }
+
+    /* ---------- Recommended for You ---------- */
+    var REC = "aura_rec_v1", REC_TTL = 12 * 3600 * 1000, recBusy = false;
+    var SEEN = "aura_seen_v1", seen = null;
+    function seenStore() { if (!seen) { try { seen = JSON.parse(global.localStorage.getItem(SEEN) || "{}") || {}; } catch (e) { seen = {}; } } return seen; }
+    function bare(t) {
+        var n = String((TV.smart && TV.smart.title ? TV.smart.title(String(t || "")).title : t) || "");
+        return n.toLowerCase().replace(/^\s*[a-z]{2,3}\s*[-|:]\s*/, "").replace(/[\[(][^\])]*[\])]/g, "").replace(/\b(19|20)\d\d\b/, "").replace(/[^a-z0-9\u0c00-\u0c7f\uac00-\ud7af]+/g, "");
+    }
+    function noteSeen() {
+        var s = seenStore(), n = Object.keys(s).length;
+        ["movies", "series"].forEach(function (k) {
+            D.recentlyWatched(k).forEach(function (it) {
+                var id = it.tmdb || (it._ref && it._ref.id), nm = bare(it.title || it.name);
+                if (id) s[(k === "series" ? "s" : "m") + id] = 1;
+                if (nm) s["n:" + nm] = 1;
+            });
+        });
+        if (Object.keys(s).length !== n) { try { global.localStorage.setItem(SEEN, JSON.stringify(s)); } catch (e) {} }
+        return s;
+    }
+    function watchedBefore(kind, id, names) {
+        var s = seenStore();
+        if (id && s[(kind === "series" || kind === "s" ? "s" : "m") + id]) return true;
+        return names.some(function (t) { var b = t && bare(t); return b && s["n:" + b]; });
+    }
+    function notWatched(x) {
+        var r = D.resumeOf(x.id);
+        if (r && (r.done || r.pos > 0)) return false;
+        return !watchedBefore(x.kind, (x._ref && x._ref.id) || x.tmdb, [x.name || x.title, x._ref && x._ref.t, x._ref && x._ref.o]);
+    }
+    function recSeeds() {
+        var out = [];
+        ["movies", "series"].forEach(function (k) { D.recentlyWatched(k).slice(0, 6).forEach(function (it) { out.push(it); }); });
+        out.sort(function (a, b) { var ra = D.resumeOf(a.id), rb = D.resumeOf(b.id); return ((rb && rb.at) || 0) - ((ra && ra.at) || 0); });
+        return out.slice(0, 8);
+    }
+    function tmdbOf(it) {
+        var id = it.tmdb || (it._ref && it._ref.id);
+        if (id) return Promise.resolve(+id);
+        return TV.meta && TV.meta.enabled() ? TV.meta.lookup(it).then(function (m) { return m && m.tmdbId; }, function () { return 0; }) : Promise.resolve(0);
+    }
+    function readRec() { try { return JSON.parse(global.localStorage.getItem(REC) || "null"); } catch (e) { return null; } }
+    function recMatch(r, kind, cfg) {
+        var l = r.original_language, entry = findLangEntry(cfg, l);
+        if (!entry) return false;
+        if (kind === "movie" && entry.type === "series") return false;
+        if (kind === "tv" && entry.type === "movies") return false;
+        if (l === "en" && kind === "movie" && r.release_date && Date.parse(r.release_date) > Date.now() - 45 * 864e5) return false;
+        var g = r.genre_ids || [];
+        var excl = [99, 10762, 10763, 10764, 10767];
+        for (var ei = 0; ei < excl.length; ei++) {
+            if (g.indexOf(excl[ei]) >= 0 && entry.genres.indexOf(excl[ei]) < 0) return false;
+        }
+        if (entry.genres.length) {
+            var ok = false;
+            if (kind === "movie") {
+                for (var i = 0; i < entry.genres.length; i++) if (g.indexOf(entry.genres[i]) >= 0) { ok = true; break; }
+            } else {
+                for (var j = 0; j < entry.genres.length; j++) {
+                    var gm = GENRE_MAP[entry.genres[j]];
+                    var tvParts = String(gm ? gm.tv : entry.genres[j]).split("|");
+                    for (var k = 0; k < tvParts.length; k++) if (g.indexOf(+tvParts[k]) >= 0) { ok = true; break; }
+                    if (ok) break;
+                }
+            }
+            if (!ok) return false;
+        }
+        return true;
+    }
+    function loadRec(changed) {
+        var cfg = getCfg();
+        if (!cfg.showRecommended) return;
+        noteSeen();
+        var seeds = recSeeds(), c = readRec();
+        var langSig = cfg.languages.map(function (l) { return l.code + ":" + l.type + ":" + l.genres.join(","); }).join(";");
+        var sig = seeds.map(function (x) { return x.id; }).join(",") + "|" + langSig;
+        if (c && c.list) {
+            lists.recm = c.list.filter(function (r) { return r.k === "m"; });
+            lists.recs = c.list.filter(function (r) { return r.k === "s"; });
+        }
+        if ((c && c.sig === sig && Date.now() - c.at < REC_TTL) || recBusy || !key() || !seeds.length) return;
+        recBusy = true;
+        Promise.all(seeds.map(function (it) {
+            var kind = it.kind === "series" ? "tv" : "movie";
+            return tmdbOf(it).then(function (id) {
+                if (!id) return { kind: kind, id: 0, list: [] };
+                return tmdb(API + "/" + kind + "/" + id + "/recommendations?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&page=1")
+                    .then(function (j) { return { kind: kind, id: id, list: (j && j.results) || [] }; }, function () { return { kind: kind, id: id, list: [] }; });
+            });
+        })).then(function (all) {
+            var score = {}, refs = {}, seeds0 = {};
+            all.forEach(function (a) { if (a.id) seeds0[(a.kind === "tv" ? "s" : "m") + a.id] = 1; });
+            all.forEach(function (a) {
+                a.list.forEach(function (r, i) {
+                    var k = (a.kind === "tv" ? "s" : "m") + r.id;
+                    if (!r.id || seeds0[k] || !recMatch(r, a.kind, cfg) || !(r.poster_path || r.backdrop_path) ||
+                        watchedBefore(k.charAt(0), r.id, [r.title || r.name, r.original_title || r.original_name])) return;
+                    if (!refs[k]) { refs[k] = ref(r); refs[k].k = k.charAt(0); }
+                    score[k] = (score[k] ? score[k] + 15 : 0) + 20 - i * 0.5;
+                });
+            });
+            var list = Object.keys(score).sort(function (a, b) { return score[b] - score[a]; }).slice(0, 40).map(function (k) { return refs[k]; });
+            try { global.localStorage.setItem(REC, JSON.stringify({ at: Date.now(), sig: sig, list: list })); } catch (e) {}
+            lists.recm = list.filter(function (r) { return r.k === "m"; });
+            lists.recs = list.filter(function (r) { return r.k === "s"; });
+            recBusy = false;
+            changed();
+        }, function (e) { recBusy = false; TV.log("homevod: recommendations: " + e.message); });
+    }
+    function recItems() {
+        var order = {}, c = readRec();
+        ((c && c.list) || []).forEach(function (r, i) { order[r.k + r.id] = i; });
+        return Promise.all([itemsOf({ key: "recm", kind: "movies" }), itemsOf({ key: "recs", kind: "series" })]).then(function (l) {
+            function rank(x) { var id = (x._ref && x._ref.id) || x.tmdb, k = (x.kind === "series" ? "s" : "m") + id; return order[k] === undefined ? 999 : order[k]; }
+            noteSeen();
+            return l[0].concat(l[1]).filter(notWatched).sort(function (a, b) { return rank(a) - rank(b); });
+        });
+    }
+
+    /* ---------- New Episodes (5-min poll for top 10 recently watched series) ---------- */
+    var NEWEP = "aura_newep_v1", NEW_FAST = 5 * 60 * 1000, NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
+    function newEpStore() {
+        if (!newEp) { try { newEp = JSON.parse(global.localStorage.getItem(NEWEP) || "{}") || {}; } catch (e) { newEp = {}; } }
+        return newEp;
+    }
+    function keepNewEp() {
+        var k = Object.keys(newEp);
+        if (k.length > 60) k.sort(function (a, b) { return newEp[a].at - newEp[b].at; }).slice(0, k.length - 60).forEach(function (x) { delete newEp[x]; });
+        try { global.localStorage.setItem(NEWEP, JSON.stringify(newEp)); } catch (e) {}
+    }
+    function epAfter(it, r, seasons) {
+        var all = [], now = Date.now(), isIptv = !it.virtual;
+        Object.keys(seasons || {}).forEach(function (k) { all = all.concat(seasons[k] || []); });
+        all = all.filter(function (e) {
+            var s = isNaN(+e.season) ? 1 : +e.season;
+            return (isIptv ? s >= 0 : s > 0) && !(e.released && Date.parse(e.released) > now);
+        });
+        var hasNum = all.some(function (e) { return +e.episode > 0; });
+        if (hasNum) all.sort(function (a, b) { return (isNaN(+a.season) ? 1 : +a.season) - (isNaN(+b.season) ? 1 : +b.season) || (+a.episode || 0) - (+b.episode || 0); });
+        var wi = -1, w = null, m;
+        all.forEach(function (e, idx) { if (wi < 0 && String(e.id) === String(r.ep)) { wi = idx; w = e; } });
+        if (!w && (m = String(r.ep || "").match(/:(\d+):(\d+)$/))) w = { season: +m[1], episode: +m[2] };
+        if (!w) return null;
+        var ws = isNaN(+w.season) ? 1 : +w.season, we = +w.episode || 0;
+        var byNum = all.filter(function (e) {
+            var es = isNaN(+e.season) ? 1 : +e.season, ee = +e.episode || 0;
+            return (es > ws || (es === ws && ee > we)) && !D.watched(it, e);
+        })[0] || null;
+        if (byNum) return byNum;
+        return wi >= 0 ? all.slice(wi + 1).filter(function (e) { return !D.watched(it, e); })[0] || null : null;
+    }
+    function checkNew(it, r, found) {
+        if (checking[it.id]) return;
+        checking[it.id] = true;
+        function keep(ep) {
+            checking[it.id] = false;
+            var had = newEpStore()[it.id];
+            newEp[it.id] = { at: Date.now(), last: r.at, ep: ep ? { season: +ep.season, episode: +ep.episode, title: ep.title || "" } : null };
+            keepNewEp();
+            if (ep && !(had && had.ep && had.last === r.at && had.ep.season === +ep.season && had.ep.episode === +ep.episode)) found();
+        }
+        D.seriesInfo(it).then(function (info) { keep(epAfter(it, r, info && info.seasons)); }, function () { keep(null); });
+    }
+    function newEpisodes(found) {
+        var out = [], now = Date.now(), store = newEpStore();
+        D.recentlyWatched("series").slice(0, 20).forEach(function (it, idx) {
+            var r = D.resumeOf(it.id);
+            if (!r || !r.series || !r.done || r.upNext || r.manual || now - r.at > NEW_DAYS * 864e5) return;
+            var c = store[it.id], ttl = idx < 10 ? NEW_FAST : NEW_TTL;
+            if (!c || c.last !== r.at || now - c.at > ttl) checkNew(it, r, found);
+            if (c && c.last === r.at && c.ep) out.push({ item: it, resume: r, newEp: c.ep });
+        });
+        return out;
+    }
+    setInterval(function () { if (!document.hidden && view) newEpisodes(function () { view.changed(); }); }, NEW_FAST);
+
+    /* ---------- My List ---------- */
+    function myListItems() {
+        var ids = D.myList ? D.myList() : [];
+        if (!ids.length) return [];
+        var byId = {};
+        D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist")).forEach(function (x) {
+            if (x && x.id) byId[x.id] = x;
+        });
+        return ids.map(function (id) { return byId[id]; }).filter(Boolean);
+    }
+
+    /* ---------- Unified Home View (TV.views.home) ---------- */
+    function makeView() {
+        var v = TV.vodView({
+            id: ID,
+            lang: function (it) {
+                var l = it.tLang || it.wLang || (it.isTeluguTmdb ? "te" : "") || SOUND_LANG[it.id] || "";
+                return LANG_MAP[l] || "";
+            },
+            kicker: function (it) {
+                var l = it.tLang || it.wLang || (it.isTeluguTmdb ? "te" : "") || SOUND_LANG[it.id] || "";
+                return (l && LANG_MAP[l]) || "Home";
+            },
+            start: function () {
+                loadAll(v.changed);
+                loadRec(v.changed);
+            },
+            data: function () {
+                pending = 0;
+                var cfg = getCfg(), feedsSnap = FEEDS.slice(), rowsSnap = ROWDEFS.slice();
+                var tasks = feedsSnap.map(function (f) { return itemsOf(f, (lists[f.key] || []).length); });
+                var recPromise = cfg.showRecommended ? recItems() : Promise.resolve([]);
+                return Promise.all(tasks.concat([recPromise])).then(function (l) {
+                    var by = {}, rec = l[feedsSnap.length] || [];
+                    feedsSnap.forEach(function (f, i) { by[f.key] = l[i]; });
+
+                    var rows = [
+                        {
+                            title: "New Episodes",
+                            kind: "wide",
+                            items: newEpisodes(function () { probed(); }),
+                            make: function (x) {
+                                var e = x.newEp;
+                                return TV.card.wide(x.item, {
+                                    sub: "New Episode \u00b7 " + T("S{s} E{e}", { s: e.season, e: e.episode }) + (e.title ? " \u00b7 " + e.title : "")
+                                });
+                            }
+                        },
+                        {
+                            title: T("Continue Watching"),
+                            kind: "wide",
+                            items: D.continueWatching(),
+                            make: function (x) {
+                                var r = x.resume;
+                                var sub = r.upNext ? "Next Episode \u00b7 " + (r.epLabel || "") :
+                                    (r.epLabel || (r.dur ? T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""));
+                                return TV.card.wide(x.item, { sub: sub, progress: r.upNext ? 0 : (r.dur ? r.pos / r.dur : 0) });
+                            }
+                        }
+                    ];
+
+                    if (cfg.showMyList) {
+                        var ml = myListItems();
+                        rows.push({ title: T("My List"), items: ml.slice(0, ROW_MAX), all: ml });
+                    }
+                    if (cfg.showRecommended) {
+                        rows.push({ title: "Recommended for You", items: rec.slice(0, ROW_MAX), all: rec, sub: "From what you watch" });
+                    }
+
+                    rowsSnap.forEach(function (d) {
+                        var all = rowItems(d, by);
+                        rows.push({
+                            title: d.title,
+                            sub: d.kind === "series" ? T("Series") : T("Movies"),
+                            hero: d.hero,
+                            items: all.slice(0, ROW_MAX),
+                            all: all,
+                            def: d.feeds.length ? d : null,
+                            listed: d.feeds.length ? d.feeds.reduce(function (n, k) { return n + (lists[k] || []).length; }, 0) : undefined
+                        });
+                    });
+
+                    var anyList = feedsSnap.some(function (f) { return (lists[f.key] || []).length; });
+                    var emptyMsg = !key() ? "Add your TMDB key in Settings to see movies and series." :
+                        !feedsSnap.length ? "No languages configured. Open Settings \u2192 Home Screen to add languages." :
+                        !anyList ? (feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
+                        TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K\u2026 They appear here as they are found." :
+                        "Link your Stremio account (with your TorBox addon) in Settings to play these titles.";
+
+                    return { rows: rows, empty: emptyMsg };
+                });
+            },
+            more: function (def) { return fetchMore(def.feeds); },
+            items: function (def) {
+                return Promise.all(def.feeds.map(function (k) {
+                    var f = byKey[k];
+                    return f ? itemsOf(f, (lists[k] || []).length, true) : Promise.resolve([]);
+                })).then(function (l) {
+                    var by = {};
+                    def.feeds.forEach(function (k, n) { by[k] = l[n]; });
+                    return rowItems(def, by);
+                });
+            },
+            refresh: function (changed) { refresh(changed); }
+        });
+        probed = v.probed;
+        return v;
+    }
+
+    rebuildFeeds();
+    TV.views = TV.views || {};
+    view = TV.views[ID] = makeView();
+
+    TV.homeConfig.onChange(function () {
+        rebuildFeeds();
+        loadAll(view.changed);
+        if (getCfg().showRecommended) loadRec(view.changed);
+        view.changed();
+    });
+})(window);
