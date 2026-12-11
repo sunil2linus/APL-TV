@@ -18,8 +18,8 @@
     "use strict";
 
     var LOADER = 1;
-    var REPO = "sunil2linus/APL-TV";   // fork: updates come from the fork (upstream: Knikt/APL-TV)
-    var BRANCH = "main";
+    var REPO = "sunil2linus/APL-TV";   // fork: Aura TV OTA updates come from the aura-tv branch
+    var BRANCH = "aura-tv";
     var BUILD = global.TV_BUILD || { version: "0", scripts: [], styles: [] };
     var RAW = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/app/";
     var KEY = "apltv.bundle";

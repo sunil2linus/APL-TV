@@ -1,19 +1,11 @@
-name: Android APK (fork)
+name: Aura TV Android APK
 
-# Fork only: builds this fork's two Android TV apps and publishes them: always as a workflow artifact, and in
-# the "android-latest" GitHub Release when signed.
-#   apl-tv-android.apk        APL TV (app id com.sunil2linus.apltv): the Telugu VOD tab (js/telugu.js)
-#   apl-tv-world-android.apk  APL TV World (com.sunil2linus.apltv.world): English, Korean, Indonesian horror (js/world.js)
-# Both are signed with the same key and update themselves from this repository's main branch.
-#
-# Signing (one key, always the same, or the TV cannot update the installed app): repository secrets
-#   ANDROID_KEYSTORE_B64   the .jks keystore in base64 (key alias "apltv", tools/make-android.py)
-#   ANDROID_KEYSTORE_PASS  its password (the same for the store and the key)
-# Without them the build is unsigned: it only checks that it builds (an unsigned .apk does not install).
+# Builds the unified Aura TV Android TV / Fire TV / Google TV APK (arm64-v8a + armeabi-v7a)
+# and publishes it to the "aura-tv-latest" GitHub Release when signed.
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [aura-tv]
     paths:
       - "android/**"
       - "tools/make-android.py"
@@ -57,7 +49,7 @@ jobs:
             echo "::warning::No ANDROID_KEYSTORE_B64 secret: unsigned build (it will not install on the TV)"
           fi
 
-      - name: Build the package
+      - name: Build Aura TV APK
         env:
           APL_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           GRADLE: gradle
@@ -65,25 +57,22 @@ jobs:
           python3 tools/check.py
           sign=""; if [ -z "$APL_KEYSTORE_FILE" ]; then sign="--unsigned"; fi
           python3 tools/make-android.py --release $sign
-          cp dist/apl-tv-v*-android*.apk dist/apl-tv-android.apk
-          python3 tools/make-android.py --release --variant world $sign
-          cp dist/apl-tv-world-v*-android*.apk dist/apl-tv-world-android.apk
+          cp dist/aura-tv-v*-android*.apk dist/aura-tv-android.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: apl-tv-android
+          name: aura-tv-android
           path: |
-            dist/apl-tv-android.apk
-            dist/apl-tv-world-android.apk
+            dist/aura-tv-android.apk
 
-      - name: GitHub Release "android-latest"
+      - name: GitHub Release "aura-tv-latest"
         if: env.APL_KEYSTORE_FILE != ''
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml)"
-          if ! gh release view android-latest > /dev/null 2>&1; then
-            gh release create android-latest --title "APL TV for Android TV (fork)" --notes "Latest build of this fork. Install apl-tv-android.apk." --latest
+          version="$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml).$(cat app/fork-version.txt)"
+          if ! gh release view aura-tv-latest > /dev/null 2>&1; then
+            gh release create aura-tv-latest --title "Aura TV for Android TV" --notes "Unified Aura TV (Dynamic Home, On-Device Scrapers + Real-Debrid/TorBox, libmpv VOD + Media3 Live TV)."
           fi
-          gh release edit android-latest --notes "APL TV $version for Android TV. apl-tv-android.apk: APL TV with the Telugu VOD tab. apl-tv-world-android.apk: APL TV World (English, Korean and Indonesian horror), installed beside it. Built from $GITHUB_SHA."
-          gh release upload android-latest dist/apl-tv-android.apk dist/apl-tv-world-android.apk --clobber
+          gh release edit aura-tv-latest --notes "Aura TV $version for Android TV / Shield TV / Fire TV / Mi Box (arm64-v8a + armeabi-v7a). Built from $GITHUB_SHA."
+          gh release upload aura-tv-latest dist/aura-tv-android.apk --clobber
