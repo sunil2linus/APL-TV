@@ -81,7 +81,11 @@
                     desc: desc,
                     run: function (row) {
                         var items = [{
-                            label: "Enter Key",
+                            label: T("From Your Phone"),
+                            icon: "phone",
+                            run: function () { push(phonePage()); }
+                        }, {
+                            label: T("With the Remote"),
                             icon: "keyboard",
                             run: function () {
                                 edit(row, {
@@ -1057,6 +1061,35 @@
             TV.toast(T("TMDB key saved"));
         });
     }
+    function takeDebridKeys(rdKey, tbKey) {
+        if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.setDebridKeys) return;
+        var call = TV.stremio && TV.stremio.auraCall;
+        function verifyAndSave(service, name, raw) {
+            var v = String(raw || "").replace(/\s+/g, "");
+            if (!v) return;
+            if (!call || !global.APLAndroid.testDebridAsync) {
+                global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+                if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                TV.toast(name + " key saved");
+                redraw();
+                return;
+            }
+            TV.toast("Checking " + name + " key…");
+            call(function (reqId) {
+                global.APLAndroid.testDebridAsync(reqId, service, v);
+            }, 15000).then(function (res) {
+                if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return; }
+                global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+                if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                TV.toast(name + " key saved");
+                redraw();
+            }, function () {
+                TV.toast("Could not verify " + name + " key.");
+            });
+        }
+        verifyAndSave("rd", "Real-Debrid", rdKey);
+        verifyAndSave("tb", "TorBox", tbKey);
+    }
     function drawPhone(addonFor) {
         root.innerHTML = "";
         var qr = el("div", "qr");
@@ -1090,9 +1123,10 @@
                     if (!r.items || !r.items.length) return;
                     stopPhone();
                     var it = r.items[r.items.length - 1];
-                    // the TMDB key typed on the phone, with the playlist or alone
+                    // the TMDB / Debrid keys typed on the phone, with the playlist or alone
                     if (it.tmdb) takeTmdbKey(it.tmdb);
-                    if (it.type === "key") { state.innerHTML = "<i></i>" + esc(T("Received! Loading…")); setTimeout(function () { pop(); }, 1200); return; }
+                    if (it.rdKey || it.tbKey) takeDebridKeys(it.rdKey, it.tbKey);
+                    if (it.type === "key") { state.innerHTML = "<i></i>" + esc(T("Received! Loading…")); setTimeout(function () { pop(); redraw(); }, 1200); return; }
                     // Plex from the phone: its code on the screen, to type on plex.tv/link
                     if (it.type === "plex") { replaceTop(plexPage()); return; }
                     if (it.type === "jellyfin") { delete it.epg; if (!it.user && !it.server) return; }

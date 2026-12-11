@@ -329,6 +329,10 @@ final class Helper {
             item.put("type", m3u ? "m3u" : stalker ? "stalker" : "jellyfin".equals(ty) ? "jellyfin" : "plex".equals(ty) ? "plex" : "key".equals(ty) ? "key" : "xtream");   // Jellyfin and Emby: server, user, password like Xtream
             String tmdb = b.optString("tmdb").replaceAll("\\s+", "");
             if (!tmdb.isEmpty()) item.put("tmdb", cut(tmdb, 400));            // the TMDB key, with the playlist or alone
+            String rdKey = b.optString("rdKey").replaceAll("\\s+", "");
+            if (!rdKey.isEmpty()) item.put("rdKey", cut(rdKey, 400));
+            String tbKey = b.optString("tbKey").replaceAll("\\s+", "");
+            if (!tbKey.isEmpty()) item.put("tbKey", cut(tbKey, 400));
             item.put("name", cut(b.optString("name"), 80));
             item.put("epg", cut(b.optString("epg"), 2000));
             if (m3u) item.put("url", cut(b.optString("url"), 4000));

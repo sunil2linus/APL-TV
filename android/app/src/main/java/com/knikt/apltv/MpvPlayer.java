@@ -63,6 +63,9 @@ final class MpvPlayer {
     private boolean stoppedByUser = false;
     private boolean inFile = false;
     private int pendingStarts = 0;
+    private boolean surfaceAttached = false;
+    private boolean pendingLoad = false;
+    private String pendingLoadUrl = null;
 
     private volatile boolean subtitlesEnabled = false;
     private String lastSubText = "";
@@ -84,7 +87,7 @@ final class MpvPlayer {
         this.root = root;
         boolean ok;
         try {
-            Class.forName("dev.jdtech.mpv.MPVLib");
+            Class.forName("dev.jdtech.mpv.MPVLib", false, MpvPlayer.class.getClassLoader());
             ok = true;
         } catch (Throwable t) {
             ok = false;
@@ -121,12 +124,8 @@ final class MpvPlayer {
                 final Surface s = holder.getSurface();
                 currentSurface = s;
                 postMpv(() -> {
-                    if (!initialized || lib == null || s == null || !s.isValid()) return;
-                    lib.attachSurface(s);
-                    lib.setPropertyString("vo", "gpu");
-                    if (surfaceW > 0 && surfaceH > 0) {
-                        lib.setPropertyString("android-surface-size", surfaceW + "x" + surfaceH);
-                    }
+                    attachSurfaceOnMpvThread(s, surfaceW, surfaceH);
+                    if (pendingLoad) startPendingLoadOnMpvThread();
                 });
             }
 
@@ -134,10 +133,16 @@ final class MpvPlayer {
             public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
                 surfaceW = width;
                 surfaceH = height;
+                final Surface s = holder.getSurface();
+                currentSurface = s;
                 postMpv(() -> {
-                    if (initialized && lib != null && width > 0 && height > 0) {
+                    if (!initialized || lib == null) return;
+                    if (!surfaceAttached && s != null && s.isValid()) {
+                        attachSurfaceOnMpvThread(s, width, height);
+                    } else if (width > 0 && height > 0) {
                         lib.setPropertyString("android-surface-size", width + "x" + height);
                     }
+                    if (pendingLoad) startPendingLoadOnMpvThread();
                 });
             }
 
@@ -148,6 +153,7 @@ final class MpvPlayer {
                 surfaceH = 0;
                 postMpv(() -> {
                     if (!initialized || lib == null) return;
+                    surfaceAttached = false;
                     lib.setPropertyString("vo", "null");
                     lib.detachSurface();
                 });
@@ -184,11 +190,13 @@ final class MpvPlayer {
                 lib.setOptionString("demuxer-max-back-bytes", "8MiB");
             }
 
-            lib.setOptionString("vo", "gpu");
+            lib.setOptionString("vo", "null");
             lib.setOptionString("gpu-context", "android");
-            lib.setOptionString("hwdec", "mediacodec,mediacodec-copy");
-            lib.setOptionString("hwdec-codecs", "all");
+            lib.setOptionString("opengl-es", "yes");
+            lib.setOptionString("hwdec", "mediacodec-copy");
+            lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
+            lib.setOptionString("force-window", "yes");
             lib.setOptionString("keep-open", "no");
             lib.setOptionString("ytdl", "no");
             lib.setOptionString("sub-auto", "no");
@@ -211,11 +219,7 @@ final class MpvPlayer {
 
             Surface s = currentSurface;
             if (s != null && s.isValid()) {
-                lib.attachSurface(s);
-                lib.setPropertyString("vo", "gpu");
-                if (surfaceW > 0 && surfaceH > 0) {
-                    lib.setPropertyString("android-surface-size", surfaceW + "x" + surfaceH);
-                }
+                attachSurfaceOnMpvThread(s, surfaceW, surfaceH);
             }
 
             audioListenerHandle = AudioRouter.registerListener(act, () -> postMpv(this::applyAudioProfile));
@@ -429,6 +433,48 @@ final class MpvPlayer {
 
     /* ---------- AVPlay-compatible API ---------- */
 
+    private void attachSurfaceOnMpvThread(Surface s, int w, int h) {
+        if (!initialized || lib == null || s == null || !s.isValid()) return;
+        try {
+            lib.attachSurface(s);
+            surfaceAttached = true;
+            if (w > 0 && h > 0) {
+                lib.setPropertyString("android-surface-size", w + "x" + h);
+            }
+            lib.setPropertyString("force-window", "yes");
+            lib.setPropertyString("vo", "gpu");
+        } catch (Throwable t) {
+            Log.e(TAG, "attachSurface failed", t);
+        }
+    }
+
+    private void startPendingLoadOnMpvThread() {
+        if (!pendingLoad || pendingLoadUrl == null) return;
+        String targetUrl = pendingLoadUrl;
+        pendingLoad = false;
+        pendingLoadUrl = null;
+        ensure();
+        if (!initialized || lib == null) {
+            event("error", JSONObject.quote("mpv_init_failed"));
+            return;
+        }
+        Surface s = currentSurface;
+        if (!surfaceAttached && s != null && s.isValid()) {
+            attachSurfaceOnMpvThread(s, surfaceW, surfaceH);
+        }
+        applyAudioProfile();
+        lib.setPropertyString("user-agent", userAgent != null && !userAgent.isEmpty() ? userAgent : UA);
+        lib.setPropertyDouble("panscan", lastMethod != null && lastMethod.contains("FULL_SCREEN") ? 1.0 : 0.0);
+        if (audioDelaySec != 0.0) {
+            lib.setPropertyDouble("audio-delay", audioDelaySec);
+        }
+        lib.setPropertyString("vid", "auto");
+        lib.setPropertyBoolean("pause", true);
+        stoppedByUser = false;
+        pendingStarts++;
+        lib.command(new String[]{"loadfile", targetUrl, "replace"});
+    }
+
     void open(String u) {
         url = u;
         prepared = false;
@@ -443,10 +489,16 @@ final class MpvPlayer {
         currentJson = "[]";
         videoJson = "{}";
         statsJson = "{}";
+        lastRect = new double[]{0, 0, 1920, 1080};
         ui.post(() -> {
-            if (surfaceView != null) surfaceView.setVisibility(View.VISIBLE);
+            if (surfaceView != null) {
+                placeView();
+                surfaceView.setVisibility(View.VISIBLE);
+            }
         });
         postMpv(() -> {
+            pendingLoad = false;
+            pendingLoadUrl = null;
             ensure();
             if (!initialized || lib == null) return;
             audioIds.clear();
@@ -466,17 +518,18 @@ final class MpvPlayer {
                 event("error", JSONObject.quote("mpv_init_failed"));
                 return;
             }
-            applyAudioProfile();
-            lib.setPropertyString("user-agent", userAgent != null && !userAgent.isEmpty() ? userAgent : UA);
-            lib.setPropertyDouble("panscan", lastMethod != null && lastMethod.contains("FULL_SCREEN") ? 1.0 : 0.0);
-            if (audioDelaySec != 0.0) {
-                lib.setPropertyDouble("audio-delay", audioDelaySec);
+            pendingLoadUrl = targetUrl;
+            pendingLoad = true;
+            Surface s = currentSurface;
+            if (s != null && s.isValid()) {
+                if (!surfaceAttached) attachSurfaceOnMpvThread(s, surfaceW, surfaceH);
+                startPendingLoadOnMpvThread();
+            } else if (mpv != null) {
+                // Wait briefly for SurfaceView to finish layout and fire surfaceCreated()
+                mpv.postDelayed(() -> {
+                    if (pendingLoad && targetUrl.equals(pendingLoadUrl)) startPendingLoadOnMpvThread();
+                }, 1200);
             }
-            lib.setPropertyString("vid", "auto");
-            lib.setPropertyBoolean("pause", true);
-            stoppedByUser = false;
-            pendingStarts++;
-            lib.command(new String[]{"loadfile", targetUrl, "replace"});
         });
     }
 
@@ -519,6 +572,8 @@ final class MpvPlayer {
             if (surfaceView != null) surfaceView.setVisibility(View.GONE);
         });
         postMpv(() -> {
+            pendingLoad = false;
+            pendingLoadUrl = null;
             audioIds.clear();
             textIds.clear();
             videoIds.clear();
@@ -552,12 +607,20 @@ final class MpvPlayer {
     }
 
     private void placeView() {
-        if (surfaceView == null || web == null) return;
-        float k = web.getWidth() > 0 ? web.getWidth() / 1920f : act.getResources().getDisplayMetrics().widthPixels / 1920f;
+        if (surfaceView == null) return;
+        boolean full = lastRect[0] <= 1 && lastRect[1] <= 1 && lastRect[2] >= 1919 && lastRect[3] >= 1079;
+        if (full) {
+            surfaceView.setLayoutParams(new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER));
+            return;
+        }
+        if (web == null) return;
+        float sx = web.getWidth() > 0 ? web.getWidth() / 1920f : act.getResources().getDisplayMetrics().widthPixels / 1920f;
+        float sy = web.getHeight() > 0 ? web.getHeight() / 1080f : act.getResources().getDisplayMetrics().heightPixels / 1080f;
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(
-                Math.round((float) lastRect[2] * k), Math.round((float) lastRect[3] * k));
-        p.leftMargin = Math.round((float) lastRect[0] * k);
-        p.topMargin = Math.round((float) lastRect[1] * k);
+                Math.round((float) lastRect[2] * sx), Math.round((float) lastRect[3] * sy));
+        p.leftMargin = web.getLeft() + Math.round((float) lastRect[0] * sx);
+        p.topMargin = web.getTop() + Math.round((float) lastRect[1] * sy);
         surfaceView.setLayoutParams(p);
     }
 

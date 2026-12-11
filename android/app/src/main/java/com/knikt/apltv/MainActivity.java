@@ -87,22 +87,29 @@ public class MainActivity extends Activity {
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
         takeRequest(getIntent());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        applyFullscreen();
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
-        // Aura TV: fill the entire display edge-to-edge (including across phone front camera cutouts)
+        // Aura TV: stage fills the entire display edge-to-edge (including across phone front camera cutouts)
+        // so video plays full-screen; the 1920x1080 WebView UI fits cleanly centered inside stage.
         final FrameLayout stage = new FrameLayout(this);
         root.addView(stage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
         this.stage = stage;
         player = new Player(this, stage);
-        mpvPlayer = new MpvPlayer(this, stage);
+        try {
+            mpvPlayer = new MpvPlayer(this, stage);
+        } catch (Throwable t) {
+            android.util.Log.e("APLTV", "MpvPlayer init skipped", t);
+            mpvPlayer = null;
+        }
         web = makePage();
-        stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+        stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitWebView());
         setContentView(root);
+        applyFullscreen();
 
         player.attach(web);
-        mpvPlayer.attach(web);
+        if (mpvPlayer != null) mpvPlayer.attach(web);
 
         helper = new Helper(this);
         helper.start();
@@ -112,31 +119,48 @@ public class MainActivity extends Activity {
         web.requestFocus();
     }
 
+    private void fitWebView() {
+        if (stage == null || web == null) return;
+        int sw = stage.getWidth(), sh = stage.getHeight();
+        if (sw <= 0 || sh <= 0) return;
+        int tw = sw, th = sh;
+        if (sw * 9 > sh * 16 + 16) {
+            tw = Math.round(sh * 16f / 9f);
+        } else if (sh * 16 > sw * 9 + 16) {
+            th = Math.round(sw * 9f / 16f);
+        }
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
+        if (lp != null && lp.width == tw && lp.height == th && lp.gravity == Gravity.CENTER) return;
+        web.setLayoutParams(new FrameLayout.LayoutParams(tw, th, Gravity.CENTER));
+    }
+
     @SuppressWarnings("deprecation")
     private void applyFullscreen() {
-        WindowManager.LayoutParams lp = getWindow().getAttributes();
-        if (Build.VERSION.SDK_INT >= 30) {
-            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-            getWindow().setAttributes(lp);
-            getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController ic = getWindow().getInsetsController();
-            if (ic != null) {
-                ic.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            }
-        } else {
-            if (Build.VERSION.SDK_INT >= 28) {
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (Build.VERSION.SDK_INT >= 30) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
                 getWindow().setAttributes(lp);
+                getWindow().setDecorFitsSystemWindows(false);
+                WindowInsetsController ic = getWindow().getInsetsController();
+                if (ic != null) {
+                    ic.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            } else {
+                if (Build.VERSION.SDK_INT >= 28) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                    getWindow().setAttributes(lp);
+                }
+                getWindow().getDecorView().setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
             }
-            getWindow().getDecorView().setSystemUiVisibility(
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    | View.SYSTEM_UI_FLAG_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
-        }
+        } catch (Throwable ignored) {}
     }
 
     @Override
@@ -229,7 +253,8 @@ public class MainActivity extends Activity {
         if (isFinishing() || isDestroyed()) return;
         web = makePage();
         int idx = field != null ? stage.indexOfChild(field) : stage.getChildCount();
-        stage.addView(web, idx >= 0 ? idx : stage.getChildCount(), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));   // over the video
+        stage.addView(web, idx >= 0 ? idx : stage.getChildCount(), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));   // over the video
+        fitWebView();
         player.page(web);
         if (mpvPlayer != null) mpvPlayer.page(web);
         web.loadUrl(PAGE);

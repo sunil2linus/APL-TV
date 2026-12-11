@@ -312,11 +312,19 @@ final class Player {
         ui.post(this::placeView);
     }
     private void placeView() {
-        if (view == null || web == null) return;
-        float k = web.getWidth() > 0 ? web.getWidth() / 1920f : act.getResources().getDisplayMetrics().widthPixels / 1920f;
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.round((float) lastRect[2] * k), Math.round((float) lastRect[3] * k));
-        p.leftMargin = Math.round((float) lastRect[0] * k);
-        p.topMargin = Math.round((float) lastRect[1] * k);
+        if (view == null) return;
+        boolean full = lastRect[0] <= 1 && lastRect[1] <= 1 && lastRect[2] >= 1919 && lastRect[3] >= 1079;
+        if (full) {
+            view.setLayoutParams(new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER));
+            return;
+        }
+        if (web == null) return;
+        float sx = web.getWidth() > 0 ? web.getWidth() / 1920f : act.getResources().getDisplayMetrics().widthPixels / 1920f;
+        float sy = web.getHeight() > 0 ? web.getHeight() / 1080f : act.getResources().getDisplayMetrics().heightPixels / 1080f;
+        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(Math.round((float) lastRect[2] * sx), Math.round((float) lastRect[3] * sy));
+        p.leftMargin = web.getLeft() + Math.round((float) lastRect[0] * sx);
+        p.topMargin = web.getTop() + Math.round((float) lastRect[1] * sy);
         view.setLayoutParams(p);
     }
     void method(String m) {

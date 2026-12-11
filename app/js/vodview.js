@@ -295,11 +295,18 @@
                 var sig = rowSig(d.rows);
                 if (sig === lastSig && strips.length) return;
                 lastSig = sig;
-                var z = zone, keep = where();
+                var z = zone, keep = where(), prevCount = Object.keys(keep).length;
                 draw(d);
                 zone = Math.min(z, strips.length - 1);
                 back(keep);
                 if (zone < 0 && !featured.length) zone = 0;
+                // Never leave Home stranded at the bottom Tools (VOD Diagnostics) row when content rows arrive
+                if (strips.length > 1 && strips[zone] && strips[zone]._title === "Tools" && prevCount <= 1) {
+                    zone = featured.length ? -1 : 0;
+                }
+                if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && featured.length) {
+                    zone = -1;
+                }
                 if (visible) paint();
             }, function (e) { TV.log(cfg.id + ": " + e.message); });
         }
@@ -578,6 +585,8 @@
             if (!homeCfgSub && TV.homeConfig && TV.homeConfig.onChange) {
                 homeCfgSub = true;
                 TV.homeConfig.onChange(function () {
+                    zone = -1;
+                    heroIndex = 0;
                     lastSig = "";
                     dirty = true;
                     if (visible) changed();
@@ -599,7 +608,7 @@
         return {
             changed: changed,
             probed: function () { dirty = true; settle(); gridSoon(); },
-            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (dirty || !strips.length) render(); paint(); },
+            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view") zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
             blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },

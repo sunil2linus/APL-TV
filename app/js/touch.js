@@ -202,32 +202,81 @@
 
     var touchStartX = 0;
     var touchStartY = 0;
+    var touchLastX = 0;
+    var touchLastY = 0;
+    var touchAxis = "";
     var touchTracking = false;
+    var touchDragged = false;
     var lastSwipeAt = 0;
+    var STEP_Y = 65;
+    var STEP_X = 85;
 
     document.addEventListener("touchstart", function (e) {
         if (!e.touches || e.touches.length !== 1) {
             touchTracking = false;
             return;
         }
-        touchStartX = e.touches[0].clientX;
-        touchStartY = e.touches[0].clientY;
+        touchStartX = touchLastX = e.touches[0].clientX;
+        touchStartY = touchLastY = e.touches[0].clientY;
+        touchAxis = "";
+        touchDragged = false;
         touchTracking = true;
     }, false);
 
+    document.addEventListener("touchmove", function (e) {
+        if (!touchTracking || !e.touches || e.touches.length !== 1) return;
+        var x = e.touches[0].clientX;
+        var y = e.touches[0].clientY;
+        if (!touchAxis) {
+            var tdx = x - touchStartX;
+            var tdy = y - touchStartY;
+            if (Math.abs(tdx) < 36 && Math.abs(tdy) < 36) return;
+            touchAxis = Math.abs(tdy) >= Math.abs(tdx) ? "y" : "x";
+            touchDragged = true;
+            lastSwipeAt = Date.now();
+            if (touchAxis === "y") ensureViewFocus();
+        }
+        if (e.cancelable) e.preventDefault();
+        if (touchAxis === "y") {
+            var dy = y - touchLastY;
+            while (Math.abs(dy) >= STEP_Y) {
+                // Natural mobile scroll: dragging finger UP scrolls DOWN; dragging finger DOWN scrolls UP
+                sendKey(dy < 0 ? K.DOWN : K.UP);
+                touchLastY += dy < 0 ? -STEP_Y : STEP_Y;
+                dy = y - touchLastY;
+                lastSwipeAt = Date.now();
+            }
+        } else if (touchAxis === "x") {
+            var dx = x - touchLastX;
+            while (Math.abs(dx) >= STEP_X) {
+                // Natural horizontal scroll: dragging finger LEFT moves RIGHT; dragging finger RIGHT moves LEFT
+                sendKey(dx < 0 ? K.RIGHT : K.LEFT);
+                touchLastX += dx < 0 ? -STEP_X : STEP_X;
+                dx = x - touchLastX;
+                lastSwipeAt = Date.now();
+            }
+        }
+    }, { passive: false });
+
     document.addEventListener("touchend", function (e) {
-        if (!touchTracking || !e.changedTouches || !e.changedTouches.length) return;
+        if (!touchTracking) return;
         touchTracking = false;
+        if (touchDragged) {
+            lastSwipeAt = Date.now();
+            return;
+        }
+        if (!e.changedTouches || !e.changedTouches.length) return;
         var dx = e.changedTouches[0].clientX - touchStartX;
         var dy = e.changedTouches[0].clientY - touchStartY;
         var ax = Math.abs(dx);
         var ay = Math.abs(dy);
-        if (ax > 50 && ax > ay) {
+        if (ax > 45 && ax > ay) {
             lastSwipeAt = Date.now();
-            sendKey(dx > 0 ? K.RIGHT : K.LEFT);
-        } else if (ay > 60 && ay > ax) {
+            sendKey(dx < 0 ? K.RIGHT : K.LEFT);
+        } else if (ay > 45 && ay > ax) {
             lastSwipeAt = Date.now();
-            sendKey(dy > 0 ? K.DOWN : K.UP);
+            ensureViewFocus();
+            sendKey(dy < 0 ? K.DOWN : K.UP);
         }
     }, false);
 
@@ -252,7 +301,12 @@
         }
         var menuEl = TV.$("menu");
         var alertEl = TV.$("alert");
-        if ((menuEl && menuEl.classList.contains("is-open")) || (alertEl && alertEl.classList.contains("is-open"))) {
+        if (menuEl && menuEl.classList.contains("is-open")) {
+            if (!closest(target, ".menu__panel")) sendKey(K.RETURN);
+            return;
+        }
+        if (alertEl && alertEl.classList.contains("is-open")) {
+            if (!closest(target, ".alert__box")) sendKey(K.RETURN);
             return;
         }
 
@@ -263,28 +317,15 @@
             return;
         }
 
-        // 3. Top bar tabs
+        // 3. Top bar tabs (direct tap switches tab immediately)
         var tab = closest(target, ".tab");
         if (tab && TV.shell && topScreen === TV.shell.screen) {
             var tabsEl = TV.$("tabs");
             if (tabsEl && tabsEl.contains(tab)) {
-                var allTabs = tabsEl.querySelectorAll(".tab");
-                var tabIdx = indexOf(allTabs, tab);
-                if (tabIdx >= 0) {
-                    if (TV.shell.focusOn() !== "tabs") TV.shell.toTabs();
-                    var curTab = -1;
-                    for (var t = 0; t < allTabs.length; t++) {
-                        if (allTabs[t].classList.contains("is-focused")) { curTab = t; break; }
-                    }
-                    if (curTab < 0) {
-                        for (var t2 = 0; t2 < allTabs.length; t2++) {
-                            if (allTabs[t2].classList.contains("is-current")) { curTab = t2; break; }
-                        }
-                    }
-                    if (curTab < 0) curTab = 0;
-                    var tDiff = tabIdx - curTab;
-                    for (var s = 0; s < Math.abs(tDiff); s++) sendKey(tDiff > 0 ? K.RIGHT : K.LEFT);
-                    sendOk();
+                var tabId = tab.getAttribute("data-tab-id");
+                if (tabId && TV.shell.go) {
+                    if (TV.sound && TV.sound.select) TV.sound.select();
+                    TV.shell.go(tabId, true);
                 }
                 return;
             }
@@ -292,11 +333,22 @@
 
         var scope = activeRoot();
 
-        // 4. Settings rows (.srow / .setting)
+        // 4. Settings rows (.srow / .setting) and channel rows (.crow / .lrow)
         var srow = closest(target, ".srow, .setting");
         if (srow && scope.contains(srow)) {
             ensureViewFocus();
             stepToInList(scope.querySelectorAll(".srow, .setting"), srow, K.UP, K.DOWN);
+            sendOk();
+            return;
+        }
+        var crowRow = closest(target, ".crow, .lrow");
+        if (crowRow && scope.contains(crowRow)) {
+            ensureViewFocus();
+            stepGridOrRect(scope, crowRow);
+            sendOk();
+            return;
+        }
+        if (closest(target, ".wdiag")) {
             sendOk();
             return;
         }

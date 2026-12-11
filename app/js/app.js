@@ -42,6 +42,7 @@
         nav.innerHTML = "";
         tabEls = TABS.map(function (t) {
             var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : esc(t.label));
+            e.setAttribute("data-tab-id", t.id);
             nav.appendChild(e);
             return e;
         });
