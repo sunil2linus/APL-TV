@@ -83,7 +83,7 @@
                         var items = [{
                             label: T("From Your Phone"),
                             icon: "phone",
-                            run: function () { push(phonePage()); }
+                            run: function () { push(phonePage(null, "debrid")); }
                         }, {
                             label: T("With the Remote"),
                             icon: "keyboard",
@@ -247,7 +247,7 @@
                 if (src === "setup") return;
                 // typed with the remote here, or on the phone (the key alone: the playlist fields stay empty)
                 TV.menu(T("TMDB Key"), [{ label: T("With the Remote"), icon: "keyboard", run: function () { remote(row); } },
-                                        { label: T("From Your Phone"), icon: "phone", run: function () { push(phonePage()); } }]);
+                                        { label: T("From Your Phone"), icon: "phone", run: function () { push(phonePage(null, "tmdb")); } }]);
             } });
         function remote(row) {
                 edit(row, { value: TV.load("tmdbKey", ""), onDone: function (v) {
@@ -1047,9 +1047,10 @@
     }
 
     /* ---------- from the phone (QR code) ---------- */
-    /* addonFor: a Stremio source's id, to paste an addon's link (in the phone page's M3U field) instead of a playlist */
-    function phonePage(addonFor) {
-        return { title: addonFor ? T("Paste an Addon's Link") : T("From Your Phone"), custom: function () { drawPhone(addonFor); }, onLeave: stopPhone, rows: [] };
+    /* addonFor: a Stremio source's id; keyMode: "debrid" or "tmdb" for a dedicated key-entry screen on the phone */
+    function phonePage(addonFor, keyMode) {
+        var title = addonFor ? T("Paste an Addon's Link") : keyMode === "debrid" ? "Debrid API Keys (Phone)" : keyMode === "tmdb" ? "TMDB Key (Phone)" : T("From Your Phone");
+        return { title: title, custom: function () { drawPhone(addonFor, keyMode); }, onLeave: stopPhone, rows: [] };
     }
     /* A TMDB key from the phone: checked with TMDB, then kept like one typed in Settings (not over APL Launcher Setup's) */
     function takeTmdbKey(v) {
@@ -1090,36 +1091,40 @@
         verifyAndSave("rd", "Real-Debrid", rdKey);
         verifyAndSave("tb", "TorBox", tbKey);
     }
-    function drawPhone(addonFor) {
+    function drawPhone(addonFor, keyMode) {
         root.innerHTML = "";
         var qr = el("div", "qr");
         var box = el("div", "qr__box", "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;color:#888;font-size:24px'>" + esc(T("Starting…")) + "</div>");
         var url = el("div", "qr__url"), pin = el("div", "qr__pin"), state = el("div", "qr__state");
         qr.appendChild(box); qr.appendChild(url); qr.appendChild(pin); qr.appendChild(state);
         var steps = el("div", "steps");
+        var step3 = addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
+            : keyMode === "debrid" ? "Paste your Real-Debrid and/or TorBox API key, then tap Send to the screen."
+            : keyMode === "tmdb" ? "Paste your TMDB API key, then tap Send to the screen."
+            : T("Type or paste your Xtream details, your M3U link, or your Jellyfin, Emby or Plex server, then tap Send to the screen.");
         steps.innerHTML =
             "<div class='step'><b>1</b><span>" + esc(T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(T("Open the camera and point it at the code. Tap the link that appears.")) + "</span></div>" +
-            "<div class='step'><b>3</b><span>" + esc(addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
-                : T("Type or paste your Xtream details, your M3U link, or your Jellyfin, Emby or Plex server, then tap Send to the screen.")) + "</span></div>";
-        var back = el("div", "btn", esc(addonFor ? T("Back") : T("Use the Remote Instead")));
+            "<div class='step'><b>3</b><span>" + esc(step3) + "</span></div>";
+        var back = el("div", "btn", esc((addonFor || keyMode) ? T("Back") : T("Use the Remote Instead")));
         steps.appendChild(back);
         root.appendChild(qr); root.appendChild(steps);
-        nav = new TV.Nav({ onSelect: function () { stopPhone(); if (addonFor) pop(); else replaceTop(formPage({ type: "xtream" })); } });
+        nav = new TV.Nav({ onSelect: function () { stopPhone(); if (addonFor || keyMode) pop(); else replaceTop(formPage({ type: "xtream" })); } });
         nav.setTiles([back]);
         if (TV.shell.focusOn() !== "view") nav.blur();
         TV.helper.session().then(function (s) {
-            var link = s.urls && s.urls[0];
-            if (!link) throw new Error(T("The screen is not on a network."));
+            var baseLink = s.urls && s.urls[0];
+            if (!baseLink) throw new Error(T("The screen is not on a network."));
+            var link = keyMode ? baseLink + (baseLink.indexOf("?") >= 0 ? "&" : "?") + "mode=" + encodeURIComponent(keyMode) : baseLink;
             box.innerHTML = "";
             box.appendChild(TV.qr.canvas(link, 400));
-            url.textContent = link.replace(/\?.*$/, "");
+            url.textContent = baseLink.replace(/\?.*$/, "");
             pin.textContent = T("Code: {code}", { code: s.token });
             state.innerHTML = "<i></i>" + esc(T("Waiting for your phone…"));
             clearInterval(pollTimer);
             pollTimer = setInterval(function () {
                 TV.helper.pending(s.token).then(function (r) {
-                    if (r.expired) { stopPhone(); drawPhone(); return; }
+                    if (r.expired) { stopPhone(); drawPhone(addonFor, keyMode); return; }
                     if (!r.items || !r.items.length) return;
                     stopPhone();
                     var it = r.items[r.items.length - 1];

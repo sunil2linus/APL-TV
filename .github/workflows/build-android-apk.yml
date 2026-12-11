@@ -8,6 +8,7 @@ on:
     branches: [aura-tv]
     paths:
       - "android/**"
+      - "app/service/service.js"
       - "tools/make-android.py"
       - ".github/workflows/build-android-apk.yml"
 
