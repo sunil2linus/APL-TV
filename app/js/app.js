@@ -52,6 +52,7 @@
             e.classList.toggle("is-focused", focusOn === "tabs" && i === tabIndex);
             e.classList.toggle("is-current", TABS[i].id === current);
         });
+        if (TV.mobile && TV.mobile.sync) TV.mobile.sync();
     }
     function viewOf(id) { return TV.views[id]; }
     function rootTab() {
@@ -144,6 +145,7 @@
 
     TV.shell = {
         screen: screen, go: go, toTabs: toTabs, toView: toView,
+        tabs: function () { return TABS.slice(); },
         focusOn: function () { return focusOn; },
         current: function () { return current; },
         retab: function () { if (tabEls.length) retab(); },

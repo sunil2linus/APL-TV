@@ -358,6 +358,102 @@ body.is-touch .wfocus .wfocus__plot { height: 108px !important; }
 .row__strip { will-change: transform; }
 .card, .ep, .pcard { contain: layout style; }
 
+/* ---------- 11. Aura TV Mobile Adaptive Layout (Landscape + Portrait) ---------- */
+html.is-mobile, body.is-mobile { width: 100%; height: 100%; cursor: default; }
+body.is-mobile #av,
+body.is-mobile .home,
+body.is-mobile .wgrid,
+body.is-mobile .wdiag,
+body.is-mobile .wfocus { width: 100% !important; }
+body.is-mobile .wgrid,
+body.is-mobile .wdiag { height: 100% !important; }
+body.is-mobile .wgrid__info { width: auto !important; right: 96px; }
+body.is-mobile .detail__in,
+body.is-mobile .person__in,
+body.is-mobile .match__scroll { width: 100%; }
+
+/* Portrait navigation chrome (hidden on TV and landscape) */
+.mtop, .mbot, .mdrawer, .mdrawer__scrim { display: none; }
+body.is-portrait .top { display: none !important; }
+body.is-portrait .mtop {
+    position: fixed; top: 0; left: 0; right: 0; height: 126px; z-index: 30;
+    padding: 20px 32px 0; display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(180deg, rgba(6,7,11,0.96) 0%, rgba(6,7,11,0.78) 72%, rgba(6,7,11,0) 100%);
+    pointer-events: auto;
+}
+body.is-portrait .mtop__btn {
+    width: 78px; height: 78px; border-radius: 39px; display: flex; align-items: center; justify-content: center;
+    background: rgba(255,255,255,0.14); color: #fff; flex: none;
+}
+body.is-portrait .mtop__title {
+    font-size: 36px; font-weight: 700; letter-spacing: -0.5px; color: #fff;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 20px;
+}
+body.is-portrait .mbot {
+    position: fixed; left: 0; right: 0; bottom: 0; height: 148px; z-index: 30;
+    padding: 12px 16px 24px; display: flex; align-items: center; justify-content: space-around; gap: 8px;
+    background: rgba(14,16,24,0.96); border-top: 1px solid rgba(255,255,255,0.12);
+    pointer-events: auto;
+}
+body.is-portrait .mbot__item {
+    flex: 1; height: 108px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    color: rgba(255,255,255,0.58); font-size: 24px; font-weight: 600; border-radius: 22px;
+}
+body.is-portrait .mbot__item.is-current { color: #fff; background: rgba(255,255,255,0.14); }
+body.is-portrait .mdrawer__scrim {
+    display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 40;
+    background: rgba(0,0,0,0.62); opacity: 0; pointer-events: none; transition: opacity 220ms ease;
+}
+body.is-portrait .mdrawer__scrim.is-open { opacity: 1; pointer-events: auto; }
+body.is-portrait .mdrawer {
+    position: fixed; top: 0; bottom: 0; left: 0; width: 680px; max-width: 82%; z-index: 41;
+    background: rgba(16,19,28,0.98); border-right: 1px solid rgba(255,255,255,0.12);
+    padding: 52px 32px 48px; transform: translate3d(-102%, 0, 0); transition: transform 240ms var(--ease);
+    display: flex; flex-direction: column; gap: 10px; overflow-y: auto; pointer-events: auto;
+}
+body.is-portrait .mdrawer.is-open { transform: translate3d(0, 0, 0); }
+body.is-portrait .mdrawer__head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 16px 26px; border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 12px;
+}
+body.is-portrait .mdrawer__brand { font-size: 44px; font-weight: 800; letter-spacing: -1px; color: #fff; }
+body.is-portrait .mdrawer__brand span { color: #0a84ff; }
+body.is-portrait .mdrawer__item {
+    display: flex; align-items: center; gap: 22px; height: 96px; padding: 0 28px; border-radius: 24px;
+    font-size: 32px; font-weight: 600; color: rgba(255,255,255,0.82); flex: none;
+}
+body.is-portrait .mdrawer__item.is-current { background: rgba(255,255,255,0.16); color: #fff; }
+body.is-portrait.is-fullscreen .mtop,
+body.is-portrait.is-fullscreen .mbot,
+body.is-portrait.is-fullscreen .mdrawer,
+body.is-portrait.is-fullscreen .mdrawer__scrim { display: none !important; }
+
+/* Portrait view reflows */
+body.is-portrait .views { bottom: 148px; }
+body.is-portrait .hero { height: 760px; padding: 156px 44px 0 44px; }
+body.is-portrait .hero__title { font-size: 64px; max-width: 100%; }
+body.is-portrait .hero__desc { width: 100%; font-size: 27px; }
+body.is-portrait .hero__btns { flex-wrap: wrap; gap: 16px; }
+body.is-portrait .row { padding-left: 44px; }
+body.is-portrait .wfocus { top: 126px !important; left: 0 !important; right: 0 !important; padding: 14px 44px 0 44px !important; height: 256px !important; }
+body.is-portrait .detail__hero { padding: 120px 44px 36px; }
+body.is-portrait .detail__title { font-size: 60px; max-width: 100%; }
+body.is-portrait .detail__desc { width: 100%; max-width: 100%; }
+body.is-portrait .detail__btns { flex-wrap: wrap; gap: 16px; }
+body.is-portrait .detail__row { padding-left: 44px; }
+body.is-portrait .settings__head { left: 44px; right: 44px; top: 138px; }
+body.is-portrait .settings__list { left: 44px; right: 44px; width: auto; top: 268px; bottom: 16px; }
+body.is-portrait .settings__aside { display: none; }
+body.is-portrait .search__head { left: 44px; right: 44px; top: 138px; }
+body.is-portrait .search__results { left: 44px; right: 44px; top: 276px; }
+body.is-portrait .vod__chips { top: 138px; }
+body.is-portrait .vod__chipstrip { left: 44px; }
+body.is-portrait .vod__grid { left: 44px; right: 44px; top: 226px; bottom: 0; }
+body.is-portrait .lv__hero { left: 44px; right: 44px; width: auto; top: 156px; }
+body.is-portrait .lv__desc { width: 100%; }
+body.is-portrait .lv__chipstrip, body.is-portrait .lv__cardin, body.is-portrait .lv__next { left: 44px; right: 44px; }
+body.is-portrait .menu__panel, body.is-portrait .alert__box { width: 90%; max-width: 920px; }
+
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }
 .no-gap .tabs > * + * { margin-left: 4px; }
@@ -533,5 +629,11 @@ body.is-touch .wfocus .wfocus__plot { height: 108px !important; }
 .no-gap .age > .dot { margin-left: calc(14px + 6px); }
 .no-gap .pv__subline > * + * { margin-left: 14px; }
 .no-gap .pv__subline > .dot { margin-left: calc(14px + 14px); }
+.no-gap body.is-portrait .mbot > * + * { margin-left: 8px; }
+.no-gap body.is-portrait .mbot > .dot { margin-left: calc(14px + 8px); }
+.no-gap body.is-portrait .mbot__item > * + * { margin-top: 6px; }
+.no-gap body.is-portrait .mdrawer > * + * { margin-top: 10px; }
+.no-gap body.is-portrait .mdrawer__item > * + * { margin-left: 22px; }
+.no-gap body.is-portrait .mdrawer__item > .dot { margin-left: calc(14px + 22px); }
 .no-gap .sfav__count, .no-gap .pv__end, .no-gap .osd__liveicons { margin-left: auto !important; }
 /* ---- end of the generated spacing ---- */

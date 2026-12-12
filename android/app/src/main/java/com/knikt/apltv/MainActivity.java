@@ -2,8 +2,12 @@ package com.knikt.apltv;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.UiModeManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
@@ -40,6 +44,7 @@ public class MainActivity extends Activity {
     private final java.util.List<String[]> pendingProps = new java.util.concurrent.CopyOnWriteArrayList<>();
     private Helper helper;
     private volatile boolean editing = false;
+    private volatile String displayMode = "auto";
     // What APL TV was opened for (APL Launcher's Top Shelf: resume=<title>, channel=<channel>…), read once by the page
     private volatile String request = "";
 
@@ -85,6 +90,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
+        displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
+        if (!isMobileMode()) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        }
         takeRequest(getIntent());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         FrameLayout root = new FrameLayout(this);
@@ -126,10 +135,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    private boolean isTvDevice() {
+        try {
+            UiModeManager umm = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+            if (umm != null && umm.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) return true;
+        } catch (Throwable ignored) {}
+        try {
+            PackageManager pm = getPackageManager();
+            if (pm != null && (pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                    || pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION))) return true;
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    private boolean isMobileMode() {
+        if ("mobile".equals(displayMode)) return true;
+        if ("tv".equals(displayMode)) return false;
+        return !isTvDevice();
+    }
+
+    private void notifyViewport(int sw, int sh) {
+        if (web == null || sw <= 0 || sh <= 0) return;
+        final boolean mob = isMobileMode();
+        final String js = "window.__aplViewport&&__aplViewport(" + sw + "," + sh + "," + mob + ")";
+        web.evaluateJavascript(js, null);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyFullscreen();
+        if (stage != null) stage.post(this::fitWebView);
+    }
+
     private void fitWebView() {
         if (stage == null || web == null) return;
         int sw = stage.getWidth(), sh = stage.getHeight();
         if (sw <= 0 || sh <= 0) return;
+        if (isMobileMode()) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
+            if (lp == null || lp.width != FrameLayout.LayoutParams.MATCH_PARENT || lp.height != FrameLayout.LayoutParams.MATCH_PARENT) {
+                web.setLayoutParams(new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+            }
+            notifyViewport(sw, sh);
+            return;
+        }
         int tw = sw, th = sh;
         if (sw * 9 > sh * 16 + 16) {
             tw = Math.round(sh * 16f / 9f);
@@ -137,8 +188,10 @@ public class MainActivity extends Activity {
             th = Math.round(sw * 9f / 16f);
         }
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) web.getLayoutParams();
-        if (lp != null && lp.width == tw && lp.height == th && lp.gravity == Gravity.CENTER) return;
-        web.setLayoutParams(new FrameLayout.LayoutParams(tw, th, Gravity.CENTER));
+        if (lp == null || lp.width != tw || lp.height != th || lp.gravity != Gravity.CENTER) {
+            web.setLayoutParams(new FrameLayout.LayoutParams(tw, th, Gravity.CENTER));
+        }
+        notifyViewport(1920, 1080);
     }
 
     @SuppressWarnings("deprecation")
@@ -227,6 +280,10 @@ public class MainActivity extends Activity {
             @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail d) {
                 pageGone(view, d != null && d.didCrash());
                 return true;
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                if (stage != null) stage.post(MainActivity.this::fitWebView);
             }
         });
         web.setWebChromeClient(new WebChromeClient());
@@ -582,6 +639,36 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> { WebView w = web; if (w != null) w.evaluateJavascript(js, null); });
         }
         /* Aura TV: direct on-device Real-Debrid / TorBox & torrent scrapers */
+        @JavascriptInterface public boolean isTv() { return isTvDevice(); }
+        @JavascriptInterface public boolean isMobile() { return isMobileMode(); }
+        @JavascriptInterface public String viewportInfo() {
+            int sw = stage != null ? stage.getWidth() : getResources().getDisplayMetrics().widthPixels;
+            int sh = stage != null ? stage.getHeight() : getResources().getDisplayMetrics().heightPixels;
+            return "{\"w\":" + sw + ",\"h\":" + sh + ",\"mobile\":" + isMobileMode() + ",\"tv\":" + isTvDevice() + "}";
+        }
+        @JavascriptInterface public void setDisplayMode(String mode) {
+            String norm = "tv".equals(mode) || "mobile".equals(mode) ? mode : "auto";
+            displayMode = norm;
+            getSharedPreferences("aura_ui", Context.MODE_PRIVATE).edit().putString("display_mode", norm).apply();
+            runOnUiThread(() -> {
+                if (!isMobileMode()) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                } else {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
+                fitWebView();
+            });
+        }
+        @JavascriptInterface public void setOrientation(String mode) {
+            if (!isMobileMode()) return;
+            runOnUiThread(() -> {
+                if ("landscape".equals(mode)) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                } else {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                }
+            });
+        }
         @JavascriptInterface public String debridStatus() { return Debrid.statusJson(MainActivity.this); }
         @JavascriptInterface public void setDebridKeys(String rdKey, String tbKey) { Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
         @JavascriptInterface public void setScrapersEnabled(boolean on) { Debrid.setScrapersEnabled(MainActivity.this, on); }

@@ -674,4 +674,200 @@
             sendOk();
         }
     }, false);
+
+    /* ---------- Adaptive Mobile Viewport & Portrait Chrome (Bottom Bar + Side Drawer) ---------- */
+    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null;
+    var drawerOpen = false;
+    var ICON_MENU = "<svg viewBox='0 0 24 24' width='34' height='34' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='4' y1='6' x2='20' y2='6'/><line x1='4' y1='12' x2='20' y2='12'/><line x1='4' y1='18' x2='20' y2='18'/></svg>";
+    var ICON_CLOSE = "<svg viewBox='0 0 24 24' width='32' height='32' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='6' y1='6' x2='18' y2='18'/><line x1='18' y1='6' x2='6' y2='18'/></svg>";
+    var ICON_HOME = "<svg viewBox='0 0 24 24' width='30' height='30' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 10.5L12 3l9 7.5'/><path d='M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5'/></svg>";
+    var ICON_LIVE = "<svg viewBox='0 0 24 24' width='30' height='30' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><rect x='2' y='6' width='20' height='14' rx='2.5'/><path d='M8 3l4 3 4-3'/></svg>";
+    var ICON_FILM = "<svg viewBox='0 0 24 24' width='30' height='30' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='16' rx='2'/><line x1='7' y1='4' x2='7' y2='20'/><line x1='17' y1='4' x2='17' y2='20'/></svg>";
+    var ICON_SERIES = "<svg viewBox='0 0 24 24' width='30' height='30' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><rect x='4' y='5' width='16' height='11' rx='2'/><path d='M8 20h8'/><path d='M12 16v4'/></svg>";
+    var BOT_PRIMARY = [
+        { id: "home", label: "Home", icon: ICON_HOME },
+        { id: "live", label: "Live TV", icon: ICON_LIVE },
+        { id: "movies", label: "Movies", icon: ICON_FILM },
+        { id: "series", label: "Series", icon: ICON_SERIES }
+    ];
+
+    var drawerNav = {
+        key: function (code) { if (TV.isBack && TV.isBack(code)) closeDrawer(); },
+        ok: function () { closeDrawer(); }
+    };
+    function openDrawer() {
+        if (drawerOpen || !mDrawer) return;
+        drawerOpen = true;
+        syncMobileNav();
+        mDrawer.classList.add("is-open");
+        if (mScrim) mScrim.classList.add("is-open");
+        if (TV.pushNav) TV.pushNav(drawerNav);
+    }
+    function closeDrawer() {
+        if (!drawerOpen) return;
+        drawerOpen = false;
+        if (mDrawer) mDrawer.classList.remove("is-open");
+        if (mScrim) mScrim.classList.remove("is-open");
+        if (TV.popNav) TV.popNav(drawerNav);
+    }
+
+    function ensureMobileChrome() {
+        if (mTop || !document.body) return;
+        mTop = document.createElement("div");
+        mTop.className = "mtop";
+        var menuBtn = document.createElement("div");
+        menuBtn.className = "mtop__btn";
+        menuBtn.innerHTML = ICON_MENU;
+        menuBtn.addEventListener("click", function (ev) { ev.stopPropagation(); if (drawerOpen) closeDrawer(); else openDrawer(); });
+        mTitle = document.createElement("div");
+        mTitle.className = "mtop__title";
+        mTitle.textContent = "Aura TV";
+        var searchBtn = document.createElement("div");
+        searchBtn.className = "mtop__btn";
+        searchBtn.innerHTML = (TV.icon && TV.icon("search", 32)) || "Q";
+        searchBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            closeDrawer();
+            if (TV.shell && TV.shell.go) TV.shell.go("search", true);
+        });
+        mTop.appendChild(menuBtn);
+        mTop.appendChild(mTitle);
+        mTop.appendChild(searchBtn);
+
+        mBot = document.createElement("nav");
+        mBot.className = "mbot";
+        BOT_PRIMARY.forEach(function (item) {
+            var b = document.createElement("div");
+            b.className = "mbot__item";
+            b.setAttribute("data-tab-id", item.id);
+            b.innerHTML = item.icon + "<span>" + item.label + "</span>";
+            b.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                closeDrawer();
+                if (TV.shell && TV.shell.go) TV.shell.go(item.id, true);
+            });
+            mBot.appendChild(b);
+        });
+
+        mScrim = document.createElement("div");
+        mScrim.className = "mdrawer__scrim";
+        mScrim.addEventListener("click", function (ev) { ev.stopPropagation(); closeDrawer(); });
+
+        mDrawer = document.createElement("aside");
+        mDrawer.className = "mdrawer";
+        mDrawer.addEventListener("click", function (ev) { ev.stopPropagation(); });
+
+        document.body.appendChild(mTop);
+        document.body.appendChild(mBot);
+        document.body.appendChild(mScrim);
+        document.body.appendChild(mDrawer);
+    }
+
+    function syncMobileNav() {
+        if (!mTop) return;
+        var cur = TV.shell && TV.shell.current ? TV.shell.current() : "home";
+        var tabs = TV.shell && TV.shell.tabs ? TV.shell.tabs() : [];
+        var curLabel = "Aura TV";
+        for (var i = 0; i < tabs.length; i++) {
+            if (tabs[i].id === cur) { curLabel = tabs[i].label || "Aura TV"; break; }
+        }
+        if (mTitle) mTitle.textContent = cur === "home" ? "Aura TV" : curLabel;
+        if (mBot) {
+            var items = mBot.querySelectorAll(".mbot__item");
+            for (var j = 0; j < items.length; j++) {
+                items[j].classList.toggle("is-current", items[j].getAttribute("data-tab-id") === cur);
+            }
+        }
+        if (mDrawer && tabs.length) {
+            mDrawer.innerHTML = "";
+            var head = document.createElement("div");
+            head.className = "mdrawer__head";
+            head.innerHTML = "<div class='mdrawer__brand'>Aura <span>TV</span></div>";
+            var closeBtn = document.createElement("div");
+            closeBtn.className = "mtop__btn";
+            closeBtn.innerHTML = ICON_CLOSE;
+            closeBtn.addEventListener("click", function (ev) { ev.stopPropagation(); closeDrawer(); });
+            head.appendChild(closeBtn);
+            mDrawer.appendChild(head);
+            tabs.forEach(function (t) {
+                var row = document.createElement("div");
+                row.className = "mdrawer__item" + (t.id === cur ? " is-current" : "");
+                var ic = t.icon && TV.icon ? TV.icon(t.icon, 32) : (t.id === "home" ? ICON_HOME : t.id === "live" ? ICON_LIVE : t.id === "movies" ? ICON_FILM : t.id === "series" ? ICON_SERIES : "");
+                row.innerHTML = (ic ? "<span>" + ic + "</span>" : "") + "<span>" + (TV.esc ? TV.esc(t.label || t.id) : (t.label || t.id)) + "</span>";
+                row.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    closeDrawer();
+                    if (TV.shell && TV.shell.go) TV.shell.go(t.id, true);
+                });
+                mDrawer.appendChild(row);
+            });
+        }
+    }
+
+    function applyViewport(sw, sh, mobile) {
+        var html = document.documentElement, body = document.body;
+        if (!html || !body) return;
+        var isMob = !!mobile;
+        var isPort = isMob && sh > sw;
+        html.classList.toggle("is-mobile", isMob);
+        body.classList.toggle("is-mobile", isMob);
+        html.classList.toggle("is-portrait", isPort);
+        body.classList.toggle("is-portrait", isPort);
+        if (isMob) body.classList.add("is-touch");
+        var meta = document.querySelector("meta[name='viewport']");
+        var w = 1920, h = 1080;
+        if (isMob && sw > 0 && sh > 0) {
+            if (isPort) {
+                w = 1080;
+                h = Math.max(1280, Math.round(1080 * sh / sw));
+            } else {
+                w = Math.max(1280, Math.round(1080 * sw / sh));
+                h = 1080;
+            }
+        }
+        if (meta) {
+            var content = "width=" + w + ", height=" + h + ", user-scalable=no";
+            if (meta.getAttribute("content") !== content) meta.setAttribute("content", content);
+        }
+        if (isMob) {
+            ensureMobileChrome();
+            syncMobileNav();
+        } else if (drawerOpen) {
+            closeDrawer();
+        }
+    }
+
+    // Left-edge swipe right in portrait opens the collapsible side drawer
+    var edgeStartX = -1, edgeStartY = -1;
+    document.addEventListener("touchstart", function (ev) {
+        if (!document.body || !document.body.classList.contains("is-portrait") || document.body.classList.contains("is-fullscreen") || drawerOpen) {
+            edgeStartX = -1;
+            return;
+        }
+        if (ev.touches && ev.touches.length === 1 && ev.touches[0].clientX <= 48) {
+            edgeStartX = ev.touches[0].clientX;
+            edgeStartY = ev.touches[0].clientY;
+        } else {
+            edgeStartX = -1;
+        }
+    }, { passive: true });
+    document.addEventListener("touchmove", function (ev) {
+        if (edgeStartX < 0 || !ev.touches || ev.touches.length !== 1) return;
+        var dx = ev.touches[0].clientX - edgeStartX;
+        var dy = Math.abs(ev.touches[0].clientY - edgeStartY);
+        if (dx > 64 && dx > dy * 1.4) {
+            edgeStartX = -1;
+            openDrawer();
+        }
+    }, { passive: true });
+
+    global.__aplViewport = applyViewport;
+    TV.mobile = { sync: syncMobileNav, openDrawer: openDrawer, closeDrawer: closeDrawer, applyViewport: applyViewport };
+
+    try {
+        if (global.APLAndroid && global.APLAndroid.viewportInfo) {
+            var vp = JSON.parse(global.APLAndroid.viewportInfo() || "{}");
+            if (vp && vp.w > 0 && vp.h > 0) applyViewport(vp.w, vp.h, !!vp.mobile);
+        }
+    } catch (e) {}
 })(window);

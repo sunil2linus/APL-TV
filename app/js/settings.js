@@ -210,6 +210,26 @@
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
             run: function () { choose(T("Sound Delay (AV Sync)"), "audioDelay", delaySteps().map(function (n) { return [n, delayLabel(n)]; })); } });
         rows.push({ section: T("Display") });
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setDisplayMode) {
+            var detTv = false;
+            try { detTv = !!(global.APLAndroid.isTv && global.APLAndroid.isTv()); } catch (e) {}
+            var dm = TV.pref("displayMode") || "auto";
+            rows.push({
+                label: "Display Mode",
+                acc: "chevron",
+                value: dm === "tv" ? "TV (16:9)" : dm === "mobile" ? "Mobile (Adaptive)" : T("Automatic") + " · " + (detTv ? "TV" : "Mobile"),
+                desc: "Automatic uses 16:9 layout on TVs/projectors and full-screen adaptive layout (portrait + landscape) on phones and tablets.",
+                run: function () {
+                    choose("Display Mode", "displayMode", [
+                        ["auto", T("Automatic") + " (" + (detTv ? "TV" : "Mobile") + ")"],
+                        ["mobile", "Mobile (Adaptive Full-Screen)"],
+                        ["tv", "TV (Fixed 16:9)"]
+                    ], function () {
+                        try { global.APLAndroid.setDisplayMode(TV.pref("displayMode") || "auto"); } catch (e) {}
+                    });
+                }
+            });
+        }
         // js/core.js TV.SMALL: Automatic follows the memory of the device; a change restarts APL TV
         var LIGHT = [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]], ram = TV.RAM_MB ? (TV.RAM_MB / 1024).toFixed(1).replace(".", TV.lang === "en" ? "." : ",") + " " + T("GB") : "";
         if (TV.ANDROID) rows.push({ label: T("Light Mode"), acc: "chevron",
