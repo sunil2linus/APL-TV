@@ -153,8 +153,9 @@
         // Samsung's player says one failure two or three times (an error, then the prepare failing): one try (#27: the five
         // tries were used up in 8 s)
         if (retrying === c || c.failed) return;               // and once given up, the rest of its errors are not said again
-        // another address is waiting for this video (a replay's other format): given up at once, the other one is tried
-        if (c.opts && c.opts.quickFail) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
+        // another address is waiting for this video: only fail fast before playback actually starts;
+        // once playing, reconnect the current stream instead of jumping to a different link
+        if (c.opts && c.opts.quickFail && !started) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
         var held = refusedConn(why) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
         if (attempts >= list.length) { TV.log("giving up after " + attempts + " reconnections (" + why + ")"); fail(held ? "held " + why : why); return; }
         if (held && !c.heldSaid) {
@@ -307,7 +308,7 @@
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
         watchStall();
         watchdog = setTimeout(function () {
-            if (cur && cur.token === my && !started) {
+            if (cur && cur.token === my && !started && !userPaused) {
                 TV.log("start timeout");
                 if (!opts.live) probeLink(url, opts);
                 if (again || opts.live) reconnect("start timeout"); else emit("onError", "timeout");
@@ -349,6 +350,7 @@
                     if (TV.DEV && Math.floor(ms / 5000) !== Math.floor(lastTime / 5000)) TV.log("playing " + (ms / 1000).toFixed(1) + " s, " + av.getState());
                     if (!started) {
                         started = true; goodSince = Date.now();
+                        clearTimeout(watchdog);
                         // fork: if ExoPlayer/AVPlay ignored the pre-play seekTo (e.g. track switch or MKV/HLS start at 0), seek once playback begins
                         if (startMs > 5000 && !startSeekRetried && ms < startMs - 5000) {
                             startSeekRetried = true;

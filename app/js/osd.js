@@ -1025,7 +1025,7 @@
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
-        var usingAlt = null;
+        var usingAlt = null, playedFrames = 0;
         var popts = {
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length),
@@ -1036,17 +1036,21 @@
             // the picture moves: no spinner and no error left over it (a slow start had shown "timeout" first)
             onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); tell("start");
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; } },
-            onTime: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); },
+            onTime: function () {
+                stateBox.classList.remove("is-on"); errBox.classList.remove("is-on");
+                if (++playedFrames >= 3) popts.quickFail = false;
+            },
             onSubtitle: function (s) { if (subsOn && !ext) showSub(s); },
             onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext")) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
             onError: function (e) {
                 stateBox.classList.remove("is-on");
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
-                // another address for the same video (a replay's other format): tried now
-                if (o.alts && o.alts.length && vod === o) {
+                // Only fall back to an alternate link if the current link failed before playing stably
+                if (playedFrames < 3 && o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
                     usingAlt = a;
+                    playedFrames = 0;
                     if (!o.alts.length) popts.quickFail = false;
                     if (o.onAlt) o.onAlt(a);
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
