@@ -471,12 +471,13 @@
     }
     TV.card = {
         poster: function (item) {
+            var displayName = (!item.virtual && item.name) ? item.name : (item.title || item.name);
             var c = el("div", "card card--poster"), art = el("div", "card__art");
-            art.appendChild(el("div", "card__fallback", esc(item.title || item.name)));
+            art.appendChild(el("div", "card__fallback", esc(displayName)));
             var rate = el("div", "card__rate");
             art.appendChild(rate);
             c.appendChild(art);
-            c.appendChild(el("div", "card__cap", esc(item.title || item.name)));
+            c.appendChild(el("div", "card__cap", esc(displayName)));
             var sub = el("div", "card__sub", item.year ? String(item.year) : "");
             c.appendChild(sub);
             var r = TV.data.resumeOf(item.id);

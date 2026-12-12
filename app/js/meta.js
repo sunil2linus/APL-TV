@@ -53,9 +53,37 @@
         return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids").then(function (j) { return (j && j.imdb_id) || ""; }, function () { return ""; });
     }
 
+    /* Infer expected original language from the IPTV title (e.g. "Bigg Boss (Telugu)") and its IPTV category/channel
+       (e.g. "Star MAA" -> te, "Star Vijay" -> ta, "Colors" -> hi, "Asianet" -> ml, "Colors Kannada" -> kn).
+       Prevents ambiguous multi-language shows (like Bigg Boss) from matching the wrong language's TMDB entry. */
+    var LANG_HINTS = [
+        ["te", "Telugu", /\b(telugu|tollywood|star\s*maa|maa\s*tv|zee\s*telugu|etv\s*(?:telugu|win|plus)?|gemini\s*tv|aha\s*telugu)\b|\(\s*tel(?:ugu)?\s*\)/i],
+        ["ta", "Tamil", /\b(tamil|kollywood|star\s*vijay|vijay\s*tv|sun\s*tv|zee\s*tamil|colors\s*tamil|kalaignar|jaya\s*tv)\b|\(\s*tam(?:il)?\s*\)/i],
+        ["ml", "Malayalam", /\b(malayalam|mollywood|asianet|mazhavil|manorama|surya\s*tv|flowers\s*tv|zee\s*keralam|amrita\s*tv)\b|\(\s*mal(?:ayalam)?\s*\)/i],
+        ["kn", "Kannada", /\b(kannada|sandalwood|colors\s*kannada|zee\s*kannada|udaya\s*tv|star\s*suvarna|suvarna)\b|\(\s*kan(?:nada)?\s*\)/i],
+        ["hi", "Hindi", /\b(hindi|bollywood|star\s*plus|colors\s*tv|sony\s*(?:tv|sab|liv)|sab\s*tv|zee\s*tv|and\s*tv|&tv|star\s*bharat)\b|\(\s*hin(?:di)?\s*\)/i],
+        ["bn", "Bengali", /\b(bengali|bangla|star\s*jalsha|zee\s*bangla|colors\s*bangla)\b|\(\s*ben(?:gali)?\s*\)/i],
+        ["mr", "Marathi", /\b(marathi|star\s*pravah|zee\s*marathi|colors\s*marathi)\b|\(\s*mar(?:athi)?\s*\)/i],
+        ["pa", "Punjabi", /\b(punjabi|ptc\s*punjabi|zee\s*punjabi)\b|\(\s*pun(?:jabi)?\s*\)/i],
+        ["ko", "Korean", /\b(korean|k-?drama|kbs|sbs|mbc|tvn|jtbc)\b|\(\s*kor(?:ean)?\s*\)/i],
+        ["id", "Indonesian", /\b(indonesian|indonesia|sctv|rcti|indosiar)\b|\(\s*ind(?:onesian)?\s*\)/i],
+        ["ja", "Japanese", /\b(japanese|anime|nhk|fuji\s*tv)\b|\(\s*jpn|japanese\s*\)/i],
+        ["th", "Thai", /\b(thai|thailand)\b|\(\s*thai\s*\)/i]
+    ];
+    function hintLangInfo(item) {
+        if (!item) return null;
+        var cat = TV.data && TV.data.catOf ? TV.data.catOf(item) : null;
+        var text = String(item.name || "") + " " + String((cat && (cat.raw || cat.name)) || "");
+        for (var i = 0; i < LANG_HINTS.length; i++) {
+            if (LANG_HINTS[i][2].test(text)) return { code: LANG_HINTS[i][0], name: LANG_HINTS[i][1] };
+        }
+        return null;
+    }
+
     function cacheKey(item) {
         var t = S.title(item.name || item.title);
-        return "v5:" + (item.kind === "series" ? "tv" : "movie") + ":" + S.fold(t.title) + ":" + (t.year || item.year || "");
+        var lh = hintLangInfo(item);
+        return "v6:" + (item.kind === "series" ? "tv" : "movie") + ":" + S.fold(t.title) + ":" + (t.year || item.year || "") + (lh ? ":" + lh.code : "");
     }
 
     function pickLogo(images) {
@@ -94,26 +122,44 @@
         });
         return best;
     }
-    function pick(results, title, year) {
-        var best = null, bestScore = -1;
-        results.slice(0, 8).forEach(function (r, i) {
+    function pick(results, title, year, langHint) {
+        var best = null, bestScore = -1, lCode = langHint && langHint.code;
+        results.slice(0, 20).forEach(function (r, i) {
             var c = closeness(title, r), y = parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0;
             var ok = c >= 0.6 || (year && y === year && ((i <= 1 && c >= 0.3) || (i === 0 && c > 0)));   // TMDB's first answer with the same year and a word in common
             if (!ok) return;
-            var s = c * 100 + Math.max(0, 8 - i * 2) + Math.min(6, Math.log(1 + (r.vote_count || 0)));
+            var rl = String(r.original_language || "").toLowerCase();
+            // When the IPTV title or channel explicitly names a language (e.g. Star MAA / Telugu), never pick a different language's version
+            if (lCode && rl && rl !== lCode) return;
+            var s = c * 100 + Math.max(0, 10 - i) + Math.min(6, Math.log(1 + (r.vote_count || 0)));
+            if (lCode && rl === lCode) s += 50;
             if (year && y) s += y === year ? 25 : (Math.abs(y - year) === 1 ? 8 : -40);
             if (s > bestScore) { bestScore = s; best = r; }
         });
         return best;
     }
-    function search(kind, title, year) {
+    function search(kind, title, year, langHint) {
         var q = "query=" + encodeURIComponent(title) + "&language=" + TV.locale + "&include_adult=false";
         var y = year ? (kind === "tv" ? "&first_air_date_year=" : "&year=") + year : "";
         return tmdb("/search/" + kind, q + y).then(function (j) {
-            var found = pick(j && j.results || [], title, year);
-            if (found || !y) return found;
-            return tmdb("/search/" + kind, q).then(function (j2) { return pick(j2 && j2.results || [], title, year); });
+            var found = pick(j && j.results || [], title, year, langHint);
+            if (found) return found;
+            if (y) {
+                return tmdb("/search/" + kind, q).then(function (j2) {
+                    var f2 = pick(j2 && j2.results || [], title, 0, langHint);
+                    if (f2 || !langHint) return f2;
+                    return searchWithLang(kind, title, year, langHint);
+                });
+            }
+            if (langHint) return searchWithLang(kind, title, year, langHint);
+            return null;
         });
+    }
+    function searchWithLang(kind, title, year, langHint) {
+        var q = "query=" + encodeURIComponent(title + " " + langHint.name) + "&language=" + TV.locale + "&include_adult=false";
+        return tmdb("/search/" + kind, q).then(function (j) {
+            return pick(j && j.results || [], title, year, langHint) || pick(j && j.results || [], title + " " + langHint.name, year, langHint);
+        }, function () { return null; });
     }
 
     function details(kind, id) {
@@ -165,7 +211,8 @@
                (Reddit); one in another language is asked again */
             if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;   // fork: kept before olang: asked again
             var t = S.title(item.name || item.title);
-            var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year);
+            var lh = hintLangInfo(item);
+            var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year, lh);
             return id.then(function (r) {
                 if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
                 return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });

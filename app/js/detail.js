@@ -208,7 +208,7 @@
 
         // ---- the first screen: everything one under the other, anchored at the bottom ----
         mainEl = el("div", "detail__main");
-        var title = el("div", "detail__title", esc(m.title || it.title || it.name));
+        var title = el("div", "detail__title", esc((!it.virtual && it.name) ? it.name : (m.title || it.title || it.name)));
         mainEl.appendChild(title);
         if (m.logo) { var im = el("img", "detail__logo"); im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; im.src = m.logo; }
         var bits = [];
