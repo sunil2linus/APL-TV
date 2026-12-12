@@ -326,7 +326,8 @@
             var j = queue.shift();
             running++;
             (function (j) {
-                TV.fetchJSON(j.url, { timeout: 15000, noProxy: true }).then(
+                var req = TV.meta && TV.meta.tmdbReq ? TV.meta.tmdbReq(j.url, key(), 15000) : TV.fetchJSON(j.url + (j.url.indexOf("?") < 0 ? "?" : "&") + "api_key=" + encodeURIComponent(key()), { timeout: 15000, noProxy: true });
+                req.then(
                     function (r) { running--; j.ok(r); pump(); },
                     function (e) { running--; j.ko(e); pump(); }
                 );
@@ -474,8 +475,8 @@
     }
 
     function feedUrl(f) {
-        return API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") + "?api_key=" + key() +
-            "&language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + f.lang + "&" + f.q();
+        return API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") +
+            "?language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + f.lang + "&" + f.q();
     }
     function fetchFeed(f) {
         var base = feedUrl(f), pages = [];
@@ -791,7 +792,7 @@
             var kind = it.kind === "series" ? "tv" : "movie";
             return tmdbOf(it).then(function (id) {
                 if (!id) return { kind: kind, id: 0, list: [] };
-                return tmdb(API + "/" + kind + "/" + id + "/recommendations?api_key=" + key() + "&language=" + (TV.locale || "en-US") + "&page=1")
+                return tmdb(API + "/" + kind + "/" + id + "/recommendations?language=" + (TV.locale || "en-US") + "&page=1")
                     .then(function (j) { return { kind: kind, id: id, list: (j && j.results) || [] }; }, function () { return { kind: kind, id: id, list: [] }; });
             });
         })).then(function (all) {

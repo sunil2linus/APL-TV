@@ -19,9 +19,22 @@
     var MAX_AGE = 30 * 86400 * 1000;
     var memo = {}, inflight = {};
 
+    function isBearer(k) {
+        k = String(k || "").trim();
+        return k.length > 40 && k.indexOf(".") > 0;
+    }
+    function tmdbReq(url, k, timeout) {
+        k = String(k || "").trim();
+        var opts = { timeout: timeout || 15000, noProxy: true };
+        if (isBearer(k)) {
+            opts.headers = { Authorization: "Bearer " + k, Accept: "application/json" };
+            return TV.fetchJSON(url, opts);
+        }
+        return TV.fetchJSON(url + (url.indexOf("?") < 0 ? "?" : "&") + "api_key=" + encodeURIComponent(k), opts);
+    }
     function tmdb(path, params) {
-        var u = API + path + (path.indexOf("?") < 0 ? "?" : "&") + "api_key=" + KEY + (params ? "&" + params : "");
-        return TV.fetchJSON(u, { timeout: 15000, noProxy: true });
+        var u = API + path + (params ? (path.indexOf("?") < 0 ? "?" : "&") + params : "");
+        return tmdbReq(u, KEY, 15000);
     }
     function img(p, size) { return p ? IMG + (size || "w780") + p : ""; }
     /* TMDB's search, in your language: movies and series (t: title, o: original title, y: year), the best known first */
@@ -699,7 +712,9 @@
         memo = {}; inflight = {}; certMemo = {};
     }
     function testKey(k) {
-        return TV.fetchJSON(API + "/configuration?api_key=" + encodeURIComponent(String(k || "").trim()), { timeout: 12000, noProxy: true }).then(function (j) { return !!(j && j.images); }, function () { return false; });
+        k = String(k || "").trim();
+        if (!k) return Promise.resolve(false);
+        return tmdbReq(API + "/configuration", k, 12000).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { setKey: setKey, testKey: testKey, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
+    TV.meta = { setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
 })(window);
