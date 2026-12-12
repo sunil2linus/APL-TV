@@ -105,56 +105,8 @@ for name in ("phone-en.html", "phone-fr.html", "phone-pl.html", "phone-it.html",
     if '"__APLTV_TOKEN__"' not in open(os.path.join(helper_dir, name), encoding="utf-8").read():
         sys.exit(name + ": the code placeholder is missing, update tools/make-android.py")
 
-# ---- Aura TV icon (512 x 512) and Android TV banner (320 x 180)
-from PIL import Image, ImageDraw, ImageFont
-font_path = next((f for f in (os.path.join(A, "fonts", "SFPRODISPLAYBOLD.OTF"), "C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf") if os.path.exists(f)), None)
-def fit_font(drw, text, max_size, max_w):
-    if not font_path:
-        return ImageFont.load_default()
-    for sz in range(max_size, 16, -2):
-        fnt = ImageFont.truetype(font_path, sz)
-        if drw.textbbox((0, 0), text, font=fnt)[2] <= max_w:
-            return fnt
-    return ImageFont.truetype(font_path, 16)
-
-# Procedural Aura TV 512x512 icon: deep indigo/violet aura glow + crisp TV/play mark + "Aura TV"
-icon = Image.new("RGBA", (512, 512), (10, 12, 24, 255))
-ipx = icon.load()
-for y in range(512):
-    for x in range(512):
-        dx, dy = (x - 256) / 256.0, (y - 210) / 256.0
-        glow = max(0.0, 1.0 - (dx * dx + dy * dy) ** 0.5 * 1.15)
-        r = int(14 + 54 * glow + 12 * (1.0 - y / 512.0))
-        g = int(16 + 38 * glow + 18 * (x / 512.0))
-        b = int(34 + 120 * glow + 30 * (x / 512.0))
-        ipx[x, y] = (min(255, r), min(255, g), min(255, b), 255)
-idraw = ImageDraw.Draw(icon)
-# Rounded cinema screen emblem
-idraw.rounded_rectangle((116, 84, 396, 294), radius=38, fill=(24, 32, 60, 235), outline=(120, 180, 255, 220), width=8)
-idraw.polygon([(224, 138), (224, 240), (314, 189)], fill=(255, 255, 255, 255))
-idraw.rounded_rectangle((196, 314, 316, 328), radius=7, fill=(120, 180, 255, 220))
-ifont = fit_font(idraw, "Aura TV", 76, 420)
-ibb = idraw.textbbox((0, 0), "Aura TV", font=ifont)
-idraw.text(((512 - (ibb[2] - ibb[0])) // 2 - ibb[0], 358 - ibb[1]), "Aura TV", fill=(255, 255, 255, 255), font=ifont)
-
-for folder, size in (("mipmap-mdpi", 48), ("mipmap-hdpi", 72), ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144), ("mipmap-xxxhdpi", 192)):
-    d = os.path.join(MAIN, "res", folder)
-    os.makedirs(d, exist_ok=True)
-    icon.resize((size, size), Image.LANCZOS).save(os.path.join(d, "ic_launcher.png"))
-banner = Image.new("RGB", (320, 180), (0, 0, 0))
-px = banner.load()
-for y in range(180):
-    for x in range(320):
-        t = (x / 320.0) * 0.6 + (y / 180.0) * 0.4
-        px[x, y] = (int(24 + 26 * (1 - t)), int(22 + 24 * (1 - t)), int(58 + 52 * (1 - t)))
-logo = icon.resize((108, 108), Image.LANCZOS)
-banner.paste(logo, (20, 36), logo)
-draw = ImageDraw.Draw(banner)
-font = fit_font(draw, "Aura TV", 42, 160)
-bb = draw.textbbox((0, 0), "Aura TV", font=font)
-draw.text((142, (180 - (bb[3] - bb[1])) // 2 - bb[1]), "Aura TV", fill=(255, 255, 255), font=font)
-os.makedirs(os.path.join(MAIN, "res", "drawable"), exist_ok=True)
-banner.save(os.path.join(MAIN, "res", "drawable", "banner.png"))
+# ---- Aura TV icon & Android TV Leanback banner are pre-baked in android/app/src/main/res/
+# (mipmap-*/ic_launcher.png and drawable/banner.png); keep committed artwork intact.
 
 # ---- the tools (on this PC: E:, where there is room; on GitHub: what the runner provides)
 win = os.name == "nt"

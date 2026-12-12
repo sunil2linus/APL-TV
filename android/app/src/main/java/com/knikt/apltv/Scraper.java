@@ -23,6 +23,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -63,9 +65,25 @@ final class Scraper {
         exec.allowCoreThreadTimeOut(true);
         return exec;
     }
-    private static final int CONNECT_TIMEOUT_MS = 8000;
-    private static final int READ_TIMEOUT_MS = 8000;
-    private static final long DEADLINE_MS = 10000L;
+    private static final int CONNECT_TIMEOUT_MS = 3500;
+    private static final int READ_TIMEOUT_MS = 4000;
+    private static final long DEADLINE_MS = 4500L;
+    private static final long FAST_EXIT_MIN_MS = 1200L;
+    private static final long CACHE_TTL_MS = 10L * 60L * 1000L;
+    private static final int CACHE_MAX = 64;
+    private static final Map<String, CacheEntry> SCRAPE_CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, CacheEntry> eldest) {
+                    return size() > CACHE_MAX;
+                }
+            });
+
+    private static final class CacheEntry {
+        final String json;
+        final long at;
+        CacheEntry(String json, long at) { this.json = json; this.at = at; }
+    }
     private static final int MAX_HITS = 60;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
@@ -113,6 +131,13 @@ final class Scraper {
                     || "tv".equalsIgnoreCase(type)
                     || (season > 0 && episode > 0);
             final boolean validImdb = IMDB_PATTERN.matcher(cleanImdb).matches();
+
+            final String cacheKey = (isSeries ? "s|" : "m|") + cleanImdb + "|" + cleanTitle.toLowerCase(Locale.US)
+                    + "|" + year + "|" + season + "|" + episode + "|" + (Debrid.hasTb(ctx) ? "1" : "0") + (Debrid.hasRd(ctx) ? "1" : "0");
+            CacheEntry cached = SCRAPE_CACHE.get(cacheKey);
+            if (cached != null && (System.currentTimeMillis() - cached.at) < CACHE_TTL_MS) {
+                return cached.json;
+            }
 
             final String primaryQuery;
             final String seasonPackQuery;
@@ -162,28 +187,53 @@ final class Scraper {
 
             Map<String, Hit> deduped = new LinkedHashMap<>();
             boolean acquired = false;
+            List<Future<List<Hit>>> submitted = new ArrayList<>(tasks.size());
+            final long startedAt = System.currentTimeMillis();
             try {
                 acquired = SCRAPE_GATE.tryAcquire(DEADLINE_MS, TimeUnit.MILLISECONDS);
                 if (!acquired) {
                     return "[]";
                 }
-                List<Future<List<Hit>>> futures = SCRAPE_POOL.invokeAll(tasks, DEADLINE_MS, TimeUnit.MILLISECONDS);
-                for (Future<List<Hit>> f : futures) {
-                    if (f.isDone() && !f.isCancelled()) {
-                        try {
-                            List<Hit> part = f.get();
-                            if (part != null) {
-                                mergeHits(deduped, part, isSeries);
-                            }
-                        } catch (Throwable ignored) {
+                CompletionService<List<Hit>> cs = new ExecutorCompletionService<>(SCRAPE_POOL);
+                for (Callable<List<Hit>> task : tasks) {
+                    submitted.add(cs.submit(task));
+                }
+                int completed = 0;
+                int total = submitted.size();
+                while (completed < total) {
+                    long elapsed = System.currentTimeMillis() - startedAt;
+                    long remaining = DEADLINE_MS - elapsed;
+                    if (remaining <= 0) break;
+                    boolean has4k = false;
+                    for (Hit h : deduped.values()) {
+                        if (resolutionRank(h.title) >= 3) { has4k = true; break; }
+                    }
+                    if (elapsed >= FAST_EXIT_MIN_MS && (deduped.size() >= 6 || (has4k && deduped.size() >= 3))) {
+                        break;
+                    }
+                    long pollMs = (deduped.size() >= 6 || (has4k && deduped.size() >= 3))
+                            ? Math.min(remaining, Math.max(50L, FAST_EXIT_MIN_MS - elapsed))
+                            : remaining;
+                    Future<List<Hit>> f = cs.poll(pollMs, TimeUnit.MILLISECONDS);
+                    if (f == null) {
+                        if (deduped.size() >= 6 || (has4k && deduped.size() >= 3)) break;
+                        continue;
+                    }
+                    completed++;
+                    try {
+                        List<Hit> part = f.get();
+                        if (part != null) {
+                            mergeHits(deduped, part, isSeries);
                         }
-                    } else {
-                        f.cancel(true);
+                    } catch (Throwable ignored) {
                     }
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
             } finally {
+                for (Future<List<Hit>> f : submitted) {
+                    if (!f.isDone()) f.cancel(true);
+                }
                 if (acquired) {
                     SCRAPE_GATE.release();
                 }
@@ -240,7 +290,11 @@ final class Scraper {
                 }
             }
 
-            return out.toString();
+            String result = out.toString();
+            if (out.length() > 0) {
+                SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis()));
+            }
+            return result;
         } catch (Throwable ignored) {
             return "[]";
         }
