@@ -159,8 +159,7 @@ final class MpvPlayer {
                 });
             }
         });
-        root.addView(surfaceView, 0, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        // Do not attach SurfaceView to root until MpvPlayer.open() is called, avoiding dual-SurfaceView conflicts with ExoPlayer
     }
 
     void page(WebView web) {
@@ -492,6 +491,10 @@ final class MpvPlayer {
         lastRect = new double[]{0, 0, 1920, 1080};
         ui.post(() -> {
             if (surfaceView != null) {
+                if (surfaceView.getParent() == null) {
+                    root.addView(surfaceView, 0, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                }
                 placeView();
                 surfaceView.setVisibility(View.VISIBLE);
             }
@@ -569,7 +572,10 @@ final class MpvPlayer {
         lastSubText = "";
         ui.post(() -> {
             resetRefreshRateUi();
-            if (surfaceView != null) surfaceView.setVisibility(View.GONE);
+            if (surfaceView != null) {
+                surfaceView.setVisibility(View.GONE);
+                if (surfaceView.getParent() == root) root.removeView(surfaceView);
+            }
         });
         postMpv(() -> {
             pendingLoad = false;

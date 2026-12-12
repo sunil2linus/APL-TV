@@ -83,7 +83,7 @@
     function cacheKey(item) {
         var t = S.title(item.name || item.title);
         var lh = hintLangInfo(item);
-        return "v6:" + (item.kind === "series" ? "tv" : "movie") + ":" + S.fold(t.title) + ":" + (t.year || item.year || "") + (lh ? ":" + lh.code : "");
+        return "v7:" + (item.kind === "series" ? "tv" : "movie") + ":" + S.fold(t.title) + ":" + (t.year || item.year || "") + (lh ? ":" + lh.code : "");
     }
 
     function pickLogo(images) {
@@ -206,17 +206,29 @@
         if (memo[key] && (!tmdbId || memo[key].tmdbId === tmdbId) && memo[key].lang === TV.lang) return Promise.resolve(memo[key]);
         if (inflight[fly]) return inflight[fly];
         var kind = item.kind === "series" ? "tv" : "movie";
+        var lh = hintLangInfo(item);
         var p = TV.idb.get("meta:" + key).then(function (saved) {
             /* Kept in the language it was asked in: an app in Italian showed the French descriptions it kept from before
                (Reddit); one in another language is asked again */
-            if (saved && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;   // fork: kept before olang: asked again
+            var savedLangOk = !saved || saved.none || !lh || !saved.olang || saved.olang === lh.code;
+            if (saved && savedLangOk && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId || lh) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;
             var t = S.title(item.name || item.title);
-            var lh = hintLangInfo(item);
-            var id = tmdbId ? Promise.resolve({ id: tmdbId }) : search(kind, t.title || item.title, t.year || item.year, lh);
-            return id.then(function (r) {
-                if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
-                return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });
-            });
+            function bySearch() {
+                return search(kind, t.title || item.title, t.year || item.year, lh).then(function (r) {
+                    if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
+                    return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });
+                });
+            }
+            if (tmdbId) {
+                return details(kind, tmdbId).then(function (m) {
+                    // Xtream servers often attach the wrong language's TMDB ID (e.g. Tamil Bigg Boss on a Star MAA Telugu show):
+                    // verify original_language against the title/channel hint and fall back to language-aware search on mismatch
+                    if (m && lh && m.olang && m.olang !== lh.code) return bySearch();
+                    if (m) { m.lang = TV.lang; TV.idb.set("meta:" + key, m); }
+                    return m;
+                }, bySearch);
+            }
+            return bySearch();
         }).then(function (m) {
             delete inflight[fly];
             m = m && !m.none ? m : null;

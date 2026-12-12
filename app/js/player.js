@@ -332,7 +332,10 @@
         var startMs = opts.start && !opts.live ? Math.floor(opts.start * 1000) : 0, startSeekRetried = false;
         try {
             av.open(url);
-            if (TV.ANDROID) { try { av.setStreamingProperty("AURA_LIVE", opts.live ? "1" : "0"); } catch (e) {} }
+            if (TV.ANDROID) {
+                var wantMpv = !opts.live && TV.pref("vodPlayer") === "mpv";
+                try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
+            }
             // A server that only lets some players in (core.js remembered which): the same name for its streams
             var ua = TV.uaFor ? TV.uaFor(url) : "";
             if (ua || TV.ANDROID) { try { av.setStreamingProperty("USER_AGENT", ua); } catch (e) { TV.log("user agent: " + e.message); } }

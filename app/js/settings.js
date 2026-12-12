@@ -174,6 +174,18 @@
         rows.push({ label: T("Picture Size"), value: { fit: T("Fit to Screen"), fill: T("Fill the Screen"), auto: T("Original Shape") }[TV.pref("pictureMode")] || T("Fit to Screen"), acc: "chevron", icon: "aspect",
             desc: T("How movies, series and channels fill the screen. Also in the player, third button at the top right."),
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
+        if (TV.ANDROID) rows.push({
+            label: "VOD Player Engine",
+            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (DV / TrueHD)" : "Media3 ExoPlayer (Recommended)",
+            acc: "chevron",
+            desc: "Media3 ExoPlayer (with FFmpeg audio) gives reliable video on all TVs, projectors, and phones. Switch to libmpv if you want native Dolby Vision Profile 7 on Shield TV.",
+            run: function () {
+                choose("VOD Player Engine", "vodPlayer", [
+                    ["media3", "Media3 ExoPlayer (Recommended)"],
+                    ["mpv", "libmpv (DV / TrueHD)"]
+                ]);
+            }
+        });
         // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
