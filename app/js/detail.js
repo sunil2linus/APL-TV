@@ -298,12 +298,13 @@
                 return c;
             });
             sectionEl.appendChild(seasonRow);
-            var eps = seasons[seasonKeys[seasonIndex]] || [];
+            var eps = displayEps(seasonKeys[seasonIndex]);
             epStrip = new TV.Strip({ items: eps, height: 400, left: 0, width: 1728, gap: 32, make: makeEp, onFocus: function () {} });
             epStrip.root.className = "detail__eps";
             sectionEl.appendChild(epStrip.root);
             if (keep.eps >= 0 && keep.eps !== undefined) epStrip.focus(Math.min(keep.eps, eps.length - 1), true);
-            else if (start) { var si = eps.indexOf(start.ep); if (si >= 0) epStrip.focus(si, true); }
+            else if (start && eps.length <= 20) { var si = eps.indexOf(start.ep); if (si >= 0) epStrip.focus(si, true); }
+            else if (eps.length > 20) epStrip.focus(0, true);
         }
         extras = [];
         ["saga", "similar", "director"].forEach(function (id) {
@@ -407,6 +408,12 @@
         inner.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
     }
 
+    /* Shows with >20 episodes in a season (daily/weekly IPTV shows): newest episode first so you don't scroll past 90+ episodes.
+       Shorter shows (<=20 episodes): ascending order (Ep 1, 2, 3...). */
+    function displayEps(k) {
+        var list = (seasons[k] || []).slice();
+        return list.length > 20 ? list.reverse() : list;
+    }
     function firstEp() { var k = seasonKeys[0]; return k ? seasons[k][0] : null; }
     function findEp(id) { for (var i = 0; i < seasonKeys.length; i++) { var l = seasons[seasonKeys[i]]; for (var j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; } return null; }
     // fork: only treat the next episode as immediately available if it has already aired (future episodes wait for New Episodes)
@@ -564,10 +571,31 @@
         items = items.concat(othersItems(byQuality(others)));
         TV.menu(T("Versions"), items);
     }
-    /* Play: the playlist's version, unless a Stremio one was chosen for this title, or the playlist has none */
+    /* Quality rank helper: prefer higher-resolution / HDR / DV scraper stream over lower-quality IPTV copy */
+    function textQualScore(t) {
+        t = String(t || "");
+        var q = /\b(2160p?|4k|uhd)\b/i.test(t) ? 2160 : /\b(1440p?|2k)\b/i.test(t) ? 1440 : /\b(1080p?|fhd)\b/i.test(t) ? 1080 : /\b(720p?|hd)\b/i.test(t) ? 720 : /\b(sd|480p?|576p?)\b/i.test(t) ? 480 : 0;
+        var hdr = /\b(dolby ?vision|dovi|dv)\b/i.test(t) ? 20 : /\bhdr(10\+?)?\b/i.test(t) ? 10 : 0;
+        return q + hdr;
+    }
+    function bestPlaylistScore(it) {
+        var pl = playlistVersions(it), best = 0;
+        pl.forEach(function (v) {
+            var c = D.catOf ? D.catOf(v) : {};
+            var s = textQualScore((v.name || v.title || "") + " " + (c.tag || "") + " " + (c.raw || c.name || ""));
+            if (!s) s = 1080;
+            if (s > best) best = s;
+        });
+        return best;
+    }
+    /* Play: highest quality link by default (e.g. 4K scraper/Stremio over 1080p IPTV), or user's chosen version */
     function playUrl(it) {
         if (TV.teluguPlayUrl && TV.teluguPlayUrl(it, playlistVersions(it))) return it._sUrl;   // fork: a better Telugu stream (js/telugu.js)
         if (it._sUrl && (TV.stremio.prefers(it._sUrl) || !playlistVersions(it).length)) return it._sUrl;
+        if (it._sUrl && it._streams && it._streams.length) {
+            var bestSt = textQualScore(it._streams[0].label || "");
+            if (bestSt > bestPlaylistScore(it)) return it._sUrl;
+        }
         return D.vodUrl(it);
     }
     /* A series of the playlist: an episode's Stremio address, and whether Stremio was chosen for this series */
@@ -604,14 +632,46 @@
         });
     }
 
-    /* ---------- playing ---------- */
+    /* ---------- playing (with auto-fallback up to 5 links max) ---------- */
+    var MAX_LINK_TRIES = 5;
+    function buildMovieAlts(it, primaryUrl) {
+        var alts = [], seen = {};
+        if (primaryUrl) seen[primaryUrl] = 1;
+        var st = (it._streams || []).slice();
+        var usingStremio = primaryUrl === it._sUrl;
+        // If starting with Stremio/scrapers, queue next top streams directly (skip index 0 which primary tries first)
+        if (usingStremio && st.length > 1) {
+            for (var i = 1; i < st.length && alts.length < MAX_LINK_TRIES - 2; i++) {
+                if (st[i] && st[i].link && !seen[st[i].link]) {
+                    seen[st[i].link] = 1;
+                    alts.push({ url: st[i].link, label: st[i].label || "Next link" });
+                }
+            }
+        }
+        // Always include IPTV playlist copy as fallback when primary was scraper/Stremio
+        var plUrl = playlistVersions(it).length ? D.vodUrl(it) : "";
+        if (plUrl && !seen[plUrl] && alts.length < MAX_LINK_TRIES - 1) {
+            seen[plUrl] = 1;
+            alts.push({ url: plUrl, label: "IPTV playlist" });
+        }
+        // If starting with IPTV playlist, queue top scraper/Stremio streams as fallback
+        if (!usingStremio && it._sUrl && st.length) {
+            for (var j = 0; j < st.length && alts.length < MAX_LINK_TRIES - 1; j++) {
+                if (st[j] && st[j].link && !seen[st[j].link]) {
+                    seen[st[j].link] = 1;
+                    alts.push({ url: st[j].link, label: st[j].label || "Scraper link" });
+                }
+            }
+            if (!alts.length && !seen[it._sUrl]) alts.push({ url: it._sUrl, label: "Scraper link" });
+        }
+        return alts.length ? alts.slice(0, MAX_LINK_TRIES - 1) : null;
+    }
     function play(it, start) {
         var title = (meta && meta.title) || it.title || it.name;
-        var url = playUrl(it), alts = null;
-        // fork: your playlist's copy that does not play: your addons' copy (Stremio, TorBox) tried at once
-        if (it.kind === "movie" && it._sUrl && url !== it._sUrl && it._streams && it._streams.length) alts = [{ url: it._sUrl }];
+        var url = playUrl(it), alts = it.kind === "movie" ? buildMovieAlts(it, url) : null;
+        var total = 1 + (alts ? alts.length : 0), tryNum = 1;
         TV.osd.vod({ url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts,
-                     onAlt: alts ? function () { TV.toast("Playlist copy failed · playing from your Stremio addons"); } : null,
+                     onAlt: alts ? function (a) { tryNum++; TV.toast("Trying next link (" + tryNum + "/" + total + ")…"); } : null,
                      onClose: function () { if (isOpen) draw(); } });
     }
     function playEp(ep, start, via) {
@@ -620,9 +680,15 @@
         var key = it.id + "|" + ep.id, n = nextEp(ep), all = allEps(), p = all[all.indexOf(ep) - 1] || null;
         function label(e) { return T("S{s} E{e}", { s: e.season, e: e.episode }) + ((e._name || e.title) ? " · " + (e._name || e.title) : ""); }
         if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos >= 10) start = r.pos; }
-        // Stremio chosen for this series (or an episode only Stremio has): from Stremio
-        var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epStremioUrl(ep)) || D.vodUrl(it, ep);
+        var epSUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
+        var plUrl = !ep.fromStremio && !isStremio(ep) ? D.vodUrl(it, ep) : "";
+        var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epSUrl) || plUrl || epSUrl;
+        var alts = [];
+        if (url === plUrl && epSUrl && epSUrl !== url) alts.push({ url: epSUrl, label: "Scraper link" });
+        else if (url !== plUrl && plUrl) alts.push({ url: plUrl, label: "IPTV playlist" });
         TV.osd.vod({ url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
+            alts: alts.length ? alts : null,
+            onAlt: alts.length ? function () { TV.toast("Link failed · trying fallback…"); } : null,
             next: n ? { ep: n, label: label(n) } : null,
             prev: p ? { ep: p, label: label(p) } : null,
             onEpisode: function (e) { playEp(e, 0); },
@@ -641,7 +707,7 @@
                     var n = seasonIndex + (code === K.LEFT ? -1 : 1);
                     if (n < 0 || n >= seasonKeys.length) { TV.sound.edge(); return; }
                     seasonIndex = n; TV.sound.tick();
-                    var eps = seasons[seasonKeys[seasonIndex]] || [];
+                    var eps = displayEps(seasonKeys[seasonIndex]);
                     epStrip.items = eps; epStrip.index = 0; epStrip.scroll = 0; epStrip.build(); epStrip.focus(0, true);
                     paint(); enrichSeason();
                 }

@@ -975,7 +975,14 @@
         return isLocalLink(link) ? engine().then(function () { return link; }) : Promise.resolve(link);
     }
     function resolve(url) {
-        if (chosen[url]) return resolveLink(chosen[url]);
+        if (isDebridUri(url)) return resolveLink(url);
+        if (chosen[url]) {
+            var pickedLink = chosen[url];
+            return resolveLink(pickedLink).catch(function () {
+                delete chosen[url];
+                return resolve(url);
+            });
+        }
         var u = parseUrl(url);
         if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
             if (!imdb) throw new Error(T("Your Stremio addons found nothing that plays on a TV for this title."));
@@ -987,14 +994,27 @@
                 throw new Error(r.any && r.noServer ? T("Your Stremio addons only found torrents. Set a Stremio streaming server in this playlist's settings to play them.")
                                                     : T("Your Stremio addons found nothing that plays on a TV for this title."));
             }
-            // the kind chosen before for this series (its next episodes) or this movie, when it is there again
+            // Order candidates: preferred pick first, then remaining best links, capped at 5 attempts max
             var p = (r.showKey && picks[r.showKey]) || picks["t:" + url];
             var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
                              list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
-            var x = same || list[0];
-            if (r.showKey && !p) remember(r.showKey, x);
-            TV.log("stremio: " + list.length + " versions, playing " + x.label);
-            return resolveLink(x.link);
+            var ordered = same ? [same].concat(list.filter(function (x) { return x !== same; })) : list.slice();
+            var candidates = ordered.slice(0, 5), idx = 0, lastErr = null;
+            function tryNext() {
+                if (idx >= candidates.length) return Promise.reject(lastErr || new Error("No playable stream found after " + candidates.length + " links."));
+                var x = candidates[idx++];
+                if (idx > 1) TV.toast("Link " + (idx - 1) + " unavailable · trying next (" + idx + "/" + candidates.length + ")…");
+                TV.log("stremio: trying " + idx + "/" + candidates.length + " " + x.label);
+                return resolveLink(x.link).then(function (resolved) {
+                    if (r.showKey && !p) remember(r.showKey, x);
+                    return resolved;
+                }, function (err) {
+                    lastErr = err;
+                    TV.log("stremio: link " + idx + " failed: " + (err && err.message || err));
+                    return tryNext();
+                });
+            }
+            return tryNext();
         });
     }
 
@@ -1004,6 +1024,6 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
-                   auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb,
+                   auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

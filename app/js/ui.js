@@ -302,6 +302,13 @@
         this.scroll = x;
         this.strip.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
         this.lazy();
+        var lead = TV.clamp(Math.round(x / w), 0, this.cards.length - 1);
+        if (lead !== this.index) {
+            if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
+            this.index = lead;
+            if (this.active && this.cards[lead]) this.cards[lead].classList.add("is-focused");
+            this.onFocus(lead, this.items[lead], this.cards[lead]);
+        }
         return x;
     };
     Strip.prototype.current = function () { return this.items[this.index]; };

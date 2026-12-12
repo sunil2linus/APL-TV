@@ -94,11 +94,15 @@
     function findHScroller(target) {
         var row = closest(target, ".row");
         if (row && row._strip) {
+            var homePage = closest(row, ".home");
             return {
                 el: row._strip.strip,
                 strip: row._strip,
                 get: function () { return row._strip.scroll || 0; },
-                set: function (x) { return row._strip.setScrollPx(x); }
+                set: function (x) {
+                    if (homePage && homePage._vodActivateRow) homePage._vodActivateRow(row._strip);
+                    return row._strip.setScrollPx(x);
+                }
             };
         }
         var box = closest(target, ".detail__eps, .detail__cast, .detail__seasons, .vod__chips, .lv__chips");
@@ -134,6 +138,7 @@
                 var max = Math.max(0, sh - vh + 140);
                 y = Math.max(0, Math.min(max, y));
                 el.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
+                if (el._vodOnTouchScrollY) el._vodOnTouchScrollY(y);
                 return y;
             }
         };
@@ -459,6 +464,8 @@
         if (card && scope.contains(card)) {
             var homePage = closest(card, ".home");
             if (card._vodItem && homePage && homePage._vodActivate) {
+                var sRoot = closest(card, ".row");
+                if (homePage._vodFocusCard && sRoot) homePage._vodFocusCard(sRoot, card);
                 if (TV.sound && TV.sound.select) TV.sound.select();
                 homePage._vodActivate(card._vodItem);
                 return;

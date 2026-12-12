@@ -32,7 +32,7 @@
                 return Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m;
             });
         }
-        return s;
+        return s.replace(/APL TV/g, "Aura TV");
     }
 
     TV.t = t;

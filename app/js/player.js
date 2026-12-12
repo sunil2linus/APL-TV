@@ -248,7 +248,7 @@
         // A Stalker portal's channel or movie, a media server's (Jellyfin, Emby, Plex), a Stremio title or a public
         // domain movie: its real link is asked first (a portal's lasts a short time only; a server's carries its key;
         // Stremio's addons are asked for their streams, chosen in a list)
-        var via = /^stalker:/.test(url) ? TV.stalker : /^media:/.test(url) ? TV.media : /^stremio:/.test(url) ? TV.stremio : /^free:/.test(url) ? TV.freeFilms : null;
+        var via = /^stalker:/.test(url) ? TV.stalker : /^media:/.test(url) ? TV.media : /^(stremio:|debrid:\/\/)/i.test(url) ? TV.stremio : /^free:/.test(url) ? TV.freeFilms : null;
         if (via) {
             var my = ++token;
             clearTimeout(watchdog); clearTimeout(retryTimer);

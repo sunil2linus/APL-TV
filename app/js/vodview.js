@@ -36,7 +36,57 @@
             root.innerHTML = "";
             page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
             page.style.willChange = "transform";
+            page._touchScrollY = 0;
             page._vodActivate = activate;
+            page._vodActivateRow = function (stripObj) {
+                var idx = strips.indexOf(stripObj);
+                if (idx < 0) return;
+                if (zone !== idx) {
+                    if (zone >= 0 && strips[zone]) {
+                        strips[zone].active = false;
+                        var prevC = strips[zone].cards[strips[zone].index];
+                        if (prevC) prevC.classList.remove("is-focused");
+                    }
+                    zone = idx;
+                }
+                stripObj.active = true;
+                var curC = stripObj.cards[stripObj.index];
+                if (curC) curC.classList.add("is-focused");
+                var curIt = stripObj.current();
+                if (info && curIt && !curIt.seeAll && !curIt.diag) {
+                    info.style.display = "";
+                    showInfo(curIt.item || curIt);
+                }
+            };
+            page._vodOnTouchScrollY = function (y) {
+                page._touchScrollY = y;
+                if (featured.length && y <= 140) {
+                    if (zone >= 0 && strips[zone]) {
+                        strips[zone].active = false;
+                        var pc = strips[zone].cards[strips[zone].index];
+                        if (pc) pc.classList.remove("is-focused");
+                    }
+                    zone = -1;
+                    if (info) info.style.display = "none";
+                    return;
+                }
+                if (!strips.length) return;
+                var targetTop = y + 360, best = 0, bestDist = 1e9;
+                for (var i = 0; i < strips.length; i++) {
+                    var d = Math.abs((strips[i].root.offsetTop || 0) - targetTop);
+                    if (d < bestDist) { bestDist = d; best = i; }
+                }
+                if (zone !== best || (info && info.style.display === "none")) {
+                    page._vodActivateRow(strips[best]);
+                }
+            };
+            page._vodFocusCard = function (stripRoot, cardEl) {
+                if (!stripRoot || !stripRoot._strip) return;
+                var st = stripRoot._strip, rIdx = strips.indexOf(st);
+                if (rIdx >= 0) zone = rIdx;
+                var cIdx = st.cards ? st.cards.indexOf(cardEl) : -1;
+                if (cIdx >= 0) st.index = cIdx;
+            };
             page.appendChild(heroEl); page.appendChild(rowsEl);
             root.appendChild(page);
             // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
@@ -333,10 +383,20 @@
             });
         }
         function scrollTo() {
+            var isTouch = document.body && document.body.classList.contains("is-touch");
             var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
             var inRows = zone >= 0 && !!strips[zone];
             page.classList.toggle("is-rows", inRows);
             document.body.classList.toggle("in-rows", inRows && visible && inView);
+            if (isTouch && typeof page._touchScrollY === "number" && page._touchScrollY > 0) {
+                page.style.transform = "translate3d(0, " + (-page._touchScrollY).toFixed(1) + "px, 0)";
+                if (info) {
+                    var tCur = inRows && strips[zone].current();
+                    info.style.display = (inRows && visible && tCur && !tCur.seeAll && !tCur.diag) ? "" : "none";
+                    if (tCur && !tCur.seeAll && !tCur.diag) showInfo(tCur.item || tCur);
+                }
+                return;
+            }
             if (info) {
                 info.style.display = inRows && visible && inView ? "" : "none";
                 var cur = inRows && strips[zone].current();
@@ -593,6 +653,7 @@
                 TV.homeConfig.onChange(function () {
                     zone = -1;
                     heroIndex = 0;
+                    if (page) page._touchScrollY = 0;
                     lastSig = "";
                     dirty = true;
                     if (visible) changed();
@@ -614,10 +675,10 @@
         return {
             changed: changed,
             probed: function () { dirty = true; settle(); gridSoon(); },
-            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view") zone = -1; if (dirty || !strips.length) render(); paint(); },
+            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
-            blur: function () { if (featured.length) zone = -1; paint(false); if (dirty && visible) settle(); },
+            blur: function () { if (featured.length && !(page && page._touchScrollY > 0)) zone = -1; paint(false); if (dirty && visible) settle(); },
             key: function (code) {
                 var K = TV.KEY;
                 lastKey = Date.now();

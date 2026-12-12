@@ -124,7 +124,7 @@
     function showReport(r, then) {
         var pre = document.createElement("pre");
         pre.className = "alert__report";
-        pre.textContent = [r.platform + " · " + (r.model || "?") + " · APL TV " + r.version + (r.apk ? " · " + r.apk : "") + (r.memory ? "\n" + r.memory : ""),
+        pre.textContent = [r.platform + " · " + (r.model || "?") + " · Aura TV " + r.version + (r.apk ? " · " + r.apk : "") + (r.memory ? "\n" + r.memory : ""),
                            r.reason ? r.reason.split("\n").slice(0, 5).join("\n") : ""].filter(Boolean).join("\n\n") + "\n\n" + r.lines.slice(-9).join("\n");   // fits the box: the last lines are the ones that count
         var buttons = relay() ? [{ label: T("Send"), run: function () { sendNow(r); done(); then(); } }, { label: T("Don't Send"), run: function () { done(); then(); } }]
                               : [{ label: T("OK"), run: function () { done(); then(); } }];
