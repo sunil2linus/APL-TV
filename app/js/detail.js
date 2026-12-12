@@ -512,7 +512,7 @@
         it._sUrl = url; it._streams = null; it._others = null;
         // as each addon answers: the slowest one does not hold the others back
         function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; drawSoon(); }
-        TV.stremio.versions(url, got).then(got,
+        it._sPromise = TV.stremio.versions(url, got).then(got,
             function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; });
     }
     function isStremioSrc(it) { var s = D.sourceOf(it); return !!s && s.type === "stremio"; }
@@ -581,8 +581,7 @@
     function bestPlaylistScore(it) {
         var pl = playlistVersions(it), best = 0;
         pl.forEach(function (v) {
-            var c = D.catOf ? D.catOf(v) : {};
-            var s = textQualScore((v.name || v.title || "") + " " + (c.tag || "") + " " + (c.raw || c.name || ""));
+            var s = textQualScore(v.name || v.title || "");
             if (!s) s = 1080;
             if (s > best) best = s;
         });
@@ -593,7 +592,8 @@
         if (TV.teluguPlayUrl && TV.teluguPlayUrl(it, playlistVersions(it))) return it._sUrl;   // fork: a better Telugu stream (js/telugu.js)
         if (it._sUrl && (TV.stremio.prefers(it._sUrl) || !playlistVersions(it).length)) return it._sUrl;
         if (it._sUrl && it._streams && it._streams.length) {
-            var bestSt = textQualScore(it._streams[0].label || "");
+            var bestSt = 0;
+            it._streams.forEach(function (x) { var q = textQualScore(x.label || ""); if (q > bestSt) bestSt = q; });
             if (bestSt > bestPlaylistScore(it)) return it._sUrl;
         }
         return D.vodUrl(it);
@@ -666,13 +666,43 @@
         }
         return alts.length ? alts.slice(0, MAX_LINK_TRIES - 1) : null;
     }
-    function play(it, start) {
+    function launchMovie(it, start) {
         var title = (meta && meta.title) || it.title || it.name;
         var url = playUrl(it), alts = it.kind === "movie" ? buildMovieAlts(it, url) : null;
         var total = 1 + (alts ? alts.length : 0), tryNum = 1;
         TV.osd.vod({ url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts,
                      onAlt: alts ? function (a) { tryNum++; TV.toast("Trying next link (" + tryNum + "/" + total + ")…"); } : null,
                      onClose: function () { if (isOpen) draw(); } });
+    }
+    function play(it, start) {
+        // If user presses Play before scrapers/Stremio finish loading (e.g. immediately on Detail or from Home Hero),
+        // wait briefly (up to 6 s) so a 4K scraper/Debrid stream is chosen over a 1080p IPTV copy.
+        var canScrape = it && it.kind === "movie" && TV.stremio && TV.stremio.account && TV.stremio.account();
+        if (canScrape && !it._streams) {
+            TV.toast("Finding highest quality stream…");
+            var settled = false;
+            var go = function () { if (settled) return; settled = true; launchMovie(it, start); };
+            var timer = setTimeout(go, 6000);
+            var done = function () { clearTimeout(timer); go(); };
+            if (it._sPromise) {
+                it._sPromise.then(done, done);
+                return;
+            }
+            var lookup = (meta && meta.imdbId) ? Promise.resolve(meta) : (TV.meta && TV.meta.lookup ? TV.meta.lookup(it, (it._ref && it._ref.id) || it.tmdb) : Promise.resolve(null));
+            lookup.then(function (m) {
+                var sUrl = it._sUrl || (m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "");
+                if (!sUrl) { done(); return; }
+                it._sUrl = sUrl;
+                if (TV.stremio.rememberTitle && m && m.imdbId) TV.stremio.rememberTitle(m.imdbId, (m && m.title) || it.title || it.name || "", (m && m.year) || it.year || 0);
+                TV.stremio.versions(sUrl).then(function (r) {
+                    it._streams = (r && r.playable) || [];
+                    it._others = (r && r.others) || [];
+                    done();
+                }, done);
+            }, done);
+            return;
+        }
+        launchMovie(it, start);
     }
     function playEp(ep, start, via) {
         var it = item, title = (meta && meta.title) || it.title || it.name;
