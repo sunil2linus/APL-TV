@@ -229,6 +229,8 @@
         this.strip.style.left = this.left + "px";
         this.clipEl.appendChild(this.strip);
         this.root.appendChild(this.clipEl);
+        this.root._strip = this;
+        this.strip._strip = this;
         this.cards = [];
         this.build();
     }
@@ -289,6 +291,18 @@
         if (i < 0 || i >= this.items.length) return false;
         this.focus(i); TV.sound.tick();
         return true;
+    };
+    Strip.prototype.setScrollPx = function (x) {
+        if (!this.items.length) return 0;
+        var w = this.step();
+        var max = Math.max(0, this.items.length * w - (this.width - this.left - 96));
+        x = TV.clamp(x, 0, max);
+        var need = Math.ceil((x + this.width) / w) + 5;
+        if (need > this.cards.length) this.grow(need);
+        this.scroll = x;
+        this.strip.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
+        this.lazy();
+        return x;
     };
     Strip.prototype.current = function () { return this.items[this.index]; };
     TV.Strip = Strip;

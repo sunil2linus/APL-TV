@@ -36,6 +36,7 @@
             root.innerHTML = "";
             page = el("div", "home"); heroEl = el("div", "hero"); rowsEl = el("div", "rows");
             page.style.willChange = "transform";
+            page._vodActivate = activate;
             page.appendChild(heroEl); page.appendChild(rowsEl);
             root.appendChild(page);
             // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
@@ -237,7 +238,11 @@
             if (kind === "poster") items = items.concat([{ seeAll: true, title: row.title, all: row.all || items, def: row.def || null, id: "seeall:" + row.title }]);
             var s = new TV.Strip({
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
-                make: function (it) { return it.seeAll ? seeAllCard(it) : row.make ? row.make(it) : TV.card.poster(it); },
+                make: function (it) {
+                    var c = it.seeAll ? seeAllCard(it) : row.make ? row.make(it) : TV.card.poster(it);
+                    if (c) c._vodItem = it;
+                    return c;
+                },
                 onFocus: function (i, it) { if (it.seeAll || it.diag) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
             });
             s._title = row.title;

@@ -1,6 +1,11 @@
 /* ============================================================
-   touch.js: lightweight touch and click layer for mobile/tablet.
-   Activates only on click and touch events; zero impact on TV D-pad.
+   touch.js: native Netflix / Prime Video style touch layer for
+   Android phones and tablets.
+   - 1:1 free-form horizontal carousel dragging + momentum glide
+   - 1:1 free-form vertical page/list scrolling + momentum glide
+   - Instant direct tap on tabs, cards, settings rows, buttons, OSD
+   - Never switches top tabs on horizontal swipe
+   - Activates only on touch/click events; zero impact on TV D-pad
    Strict ES5 only.
    ============================================================ */
 (function (global) {
@@ -27,7 +32,7 @@
     }
 
     function matches(el, sel) {
-        var fn = el.matches || el.msMatchesSelector || el.webkitMatchesSelector;
+        var fn = el && (el.matches || el.msMatchesSelector || el.webkitMatchesSelector);
         return fn ? fn.call(el, sel) : false;
     }
 
@@ -61,6 +66,193 @@
         }
     }
 
+    function readTranslate(el, axis) {
+        if (!el) return 0;
+        var tr = el.style && el.style.transform;
+        if (!tr && global.getComputedStyle) {
+            try { tr = global.getComputedStyle(el).transform; } catch (e) { tr = ""; }
+        }
+        if (!tr || tr === "none") return 0;
+        var m3 = tr.match(/translate3d\(\s*([-\d.]+)px\s*,\s*([-\d.]+)px/);
+        if (m3) return axis === "x" ? -parseFloat(m3[1]) : -parseFloat(m3[2]);
+        if (axis === "x") {
+            var mx = tr.match(/translateX\(\s*([-\d.]+)px/);
+            if (mx) return -parseFloat(mx[1]);
+        } else {
+            var my = tr.match(/translateY\(\s*([-\d.]+)px/);
+            if (my) return -parseFloat(my[1]);
+        }
+        var mat = tr.match(/matrix\(([^)]+)\)/);
+        if (mat) {
+            var parts = mat[1].split(",");
+            if (parts.length >= 6) return axis === "x" ? -parseFloat(parts[4]) : -parseFloat(parts[5]);
+        }
+        return 0;
+    }
+
+    /* ---------- Free-form horizontal & vertical scrollers ---------- */
+    function findHScroller(target) {
+        var row = closest(target, ".row");
+        if (row && row._strip) {
+            return {
+                el: row._strip.strip,
+                strip: row._strip,
+                get: function () { return row._strip.scroll || 0; },
+                set: function (x) { return row._strip.setScrollPx(x); }
+            };
+        }
+        var box = closest(target, ".detail__eps, .detail__cast, .detail__seasons, .vod__chips, .lv__chips");
+        if (!box) return null;
+        var inner = matches(box, ".detail__seasons, .lv__chips") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip");
+        if (!inner) return null;
+        return {
+            el: inner,
+            get: function () { return Math.max(0, readTranslate(inner, "x")); },
+            set: function (x) {
+                var vw = box.clientWidth || 1728;
+                var max = Math.max(0, (inner.scrollWidth || 0) - vw + 120);
+                x = Math.max(0, Math.min(max, x));
+                inner.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
+                return x;
+            }
+        };
+    }
+
+    function findVScroller(target, scope) {
+        var el = closest(target, ".sheet__list, .home, .detail__in, .vod__gridin, .lv__cardin, .search__in");
+        if (!el && scope) {
+            el = scope.querySelector(".sheet__list, .home, .detail__in, .vod__gridin, .lv__cardin, .search__in");
+        }
+        if (!el) return null;
+        var wrap = el.parentNode;
+        return {
+            el: el,
+            get: function () { return Math.max(0, readTranslate(el, "y")); },
+            set: function (y) {
+                var vh = (wrap && wrap.clientHeight) ? wrap.clientHeight : 1080;
+                var sh = el.scrollHeight || el.offsetHeight || 0;
+                var max = Math.max(0, sh - vh + 140);
+                y = Math.max(0, Math.min(max, y));
+                el.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
+                return y;
+            }
+        };
+    }
+
+    var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
+    var touchAxis = "", touchTracking = false, touchDragged = false, lastDragAt = 0;
+    var activeScroller = null, scrollerPos = 0, velocity = 0, inertiaRaf = 0;
+
+    function stopInertia() {
+        if (inertiaRaf) {
+            if (global.cancelAnimationFrame) global.cancelAnimationFrame(inertiaRaf);
+            inertiaRaf = 0;
+        }
+        if (activeScroller && activeScroller.el) {
+            activeScroller.el.classList.remove("is-touch-drag");
+        }
+    }
+
+    function startInertia(scroller, pos, vel) {
+        if (!scroller || Math.abs(vel) < 0.25 || !global.requestAnimationFrame) {
+            if (scroller && scroller.el) scroller.el.classList.remove("is-touch-drag");
+            return;
+        }
+        var cur = pos, v = vel, lastTs = 0;
+        if (scroller.el) scroller.el.classList.add("is-touch-drag");
+        function frame(ts) {
+            if (!lastTs) lastTs = ts;
+            var dt = Math.min(34, Math.max(8, ts - lastTs));
+            lastTs = ts;
+            var next = scroller.set(cur + v * dt);
+            if (Math.abs(next - cur) < 0.2 || Math.abs(v) < 0.06) {
+                inertiaRaf = 0;
+                if (scroller.el) scroller.el.classList.remove("is-touch-drag");
+                return;
+            }
+            cur = next;
+            v *= Math.pow(0.94, dt / 16);
+            inertiaRaf = global.requestAnimationFrame(frame);
+        }
+        inertiaRaf = global.requestAnimationFrame(frame);
+    }
+
+    function markTouch() {
+        if (document.body && !document.body.classList.contains("is-touch")) {
+            document.body.classList.add("is-touch");
+        }
+    }
+
+    document.addEventListener("touchstart", function (e) {
+        markTouch();
+        stopInertia();
+        if (!e.touches || e.touches.length !== 1) {
+            touchTracking = false;
+            return;
+        }
+        var t = e.touches[0];
+        touchStartX = touchLastX = t.clientX;
+        touchStartY = touchLastY = t.clientY;
+        touchLastT = Date.now();
+        touchAxis = "";
+        touchDragged = false;
+        activeScroller = null;
+        velocity = 0;
+        touchTracking = true;
+    }, false);
+
+    document.addEventListener("touchmove", function (e) {
+        if (!touchTracking || !e.touches || e.touches.length !== 1) return;
+        var t = e.touches[0];
+        var x = t.clientX, y = t.clientY;
+        if (!touchAxis) {
+            var tdx = x - touchStartX, tdy = y - touchStartY;
+            if (Math.abs(tdx) < 12 && Math.abs(tdy) < 12) return;
+            var scope = activeRoot();
+            if (Math.abs(tdx) > Math.abs(tdy)) {
+                activeScroller = findHScroller(e.target);
+                touchAxis = activeScroller ? "x" : "none";
+            } else {
+                activeScroller = findVScroller(e.target, scope);
+                touchAxis = activeScroller ? "y" : "none";
+            }
+            if (!activeScroller) {
+                touchDragged = true;
+                return;
+            }
+            touchDragged = true;
+            lastDragAt = Date.now();
+            scrollerPos = activeScroller.get();
+            if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
+        }
+        if (!activeScroller) return;
+        if (e.cancelable) e.preventDefault();
+        var now = Date.now(), dt = Math.max(4, now - touchLastT);
+        var scale = 1920 / ((document.documentElement && document.documentElement.clientWidth) || 1920);
+        var delta = touchAxis === "x" ? (touchLastX - x) * scale : (touchLastY - y) * scale;
+        scrollerPos = activeScroller.set(scrollerPos + delta);
+        velocity = velocity * 0.4 + (delta / dt) * 0.6;
+        touchLastX = x;
+        touchLastY = y;
+        touchLastT = now;
+        lastDragAt = now;
+    }, { passive: false });
+
+    document.addEventListener("touchend", function () {
+        if (!touchTracking) return;
+        touchTracking = false;
+        if (touchDragged && activeScroller) {
+            lastDragAt = Date.now();
+            var sc = activeScroller, pos = scrollerPos, vel = velocity;
+            activeScroller = null;
+            startInertia(sc, pos, vel);
+        } else if (activeScroller && activeScroller.el) {
+            activeScroller.el.classList.remove("is-touch-drag");
+            activeScroller = null;
+        }
+    }, false);
+
+    /* ---------- Direct tap & focus helpers ---------- */
     function stepToInList(list, targetEl, decKey, incKey) {
         var targetIdx = indexOf(list, targetEl);
         if (targetIdx < 0) return false;
@@ -80,17 +272,11 @@
         for (var guard = 0; guard < 40; guard++) {
             if (container.querySelector(".is-focused")) return true;
             var cur = scope.querySelector(".is-focused");
-            if (!cur) {
-                sendKey(K.DOWN);
-                continue;
-            }
+            if (!cur) { sendKey(K.DOWN); continue; }
             var curRect = cur.getBoundingClientRect();
             var boxRect = container.getBoundingClientRect();
-            var curMid = curRect.top + curRect.height / 2;
-            var boxMid = boxRect.top + boxRect.height / 2;
-            sendKey(boxMid >= curMid ? K.DOWN : K.UP);
-            var after = scope.querySelector(".is-focused");
-            if (after === cur) break;
+            sendKey((boxRect.top + boxRect.height / 2) >= (curRect.top + curRect.height / 2) ? K.DOWN : K.UP);
+            if (scope.querySelector(".is-focused") === cur) break;
         }
         return !!container.querySelector(".is-focused");
     }
@@ -126,7 +312,6 @@
             sendOk();
             return;
         }
-
         var crow = closest(target, ".crow");
         if (osdEl.classList.contains("has-list") && crow) {
             var listEl = osdEl.querySelector(".osd__list");
@@ -134,11 +319,7 @@
             sendOk();
             return;
         }
-
-        if (closest(target, ".osd__nextcard")) {
-            sendOk();
-            return;
-        }
+        if (closest(target, ".osd__nextcard")) { sendOk(); return; }
 
         var pvBtn = closest(target, ".pv__btn");
         if (pvBtn && osdEl.classList.contains("is-shown")) {
@@ -147,9 +328,7 @@
                 if (osdEl.classList.contains("osd--vod")) {
                     if (osdEl.querySelector(".pv__tabs .is-focused")) sendKey(K.UP);
                     sendKey(K.UP);
-                } else {
-                    sendKey(K.RIGHT);
-                }
+                } else { sendKey(K.RIGHT); }
             }
             if (iconBox) stepToInList(iconBox.querySelectorAll(".pv__btn"), pvBtn, K.LEFT, K.RIGHT);
             sendOk();
@@ -192,96 +371,12 @@
                 return;
             }
         }
-
-        if (!osdEl.classList.contains("is-shown")) {
-            sendKey(K.INFO);
-            return;
-        }
+        if (!osdEl.classList.contains("is-shown")) { sendKey(K.INFO); return; }
         sendOk();
     }
 
-    var touchStartX = 0;
-    var touchStartY = 0;
-    var touchLastX = 0;
-    var touchLastY = 0;
-    var touchAxis = "";
-    var touchTracking = false;
-    var touchDragged = false;
-    var lastSwipeAt = 0;
-    var STEP_Y = 65;
-    var STEP_X = 85;
-
-    document.addEventListener("touchstart", function (e) {
-        if (!e.touches || e.touches.length !== 1) {
-            touchTracking = false;
-            return;
-        }
-        touchStartX = touchLastX = e.touches[0].clientX;
-        touchStartY = touchLastY = e.touches[0].clientY;
-        touchAxis = "";
-        touchDragged = false;
-        touchTracking = true;
-    }, false);
-
-    document.addEventListener("touchmove", function (e) {
-        if (!touchTracking || !e.touches || e.touches.length !== 1) return;
-        var x = e.touches[0].clientX;
-        var y = e.touches[0].clientY;
-        if (!touchAxis) {
-            var tdx = x - touchStartX;
-            var tdy = y - touchStartY;
-            if (Math.abs(tdx) < 36 && Math.abs(tdy) < 36) return;
-            touchAxis = Math.abs(tdy) >= Math.abs(tdx) ? "y" : "x";
-            touchDragged = true;
-            lastSwipeAt = Date.now();
-            if (touchAxis === "y") ensureViewFocus();
-        }
-        if (e.cancelable) e.preventDefault();
-        if (touchAxis === "y") {
-            var dy = y - touchLastY;
-            while (Math.abs(dy) >= STEP_Y) {
-                // Natural mobile scroll: dragging finger UP scrolls DOWN; dragging finger DOWN scrolls UP
-                sendKey(dy < 0 ? K.DOWN : K.UP);
-                touchLastY += dy < 0 ? -STEP_Y : STEP_Y;
-                dy = y - touchLastY;
-                lastSwipeAt = Date.now();
-            }
-        } else if (touchAxis === "x") {
-            var dx = x - touchLastX;
-            while (Math.abs(dx) >= STEP_X) {
-                // Natural horizontal scroll: dragging finger LEFT moves RIGHT; dragging finger RIGHT moves LEFT
-                sendKey(dx < 0 ? K.RIGHT : K.LEFT);
-                touchLastX += dx < 0 ? -STEP_X : STEP_X;
-                dx = x - touchLastX;
-                lastSwipeAt = Date.now();
-            }
-        }
-    }, { passive: false });
-
-    document.addEventListener("touchend", function (e) {
-        if (!touchTracking) return;
-        touchTracking = false;
-        if (touchDragged) {
-            lastSwipeAt = Date.now();
-            return;
-        }
-        if (!e.changedTouches || !e.changedTouches.length) return;
-        var dx = e.changedTouches[0].clientX - touchStartX;
-        var dy = e.changedTouches[0].clientY - touchStartY;
-        var ax = Math.abs(dx);
-        var ay = Math.abs(dy);
-        if (ax > 45 && ax > ay) {
-            lastSwipeAt = Date.now();
-            sendKey(dx < 0 ? K.RIGHT : K.LEFT);
-        } else if (ay > 45 && ay > ax) {
-            lastSwipeAt = Date.now();
-            ensureViewFocus();
-            sendKey(dy < 0 ? K.DOWN : K.UP);
-        }
-    }, false);
-
     document.addEventListener("click", function (e) {
-        if (Date.now() - lastSwipeAt < 300) return;
+        if (Date.now() - lastDragAt < 280) return;
         var target = e.target;
         if (!target || target.nodeType !== 1) return;
         if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
@@ -317,7 +412,7 @@
             return;
         }
 
-        // 3. Top bar tabs (direct tap switches tab immediately)
+        // 3. Top bar tabs: direct tap switches tab immediately
         var tab = closest(target, ".tab");
         if (tab && TV.shell && topScreen === TV.shell.screen) {
             var tabsEl = TV.$("tabs");
@@ -333,71 +428,41 @@
 
         var scope = activeRoot();
 
-        // 4. Settings rows (.srow / .setting) and channel rows (.crow / .lrow)
+        // 4. Settings rows (.srow): activate directly without jumping scroll
         var srow = closest(target, ".srow, .setting");
         if (srow && scope.contains(srow)) {
+            if (srow._srowRun) {
+                ensureViewFocus();
+                var slist = closest(srow, ".sheet__list");
+                if (slist) {
+                    var prev = slist.querySelector(".srow.is-focused");
+                    if (prev) prev.classList.remove("is-focused");
+                    srow.classList.add("is-focused");
+                    if (slist._sNav && typeof srow._srowIdx === "number") slist._sNav.index = srow._srowIdx;
+                    if (slist._sPage && typeof srow._srowIdx === "number") slist._sPage._index = srow._srowIdx;
+                    if (slist._sDesc && slist._sRows && slist._sRows[srow._srowIdx]) {
+                        slist._sDesc.textContent = slist._sRows[srow._srowIdx].desc || (slist._sPage && slist._sPage.desc) || "";
+                    }
+                }
+                if (TV.sound && TV.sound.select) TV.sound.select();
+                srow._srowRun();
+                return;
+            }
             ensureViewFocus();
             stepToInList(scope.querySelectorAll(".srow, .setting"), srow, K.UP, K.DOWN);
             sendOk();
             return;
         }
-        var crowRow = closest(target, ".crow, .lrow");
-        if (crowRow && scope.contains(crowRow)) {
-            ensureViewFocus();
-            stepGridOrRect(scope, crowRow);
-            sendOk();
-            return;
-        }
-        if (closest(target, ".wdiag")) {
-            sendOk();
-            return;
-        }
 
-        // 5. Menu items / alert buttons (if not already handled by topScreen.tiles)
-        var modalBtn = closest(target, ".menu__item, .alert__btn");
-        if (modalBtn && scope.contains(modalBtn)) {
-            stepToInList(scope.querySelectorAll(".menu__item, .alert__btn"), modalBtn, K.UP, K.DOWN);
-            sendOk();
-            return;
-        }
-
-        // 6. Action buttons (.btn)
-        var btn = closest(target, ".btn");
-        if (btn && scope.contains(btn)) {
-            ensureViewFocus();
-            var btnGroup = btn.parentNode;
-            if (btnGroup) {
-                moveVerticallyToContainer(scope, btnGroup);
-                stepGridOrRect(btnGroup, btn);
-            }
-            sendOk();
-            return;
-        }
-
-        // 7. Category / season / filter chips (.chip)
-        var chip = closest(target, ".chip");
-        if (chip && scope.contains(chip)) {
-            ensureViewFocus();
-            var chipBox = closest(chip, ".lv__chips, .vod__chips, .detail__seasons, .guide__cat") || chip.parentNode;
-            if (chipBox) {
-                if (!chipBox.querySelector(".is-focused")) {
-                    // Jump out of deep VOD grids quickly if needed
-                    var inGrid = scope.querySelector(".vod__gridin .is-focused");
-                    if (inGrid) {
-                        sendKey(K.RETURN);
-                        if (!chipBox.querySelector(".is-focused")) sendKey(K.RETURN);
-                    }
-                    if (!chipBox.querySelector(".is-focused")) moveVerticallyToContainer(scope, chipBox);
-                }
-                stepToInList(chipBox.querySelectorAll(".chip"), chip, K.LEFT, K.RIGHT);
-            }
-            sendOk();
-            return;
-        }
-
-        // 8. Cards in strips, grids, and horizontal lists
+        // 5. Home / VOD Strip cards: direct open/play on tap (zero carousel jump!)
         var card = closest(target, ".card, .lcard, .ep, .pcard");
         if (card && scope.contains(card)) {
+            var homePage = closest(card, ".home");
+            if (card._vodItem && homePage && homePage._vodActivate) {
+                if (TV.sound && TV.sound.select) TV.sound.select();
+                homePage._vodActivate(card._vodItem);
+                return;
+            }
             ensureViewFocus();
             var vodGrid = closest(card, ".vod__gridin");
             if (vodGrid) {
@@ -422,7 +487,67 @@
             }
         }
 
-        // 9. Search field tap
+        // 6. Channel rows (.crow / .lrow) & VOD Diagnostics
+        var crowRow = closest(target, ".crow, .lrow");
+        if (crowRow && scope.contains(crowRow)) {
+            ensureViewFocus();
+            stepGridOrRect(scope, crowRow);
+            sendOk();
+            return;
+        }
+        if (closest(target, ".wdiag")) { sendOk(); return; }
+
+        // 7. On-screen keyboard keys
+        var kbKey = closest(target, ".kb__key");
+        if (kbKey && scope.contains(kbKey)) {
+            ensureViewFocus();
+            stepGridOrRect(scope, kbKey);
+            sendOk();
+            return;
+        }
+
+        // 8. Menu items / alert buttons
+        var modalBtn = closest(target, ".menu__item, .alert__btn");
+        if (modalBtn && scope.contains(modalBtn)) {
+            stepToInList(scope.querySelectorAll(".menu__item, .alert__btn"), modalBtn, K.UP, K.DOWN);
+            sendOk();
+            return;
+        }
+
+        // 9. Action buttons (.btn)
+        var btn = closest(target, ".btn");
+        if (btn && scope.contains(btn)) {
+            ensureViewFocus();
+            var btnGroup = btn.parentNode;
+            if (btnGroup) {
+                moveVerticallyToContainer(scope, btnGroup);
+                stepGridOrRect(btnGroup, btn);
+            }
+            sendOk();
+            return;
+        }
+
+        // 10. Category / season / filter chips (.chip)
+        var chip = closest(target, ".chip");
+        if (chip && scope.contains(chip)) {
+            ensureViewFocus();
+            var chipBox = closest(chip, ".lv__chips, .vod__chips, .detail__seasons, .guide__cat") || chip.parentNode;
+            if (chipBox) {
+                if (!chipBox.querySelector(".is-focused")) {
+                    var inGrid = scope.querySelector(".vod__gridin .is-focused");
+                    if (inGrid) {
+                        sendKey(K.RETURN);
+                        if (!chipBox.querySelector(".is-focused")) sendKey(K.RETURN);
+                    }
+                    if (!chipBox.querySelector(".is-focused")) moveVerticallyToContainer(scope, chipBox);
+                }
+                stepToInList(chipBox.querySelectorAll(".chip"), chip, K.LEFT, K.RIGHT);
+            }
+            sendOk();
+            return;
+        }
+
+        // 11. Search field tap
         var searchField = closest(target, ".search__field");
         if (searchField && scope.contains(searchField)) {
             ensureViewFocus();

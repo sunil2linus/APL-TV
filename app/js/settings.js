@@ -1223,6 +1223,8 @@
                 (r.value !== undefined ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
                 (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "");
             r._el = e;
+            e._srowIdx = rows.length;
+            e._srowRun = (function (rowObj) { return function () { if (rowObj.run) rowObj.run(rowObj); }; })(r);
             listEl.appendChild(e);
             tiles.push(e); rows.push(r);
         });
@@ -1236,6 +1238,10 @@
             },
             onSelect: function (i) { var r = rows[i]; if (r.run) r.run(r); }
         });
+        listEl._sNav = nav;
+        listEl._sPage = p;
+        listEl._sRows = rows;
+        listEl._sDesc = heroDesc;
         nav.setTiles(tiles, Math.min(keep, tiles.length - 1));
         if (TV.shell.focusOn() !== "view" || !visible) nav.blur();
         if (!tiles.length) heroDesc.textContent = p.desc || "";
