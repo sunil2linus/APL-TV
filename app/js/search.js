@@ -90,7 +90,11 @@
             lastRemote = { my: my, list: list };
             // these first in the addons' queue: they are on the screen
             var soon = TV.debounce(mergeRemote, 250);
-            list.forEach(function (x) { TV.stremio.wantHas(x.kind === "series" ? "series" : "movie", x.id, function (v) { if (v) soon(); }, true); });
+            list.forEach(function (x) {
+                var tp = x.kind === "series" ? "series" : "movie";
+                if (TV.stremio.rememberTmdb) TV.stremio.rememberTmdb(tp, x.id, x.t || x.o || x.title || x.name || "", x.y || x.year || 0);
+                TV.stremio.wantHas(tp, x.id, function (v) { if (v) soon(); }, true);
+            });
             mergeRemote();
         });
     }

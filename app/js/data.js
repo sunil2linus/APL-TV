@@ -15,7 +15,7 @@
     "use strict";
 
     var TV = global.TV, S = TV.smart, T = TV.t;
-    var MAX_AGE = (TV.SMALL ? 24 : 6) * 3600 * 1000;    // a device with little memory: once a day (core.js TV.SMALL)
+    var MAX_AGE = (TV.SMALL ? 6 : 1) * 3600 * 1000;     // Aura TV: refresh IPTV catalogs every 1 hour (6 hours on low-memory sticks)
     var CATALOG_V = 2;          // raise it when smart.js reads names differently: catalogs are then refreshed
 
     /* ---------- sources ---------- */
@@ -570,13 +570,26 @@
             return sequence(missing, function (s) { return loadSource(s, progress, true).catch(function (e) { TV.log("load " + s.name + ": " + e.message); TV.toast(s.name + " : " + e.message, true); }); })
                 .then(rebuild);
         }).then(function () {
-            // and the ones saved unfinished (closed while a big portal was loading, or its movies did not come)
-            var old = sources().filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
-            if (!old.length) return;
-            var heavy = old.some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
-            if (mark && Date.now() - mark.at < DAY) TV.log("the last full refresh of a big playlist closed APL TV: its channels only today");
-            whenQuiet(function () { refresh(old, function () {}, function (s) { return TV.SMALL || (big(cats[s.id]) && !fullDue(s)); }); }, heavy);
+            schedulePeriodicRefresh();
+            checkDueRefresh();
         });
+    }
+    var refreshBusy = false, periodicTimer = null;
+    function checkDueRefresh() {
+        if (refreshBusy) return;
+        var old = sources().filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
+        if (!old.length) return;
+        var heavy = old.some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
+        if (mark && Date.now() - mark.at < DAY) TV.log("the last full refresh of a big playlist closed APL TV: its channels only today");
+        refreshBusy = true;
+        whenQuiet(function () {
+            refresh(old, function () {}, function (s) { return TV.SMALL || (big(cats[s.id]) && !fullDue(s)); })
+                .then(function () { refreshBusy = false; }, function () { refreshBusy = false; });
+        }, heavy);
+    }
+    function schedulePeriodicRefresh() {
+        if (periodicTimer) return;
+        periodicTimer = setInterval(checkDueRefresh, 15 * 60 * 1000);
     }
     /* Refreshing a big account is seconds of heavy work for the TV (reading and saving 200,000 titles: up
        to 12 s on the LG G5, the first channel then took 12 s to show). It waits for a quiet moment: the

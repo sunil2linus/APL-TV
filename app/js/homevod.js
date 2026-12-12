@@ -570,6 +570,7 @@
                 if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
                 if (!x) {
                     if (!S2 || !S2.account()) return;
+                    if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0);
                     var known = S2.knownHas(type, r.id);
                     if (known === null) {
                         pending++;

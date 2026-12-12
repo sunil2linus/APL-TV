@@ -64,9 +64,37 @@
         var s = debridStatus();
         return !!(s && s.scrapers && (s.rd || s.tb));
     }
+    var tmdbMeta = {};
     function cacheMeta(id, m) {
         if (!id || !m || !m.name) return;
         metaCache[id] = { title: m.name, year: yearOf(m) };
+    }
+    function rememberTitle(imdb, title, year) {
+        if (!imdb || !title) return;
+        var k = String(imdb).split(":")[0];
+        if (!k) return;
+        metaCache[k] = { title: String(title), year: parseInt(year, 10) || (metaCache[k] && metaCache[k].year) || 0 };
+    }
+    function rememberTmdb(type, tmdbId, title, year) {
+        if (!tmdbId || !title) return;
+        var k = hk(type, tmdbId);
+        tmdbMeta[k] = { title: String(title), year: parseInt(year, 10) || 0 };
+        if (imdbs[k]) rememberTitle(imdbs[k], title, year);
+    }
+    function lookupTitle(type, tmdbId, imdb) {
+        var im = String(imdb || "").split(":")[0];
+        if (im && metaCache[im] && metaCache[im].title) return metaCache[im];
+        if (tmdbId) {
+            var tm = tmdbMeta[hk(type, tmdbId)];
+            if (tm && tm.title) return tm;
+        }
+        if (im) {
+            var ks = keysOfImdb(im);
+            for (var i = 0; i < ks.length; i++) {
+                if (tmdbMeta[ks[i]] && tmdbMeta[ks[i]].title) return tmdbMeta[ks[i]];
+            }
+        }
+        return {};
     }
     function src0(id) {
         var s = TV.data.sources().filter(function (x) { return x.id === id; })[0];
@@ -396,7 +424,7 @@
             }
             return next().then(function (v) {
                 if (v || !hasNativeDebrid()) return v;
-                var cached = metaCache[imdb] || {};
+                var cached = lookupTitle(type, tmdbId, imdb);
                 return auraCall(function (reqId) {
                     global.APLAndroid.scrapeAsync(reqId, type, imdb, cached.title || "", cached.year || 0, type === "series" ? 1 : 0, type === "series" ? 1 : 0);
                 }, 15000).then(function (arr) {
@@ -470,17 +498,23 @@
     function search(q, known) {
         q = String(q || "").trim();
         var srcs = TV.data.sources().filter(function (s) { return s.type === "stremio" && s.authKey && s.addons; });
-        if (q.length < 2 || !srcs.length) return Promise.resolve({ movies: [], series: [] });
-        var src = srcs[0], jobs = [];
+        var src = srcs[0] || (hasNativeDebrid() ? account() : null);
+        if (q.length < 2 || !src) return Promise.resolve({ movies: [], series: [] });
+        var jobs = [];
         (src.addons || []).forEach(function (a) {
             (a.m.catalogs || []).forEach(function (c) { if (c.search && (c.type === "movie" || c.type === "series")) jobs.push({ a: a, c: c }); });
         });
-        // a catalog of each type is enough (the first, often Cinemeta's)
+        // a catalog of each type is enough (the first, often Cinemeta's; direct Cinemeta fallback for on-device Debrid without Stremio)
         var pick = [jobs.filter(function (j) { return j.c.type === "movie"; })[0], jobs.filter(function (j) { return j.c.type === "series"; })[0]].filter(Boolean);
+        if (!pick.length) {
+            pick = [{ a: { url: CINEMETA }, c: { type: "movie", id: "top" } }, { a: { url: CINEMETA }, c: { type: "series", id: "top" } }];
+        }
         return Promise.all(pick.map(function (j) {
             return getJSON(j.a.url + "/catalog/" + j.c.type + "/" + pathId(j.c.id) + "/search=" + encodeURIComponent(q) + ".json", 12000).then(function (r) {
-                return ((r && r.metas) || []).slice(0, 20).map(function (m) { return itemOf(src, m, j.c.type === "series" ? "series" : "movie", src.id + ":search", 0); })
-                    .filter(function (it) { return !known || !known[it.id]; });
+                return ((r && r.metas) || []).slice(0, 20).map(function (m) {
+                    if (m && m.id && m.name) rememberTitle(m.id, m.name, yearOf(m));
+                    return itemOf(src, m, j.c.type === "series" ? "series" : "movie", src.id + ":search", 0);
+                }).filter(function (it) { return !known || !known[it.id]; });
             }, function () { return []; });
         })).then(function (r) {
             var out = { movies: [], series: [] };
@@ -684,10 +718,20 @@
                 var parts = String(id || "").split(":"), imdb = parts[0] || "";
                 var season = type === "series" ? (parseInt(parts[1], 10) || 0) : 0;
                 var ep = type === "series" ? (parseInt(parts[2], 10) || 0) : 0;
-                var cached = metaCache[imdb] || {};
-                return auraCall(function (reqId) {
-                    global.APLAndroid.scrapeAsync(reqId, type, imdb, cached.title || "", cached.year || 0, season, ep);
-                }, 25000).then(function (arr) {
+                var cached = lookupTitle(type, "", imdb);
+                var needMeta = !cached.title && /^tt\d+$/.test(imdb);
+                var titleReady = needMeta
+                    ? getJSON(CINEMETA + "/meta/" + type + "/" + pathId(imdb) + ".json", 4000).then(function (j) {
+                        var m = j && j.meta;
+                        if (m && m.name) { cacheMeta(imdb, m); return metaCache[imdb]; }
+                        return cached;
+                    }, function () { return cached; })
+                    : Promise.resolve(cached);
+                return titleReady.then(function (info) {
+                    return auraCall(function (reqId) {
+                        global.APLAndroid.scrapeAsync(reqId, type, imdb, (info && info.title) || "", (info && info.year) || 0, season, ep);
+                    }, 25000);
+                }).then(function (arr) {
                     var items = Array.isArray(arr) ? arr : [];
                     got[nativeIdx] = items.map(function (s, i) { return { s: s, addon: (s && s.addon) || "Aura Scrapers", order: nativeIdx * 1000 + i }; });
                     if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
@@ -960,6 +1004,6 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
-                   auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid,
+                   auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);
