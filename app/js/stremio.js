@@ -266,7 +266,7 @@
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
-    if ((TV.load("stremioHasV", 0) || 0) < 5) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 5); }   // fork: 5: checked again (IMDb ids found by name and year, unlabelled WEB-DL, failed checks not kept)
+    if ((TV.load("stremioHasV", 0) || 0) < 6) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 6); }   // fork: 6: re-probe with title/year passed to on-device scrapers (Knaben/TPB)
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts

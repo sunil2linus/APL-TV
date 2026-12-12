@@ -268,6 +268,7 @@
                     TV.meta.testKey(v).then(function (ok) {
                         if (!ok) { TV.toast(T("TMDB did not accept this key.")); redraw(); return; }
                         TV.save("tmdbKey", v); TV.meta.setKey(v);
+                        if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
                         TV.toast(T("TMDB key saved"));
                         redraw();
                     });
@@ -1071,6 +1072,7 @@
         TV.meta.testKey(v).then(function (ok) {
             if (!ok) { TV.toast(T("TMDB did not accept this key.")); return; }
             TV.save("tmdbKey", v); TV.meta.setKey(v);
+            if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
             TV.toast(T("TMDB key saved"));
         });
     }
