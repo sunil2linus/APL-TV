@@ -34,13 +34,26 @@
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
         // Not enough room: the old downloaded version goes first, then once more
         try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); return; } catch (e2) {}
-        // fork: still full: drop rebuildable VOD caches (world_cache_*, telugu_cache_*) and retry so OTA never gets stuck
+        // fork: still full: drop rebuildable VOD caches (world_cache_*, telugu_cache_*, aura_cache_*) and retry so OTA never gets stuck
         try {
             var ks = [];
-            for (var i = 0; i < global.localStorage.length; i++) { var k = global.localStorage.key(i); if (/^(world|telugu)_cache_/.test(k)) ks.push(k); }
+            for (var i = 0; i < global.localStorage.length; i++) { var k = global.localStorage.key(i); if (/^(world|telugu|aura)_cache_/.test(k)) ks.push(k); }
             ks.forEach(function (k) { global.localStorage.removeItem(k); });
             global.localStorage.setItem(U.KEY, text);
         } catch (e3) { throw new Error(T("not enough space on the screen")); }
+    }
+
+    /* On manual check, resolve latest commit SHA via GitHub API to bypass raw.githubusercontent.com's 5-min Fastly cache */
+    function resolveBase(manual) {
+        if (!manual || global.TV_UPDATE_RAW || !U.REPO || !U.BRANCH) return Promise.resolve(raw());
+        return global.fetch("https://api.github.com/repos/" + U.REPO + "/commits/" + U.BRANCH + "?t=" + Date.now(), {
+            cache: "no-store",
+            headers: { "Accept": "application/vnd.github.sha" }
+        }).then(function (r) { return r.ok ? r.text() : ""; })
+          .then(function (sha) {
+              sha = String(sha || "").trim();
+              return /^[0-9a-f]{40}$/i.test(sha) ? "https://raw.githubusercontent.com/" + U.REPO + "/" + sha + "/app/" : raw();
+          }, function () { return raw(); });
     }
 
     /* manual: asked from Settings (messages shown) */
@@ -49,7 +62,11 @@
         if (TV.PREVIEW) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
         busy = true;
         if (manual) TV.toast(T("Checking for an update…"));
-        return getText(raw() + "version.json").then(function (txt) {
+        var baseUrl = raw();
+        return resolveBase(manual).then(function (b) {
+            baseUrl = b;
+            return getText(baseUrl + "version.json");
+        }).then(function (txt) {
             var v = JSON.parse(txt);
             if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
                 if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
@@ -81,7 +98,7 @@
             }
             var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
             var files = {};
-            return Promise.all(paths.map(function (p) { return getText(raw() + p).then(function (t) { files[p] = t; }); })).then(function () {
+            return Promise.all(paths.map(function (p) { return getText(baseUrl + p).then(function (t) { files[p] = t; }); })).then(function () {
                 save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
                 TV.log("update " + v.version + " downloaded");
                 TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
