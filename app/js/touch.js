@@ -381,7 +381,11 @@
     }
 
     document.addEventListener("click", function (e) {
-        if (Date.now() - lastDragAt < 280) return;
+        if (Date.now() - lastDragAt < 280) {
+            if (e.preventDefault) e.preventDefault();
+            if (e.stopPropagation) e.stopPropagation();
+            return;
+        }
         var target = e.target;
         if (!target || target.nodeType !== 1) return;
         if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;

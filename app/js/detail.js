@@ -632,39 +632,19 @@
         });
     }
 
-    /* ---------- playing (with auto-fallback up to 5 links max) ---------- */
-    var MAX_LINK_TRIES = 5;
+    /* ---------- playing (stremio.resolve tries up to 5 debrid/addon links; alts adds single cross-source fallback) ---------- */
     function buildMovieAlts(it, primaryUrl) {
-        var alts = [], seen = {};
-        if (primaryUrl) seen[primaryUrl] = 1;
-        var st = (it._streams || []).slice();
-        var usingStremio = primaryUrl === it._sUrl;
-        // If starting with Stremio/scrapers, queue next top streams directly (skip index 0 which primary tries first)
-        if (usingStremio && st.length > 1) {
-            for (var i = 1; i < st.length && alts.length < MAX_LINK_TRIES - 2; i++) {
-                if (st[i] && st[i].link && !seen[st[i].link]) {
-                    seen[st[i].link] = 1;
-                    alts.push({ url: st[i].link, label: st[i].label || "Next link" });
-                }
-            }
-        }
-        // Always include IPTV playlist copy as fallback when primary was scraper/Stremio
+        var alts = [];
+        var usingStremio = !!it._sUrl && primaryUrl === it._sUrl;
         var plUrl = playlistVersions(it).length ? D.vodUrl(it) : "";
-        if (plUrl && !seen[plUrl] && alts.length < MAX_LINK_TRIES - 1) {
-            seen[plUrl] = 1;
-            alts.push({ url: plUrl, label: "IPTV playlist" });
+        if (usingStremio) {
+            // stremio.resolve() already tries up to 5 scraper/addon links; only fall back to IPTV playlist if all fail
+            if (plUrl && plUrl !== primaryUrl) alts.push({ url: plUrl, label: "IPTV playlist" });
+        } else {
+            // Starting with IPTV playlist: fall back to scraper/Stremio (which tries up to 5 links) if IPTV fails
+            if (it._sUrl && it._sUrl !== primaryUrl) alts.push({ url: it._sUrl, label: "Scraper / Stremio" });
         }
-        // If starting with IPTV playlist, queue top scraper/Stremio streams as fallback
-        if (!usingStremio && it._sUrl && st.length) {
-            for (var j = 0; j < st.length && alts.length < MAX_LINK_TRIES - 1; j++) {
-                if (st[j] && st[j].link && !seen[st[j].link]) {
-                    seen[st[j].link] = 1;
-                    alts.push({ url: st[j].link, label: st[j].label || "Scraper link" });
-                }
-            }
-            if (!alts.length && !seen[it._sUrl]) alts.push({ url: it._sUrl, label: "Scraper link" });
-        }
-        return alts.length ? alts.slice(0, MAX_LINK_TRIES - 1) : null;
+        return alts.length ? alts : null;
     }
     function launchMovie(it, start) {
         var title = (meta && meta.title) || it.title || it.name;

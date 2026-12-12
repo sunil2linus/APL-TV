@@ -307,7 +307,7 @@
                 qr.appendChild(el("div", "alert__qrurl", esc(TV.DONATE.replace(/^https?:\/\//, ""))));
                 TV.alert({ title: T("Support APL TV"), message: T("Scan the code with your phone's camera. Thank you!"), node: qr });
             } });
-        rows.push({ label: "APL TV", value: T("Version {v}", { v: TV.VERSION }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
+        rows.push({ label: "Aura TV", value: T("Version {v}", { v: TV.VERSION }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
                     desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
         rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
             T("Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licences), video summaries on YouTube from the official channels.") });
@@ -1068,44 +1068,43 @@
     /* A TMDB key from the phone: checked with TMDB, then kept like one typed in Settings (not over APL Launcher Setup's) */
     function takeTmdbKey(v) {
         v = String(v || "").replace(/\s+/g, "");
-        if (!v || TV.meta.keySource() === "setup") return;
-        TV.meta.testKey(v).then(function (ok) {
+        if (!v || TV.meta.keySource() === "setup") return Promise.resolve();
+        return TV.meta.testKey(v).then(function (ok) {
             if (!ok) { TV.toast(T("TMDB did not accept this key.")); return; }
             TV.save("tmdbKey", v); TV.meta.setKey(v);
             if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
             TV.toast(T("TMDB key saved"));
-        });
+        }, function () {});
     }
     function takeDebridKeys(rdKey, tbKey) {
-        if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.setDebridKeys) return;
+        if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.setDebridKeys) return Promise.resolve();
         var call = TV.stremio && TV.stremio.auraCall;
         function verifyAndSave(service, name, raw) {
             var v = String(raw || "").replace(/\s+/g, "");
-            if (!v) return;
+            if (!v) return Promise.resolve();
             if (!call || !global.APLAndroid.testDebridAsync) {
                 global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
                 if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                 TV.toast(name + " key saved");
-                redraw();
-                return;
+                return Promise.resolve();
             }
             TV.toast("Checking " + name + " key…");
-            call(function (reqId) {
+            return call(function (reqId) {
                 global.APLAndroid.testDebridAsync(reqId, service, v);
             }, 15000).then(function (res) {
                 if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return; }
                 global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
                 if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                 TV.toast(name + " key saved");
-                redraw();
             }, function () {
                 TV.toast("Could not verify " + name + " key.");
             });
         }
-        verifyAndSave("rd", "Real-Debrid", rdKey);
-        verifyAndSave("tb", "TorBox", tbKey);
+        return Promise.all([verifyAndSave("rd", "Real-Debrid", rdKey), verifyAndSave("tb", "TorBox", tbKey)]);
     }
+    var phoneGen = 0;
     function drawPhone(addonFor, keyMode) {
+        var myPhone = ++phoneGen;
         root.innerHTML = "";
         var qr = el("div", "qr");
         var box = el("div", "qr__box", "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;color:#888;font-size:24px'>" + esc(T("Starting…")) + "</div>");
@@ -1143,9 +1142,16 @@
                     stopPhone();
                     var it = r.items[r.items.length - 1];
                     // the TMDB / Debrid keys typed on the phone, with the playlist or alone
-                    if (it.tmdb) takeTmdbKey(it.tmdb);
-                    if (it.rdKey || it.tbKey) takeDebridKeys(it.rdKey, it.tbKey);
-                    if (it.type === "key") { state.innerHTML = "<i></i>" + esc(T("Received! Loading…")); setTimeout(function () { pop(); redraw(); }, 1200); return; }
+                    var keyJobs = [];
+                    if (it.tmdb) keyJobs.push(takeTmdbKey(it.tmdb));
+                    if (it.rdKey || it.tbKey) keyJobs.push(takeDebridKeys(it.rdKey, it.tbKey));
+                    if (it.type === "key") {
+                        state.innerHTML = "<i></i>" + esc(T("Received! Loading…"));
+                        Promise.all(keyJobs).then(function () {
+                            if (myPhone === phoneGen && visible) { pop(); redraw(); }
+                        });
+                        return;
+                    }
                     // Plex from the phone: its code on the screen, to type on plex.tv/link
                     if (it.type === "plex") { replaceTop(plexPage()); return; }
                     if (it.type === "jellyfin") { delete it.epg; if (!it.user && !it.server) return; }
@@ -1164,7 +1170,7 @@
                 esc(T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";
         });
     }
-    function stopPhone() { clearInterval(pollTimer); pollTimer = null; TV.helper.close(); }
+    function stopPhone() { phoneGen++; clearInterval(pollTimer); pollTimer = null; TV.helper.close(); }
 
     /* ---------- loading, with progress ---------- */
     function loadWithProgress(src, done) {

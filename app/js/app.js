@@ -300,14 +300,12 @@
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
                 function afterSetup() {
-                    if (hasData) setTimeout(offerResume, 800);
-                    if (TV.homeConfig && TV.homeConfig.firstRunPrompt) setTimeout(function () { TV.homeConfig.firstRunPrompt(); }, 900);
+                    var needFirstRun = TV.homeConfig && TV.homeConfig.firstRunPrompt && !TV.load("auraHomeSetupV1", 0);
+                    if (needFirstRun) setTimeout(function () { TV.homeConfig.firstRunPrompt(); }, 900);
+                    else if (hasData) setTimeout(offerResume, 900);
                 }
                 if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(afterSetup); }, 700);
-                else {
-                    if (hasData) setTimeout(offerResume, 1200);
-                    if (TV.homeConfig && TV.homeConfig.firstRunPrompt) setTimeout(function () { TV.homeConfig.firstRunPrompt(); }, 900);
-                }
+                else afterSetup();
             }
             // a stop without warning last time (js/crash.js): its box comes first
             if (TV.crash) TV.crash.check(offers); else offers();

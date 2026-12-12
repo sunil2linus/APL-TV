@@ -37,7 +37,10 @@ dev = "--dev" in sys.argv and not release
 out = os.path.join(ROOT, "dist")
 
 config = open(os.path.join(A, "config.xml"), encoding="utf-8").read()
-version = re.search(r'<widget[^>]*\sversion="([^"]+)"', config).group(1)
+base_version = re.search(r'<widget[^>]*\sversion="([^"]+)"', config).group(1)
+fork_file = os.path.join(A, "fork-version.txt")
+fork_num = open(fork_file, encoding="utf-8").read().strip() if os.path.exists(fork_file) else ""
+version = base_version + ("." + fork_num if fork_num.isdigit() else "")
 
 # ---- the web app in the assets
 assets = os.path.join(MAIN, "assets")

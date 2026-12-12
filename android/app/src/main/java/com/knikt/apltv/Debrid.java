@@ -317,73 +317,87 @@ final class Debrid {
             throw new IOException("Real-Debrid did not return a torrent ID");
         }
 
-        JSONObject info = null;
-        List<FileItem> files = Collections.emptyList();
-        for (int attempt = 0; attempt < RD_META_ATTEMPTS; attempt++) {
-            if (attempt > 0) {
-                sleepSilently(RD_META_INTERVAL_MS, "Interrupted while loading Real-Debrid torrent info");
+        boolean keep = false;
+        try {
+            JSONObject info = null;
+            List<FileItem> files = Collections.emptyList();
+            for (int attempt = 0; attempt < RD_META_ATTEMPTS; attempt++) {
+                if (attempt > 0) {
+                    sleepSilently(RD_META_INTERVAL_MS, "Interrupted while loading Real-Debrid torrent info");
+                }
+                info = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(torrentId), key);
+                files = parseRdFiles(info.optJSONArray("files"));
+                if (!files.isEmpty()) break;
+                String status = optStr(info, "status");
+                if (!"magnet_conversion".equals(status)) break;
             }
-            info = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(torrentId), key);
-            files = parseRdFiles(info.optJSONArray("files"));
-            if (!files.isEmpty()) break;
-            String status = optStr(info, "status");
-            if (!"magnet_conversion".equals(status)) break;
-        }
 
-        FileItem chosen = pickVideoFile(files, season, episode);
-        if (chosen == null) {
-            throw new IOException("No playable video file found in Real-Debrid torrent");
-        }
-
-        rdPostForm(
-                RD_BASE + "/torrents/selectFiles/" + urlEncode(torrentId),
-                key,
-                "files=" + chosen.id
-        );
-
-        String link = null;
-        String lastStatus = "";
-        for (int attempt = 0; attempt < RD_POLL_ATTEMPTS; attempt++) {
-            if (attempt > 0) {
-                sleepSilently(RD_POLL_INTERVAL_MS, "Interrupted while waiting for Real-Debrid");
+            FileItem chosen = pickVideoFile(files, season, episode);
+            if (chosen == null) {
+                throw new IOException("No playable video file found in Real-Debrid torrent");
             }
-            JSONObject polled = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(torrentId), key);
-            lastStatus = optStr(polled, "status");
-            if ("magnet_error".equals(lastStatus) || "error".equals(lastStatus)
-                    || "virus".equals(lastStatus) || "dead".equals(lastStatus)) {
-                throw new IOException("Real-Debrid torrent failed (" + lastStatus + ")");
-            }
-            JSONArray links = polled.optJSONArray("links");
-            if (links != null && links.length() > 0 && !links.isNull(0)) {
-                String first = links.optString(0, "").trim();
-                if (!first.isEmpty()) {
-                    link = first;
-                    break;
+
+            rdPostForm(
+                    RD_BASE + "/torrents/selectFiles/" + urlEncode(torrentId),
+                    key,
+                    "files=" + chosen.id
+            );
+
+            String link = null;
+            String lastStatus = "";
+            for (int attempt = 0; attempt < RD_POLL_ATTEMPTS; attempt++) {
+                if (attempt > 0) {
+                    sleepSilently(RD_POLL_INTERVAL_MS, "Interrupted while waiting for Real-Debrid");
+                }
+                JSONObject polled = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(torrentId), key);
+                lastStatus = optStr(polled, "status");
+                if ("magnet_error".equals(lastStatus) || "error".equals(lastStatus)
+                        || "virus".equals(lastStatus) || "dead".equals(lastStatus)) {
+                    throw new IOException("Real-Debrid torrent failed (" + lastStatus + ")");
+                }
+                JSONArray links = polled.optJSONArray("links");
+                if (links != null && links.length() > 0 && !links.isNull(0)) {
+                    String first = links.optString(0, "").trim();
+                    if (!first.isEmpty()) {
+                        link = first;
+                        break;
+                    }
                 }
             }
-        }
 
-        if (link == null) {
-            if ("downloading".equals(lastStatus) || "queued".equals(lastStatus)
-                    || "compressing".equals(lastStatus) || "uploading".equals(lastStatus)
-                    || "magnet_conversion".equals(lastStatus)
-                    || "waiting_files_selection".equals(lastStatus)) {
-                throw new IOException("Not cached on Real-Debrid yet");
+            if (link == null) {
+                if ("downloading".equals(lastStatus) || "queued".equals(lastStatus)
+                        || "compressing".equals(lastStatus) || "uploading".equals(lastStatus)
+                        || "magnet_conversion".equals(lastStatus)
+                        || "waiting_files_selection".equals(lastStatus)) {
+                    throw new IOException("Not cached on Real-Debrid yet");
+                }
+                throw new IOException("Real-Debrid returned no playable links"
+                        + (lastStatus.isEmpty() ? "" : " (" + lastStatus + ")"));
             }
-            throw new IOException("Real-Debrid returned no playable links"
-                    + (lastStatus.isEmpty() ? "" : " (" + lastStatus + ")"));
-        }
 
-        JSONObject unrestricted = rdPostForm(
-                RD_BASE + "/unrestrict/link",
-                key,
-                "link=" + urlEncode(link)
-        );
-        String downloadUrl = optStr(unrestricted, "download");
-        if (downloadUrl.isEmpty()) {
-            throw new IOException("Real-Debrid unrestrict returned no download URL");
+            JSONObject unrestricted = rdPostForm(
+                    RD_BASE + "/unrestrict/link",
+                    key,
+                    "link=" + urlEncode(link)
+            );
+            String downloadUrl = optStr(unrestricted, "download");
+            if (downloadUrl.isEmpty()) {
+                throw new IOException("Real-Debrid unrestrict returned no download URL");
+            }
+            keep = true;
+            return downloadUrl;
+        } finally {
+            if (!keep) {
+                deleteRdTorrentQuietly(key, torrentId);
+            }
         }
-        return downloadUrl;
+    }
+
+    private static void deleteRdTorrentQuietly(String key, String torrentId) {
+        try {
+            request("DELETE", RD_BASE + "/torrents/delete/" + urlEncode(torrentId), key, null, null, 4000, 4000);
+        } catch (Throwable ignored) {}
     }
 
     private static String resolveTb(Context ctx, String hash, int season, int episode) throws IOException {
@@ -410,35 +424,53 @@ final class Debrid {
             throw new IOException("TorBox did not return a torrent ID");
         }
 
-        JSONObject listRoot = tbGetJson(
-                TB_BASE + "/torrents/mylist?id=" + torrentId + "&bypass_cache=true",
-                key
-        );
-        JSONObject torrentObj = extractTorBoxTorrent(listRoot);
-        if (torrentObj == null) {
-            throw new IOException("TorBox torrent details unavailable");
-        }
-
-        List<FileItem> files = parseTbFiles(torrentObj.optJSONArray("files"));
-        FileItem chosen = pickVideoFile(files, season, episode);
-        if (chosen == null) {
-            String state = optStr(torrentObj, "download_state");
-            if ("downloading".equalsIgnoreCase(state) || "metaDL".equalsIgnoreCase(state)) {
-                throw new IOException("Not cached on TorBox yet");
+        boolean keep = false;
+        try {
+            JSONObject listRoot = tbGetJson(
+                    TB_BASE + "/torrents/mylist?id=" + torrentId + "&bypass_cache=true",
+                    key
+            );
+            JSONObject torrentObj = extractTorBoxTorrent(listRoot);
+            if (torrentObj == null) {
+                throw new IOException("TorBox torrent details unavailable");
             }
-            throw new IOException("No playable video file found in TorBox torrent");
-        }
 
-        String dlEndpoint = TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
-                + "&torrent_id=" + torrentId
-                + "&file_id=" + chosen.id
-                + "&zip_link=false";
-        JSONObject dlRoot = tbGetJson(dlEndpoint, key);
-        String downloadUrl = optStr(dlRoot, "data");
-        if (downloadUrl.isEmpty() || !downloadUrl.startsWith("http")) {
-            throw new IOException("TorBox returned an invalid download URL");
+            List<FileItem> files = parseTbFiles(torrentObj.optJSONArray("files"));
+            FileItem chosen = pickVideoFile(files, season, episode);
+            if (chosen == null) {
+                String state = optStr(torrentObj, "download_state");
+                if ("downloading".equalsIgnoreCase(state) || "metaDL".equalsIgnoreCase(state)) {
+                    throw new IOException("Not cached on TorBox yet");
+                }
+                throw new IOException("No playable video file found in TorBox torrent");
+            }
+
+            String dlEndpoint = TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
+                    + "&torrent_id=" + torrentId
+                    + "&file_id=" + chosen.id
+                    + "&zip_link=false";
+            JSONObject dlRoot = tbGetJson(dlEndpoint, key);
+            String downloadUrl = optStr(dlRoot, "data");
+            if (downloadUrl.isEmpty() || !downloadUrl.startsWith("http")) {
+                throw new IOException("TorBox returned an invalid download URL");
+            }
+            keep = true;
+            return downloadUrl;
+        } finally {
+            if (!keep) {
+                deleteTbTorrentQuietly(key, torrentId);
+            }
         }
-        return downloadUrl;
+    }
+
+    private static void deleteTbTorrentQuietly(String key, long torrentId) {
+        try {
+            JSONObject body = new JSONObject();
+            body.put("torrent_id", torrentId);
+            body.put("operation", "delete");
+            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+            request("POST", TB_BASE + "/torrents/controltorrent", key, "application/json; charset=UTF-8", bytes, 4000, 4000);
+        } catch (Throwable ignored) {}
     }
 
     /* ---------- file selection ---------- */

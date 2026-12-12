@@ -665,7 +665,7 @@ function phoneCss() {
 /* The phone page in Polish, keyed by its English texts (the French is written next to each one below) */
 var PHONE_PL = {
     "This code has expired": "Ten kod wygasł",
-    "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Na ekranie otwórz APL TV › Ustawienia › Dodaj playlistę › Z telefonu, a potem zeskanuj nowy kod.",
+    "On the screen, open Aura TV › Settings › From your phone, then scan the new code.": "Na ekranie otwórz Aura TV › Ustawienia › Z telefonu, a potem zeskanuj nowy kod.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Wyślij playlistę na ekran. Trafi na niego bezpośrednio przez Twoją sieć Wi-Fi, bez pośrednictwa żadnej strony internetowej.",
     "Server": "Serwer",
     "Username": "Nazwa użytkownika",
@@ -686,7 +686,7 @@ var PHONE_PL = {
     "TV guide address, XMLTV (optional)": "Adres przewodnika TV, XMLTV (opcjonalnie)",
     "Send to the screen": "Wyślij na ekran",
     "Sent!": "Wysłano!",
-    "Look at your screen: APL TV is loading your playlist.": "Spójrz na ekran: APL TV wczytuje Twoją playlistę.",
+    "Look at your screen: Aura TV is loading your playlist.": "Spójrz na ekran: Aura TV wczytuje Twoją playlistę.",
     "Show the Plex code on the TV": "Pokaż kod Plex na telewizorze",
     "Fill in the server, the username and the password.": "Wpisz serwer, nazwę użytkownika i hasło.",
     "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "Wpisz portal i adres MAC, np. 00:1A:79:12:34:56.",
@@ -697,12 +697,12 @@ var PHONE_PL = {
     "The screen did not answer. Is the phone on the same Wi-Fi?": "Ekran nie odpowiedział. Czy telefon jest w tej samej sieci Wi-Fi?",
     "TMDB key (optional)": "Klucz TMDB (opcjonalnie)",
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Do plakatów, opisów i ocen: Twój darmowy klucz z themoviedb.org (Ustawienia › API). Możesz wysłać sam klucz.",
-    "Look at your screen: APL TV is checking your TMDB key.": "Spójrz na ekran: APL TV sprawdza Twój klucz TMDB."
+    "Look at your screen: Aura TV is checking your TMDB key.": "Spójrz na ekran: Aura TV sprawdza Twój klucz TMDB."
 };
 /* The phone page in Italian, keyed by its English texts */
 var PHONE_IT = {
     "This code has expired": "Questo codice è scaduto",
-    "On the screen, open APL TV › Settings › Add a playlist › From your phone, then scan the new code.": "Sullo schermo, apri APL TV › Impostazioni › Aggiungi una playlist › Dal telefono, poi inquadra il nuovo codice.",
+    "On the screen, open Aura TV › Settings › From your phone, then scan the new code.": "Sullo schermo, apri Aura TV › Impostazioni › Dal telefono, poi inquadra il nuovo codice.",
     "Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.": "Invia la tua playlist allo schermo. Arriva direttamente attraverso il tuo Wi-Fi, senza passare da nessun altro sito.",
     "Server": "Server",
     "Username": "Nome utente",
@@ -720,7 +720,7 @@ var PHONE_IT = {
     "TV guide address, XMLTV (optional)": "Indirizzo guida TV, XMLTV (facoltativo)",
     "Send to the screen": "Invia allo schermo",
     "Sent!": "Inviato!",
-    "Look at your screen: APL TV is loading your playlist.": "Guarda lo schermo: APL TV sta caricando la tua playlist.",
+    "Look at your screen: Aura TV is loading your playlist.": "Guarda lo schermo: Aura TV sta caricando la tua playlist.",
     "Show the Plex code on the TV": "Mostra il codice Plex sulla TV",
     "Fill in the server, the username and the password.": "Inserisci il server, il nome utente e la password.",
     "Fill in the portal and a MAC address like 00:1A:79:12:34:56.": "Inserisci il portale e un indirizzo MAC come 00:1A:79:12:34:56.",
@@ -731,7 +731,7 @@ var PHONE_IT = {
     "The screen did not answer. Is the phone on the same Wi-Fi?": "Lo schermo non ha risposto. Il telefono è sulla stessa rete Wi-Fi?",
     "TMDB key (optional)": "Chiave TMDB (facoltativa)",
     "For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.": "Per locandine, trame e valutazioni: la tua chiave gratuita di themoviedb.org (Settings › API). Puoi inviarla da sola.",
-    "Look at your screen: APL TV is checking your TMDB key.": "Guarda lo schermo: APL TV sta controllando la tua chiave TMDB.",
+    "Look at your screen: Aura TV is checking your TMDB key.": "Guarda lo schermo: Aura TV sta controllando la tua chiave TMDB.",
     "The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.": "Il portale (MAG, Ministra) e l'indirizzo MAC registrato dal fornitore. Il numero di serie e i Device ID solo se li richiede.",
     "Serial number (optional)": "Numero di serie (facoltativo)",
     "Device ID 1 (optional)": "Device ID 1 (facoltativo)",
@@ -817,7 +817,7 @@ var EDIT_TEXT = {
           groupsHint: "Your own lists of channels, shown in Live TV and the Guide after Favorites. Hold \u2261 and drag to move a channel.", rename: "Rename", del: "Delete", addChans: "Add channels", newGroup: "New group",
           favsHint: "Your favorite channels, in the order the TV shows them. Hold \u2261 and drag to move one.", noChans: "No channels yet.", search: "Search a channel", done: "Done", noMatch: "No channel with this name.",
           groupName: "Name of the group", delGroup: "Delete the group \u201C{name}\u201D?", send: "Send to the TV", sent: "Sent!", sentHow: "Look at your TV: your changes are there.",
-          again: "Keep editing", expired: "This code has expired", expiredHow: "On the TV, open APL TV \u203A Settings \u203A Edit on Your Phone, then scan the new code.",
+          again: "Keep editing", expired: "This code has expired", expiredHow: "On the TV, open Aura TV \u203A Settings \u203A Edit on Your Phone, then scan the new code.",
           noAnswer: "The TV did not answer. Is the phone on the same Wi-Fi?", error: "Something went wrong. Scan the code again.", loading: "Loading your playlist\u2026",
           findCat: "Search a category", noCat: "No category with this name.", sel1: "1 selected", seln: "{n} selected", toTop: "To the top", toBottom: "To the bottom",
           moveAfter: "Put after\u2026", placeHint: "Now tap the category they should come after.", cancel: "Cancel",
@@ -830,7 +830,7 @@ var EDIT_TEXT = {
           groupsHint: "Tes propres listes de cha\u00EEnes, dans la TV en direct et le Guide apr\u00E8s les Favoris. Maintiens \u2261 et fais glisser pour d\u00E9placer une cha\u00EEne.", rename: "Renommer", del: "Supprimer", addChans: "Ajouter des cha\u00EEnes", newGroup: "Nouveau groupe",
           favsHint: "Tes cha\u00EEnes favorites, dans l'ordre o\u00F9 la TV les montre. Maintiens \u2261 et fais glisser pour en d\u00E9placer une.", noChans: "Pas encore de cha\u00EEne.", search: "Chercher une cha\u00EEne", done: "OK", noMatch: "Aucune cha\u00EEne avec ce nom.",
           groupName: "Nom du groupe", delGroup: "Supprimer le groupe \u00AB {name} \u00BB ?", send: "Envoyer \u00E0 la TV", sent: "C'est envoy\u00E9 !", sentHow: "Regarde ta TV : tes changements y sont.",
-          again: "Continuer \u00E0 modifier", expired: "Ce code a expir\u00E9", expiredHow: "Sur la TV, ouvre APL TV \u203A R\u00E9glages \u203A Modifier sur ton t\u00E9l\u00E9phone, puis scanne le nouveau code.",
+          again: "Continuer \u00E0 modifier", expired: "Ce code a expir\u00E9", expiredHow: "Sur la TV, ouvre Aura TV \u203A R\u00E9glages \u203A Modifier sur ton t\u00E9l\u00E9phone, puis scanne le nouveau code.",
           noAnswer: "La TV n'a pas r\u00E9pondu. Le t\u00E9l\u00E9phone est-il sur le m\u00EAme Wi-Fi ?", error: "Un probl\u00E8me est survenu. Scanne \u00E0 nouveau le code.", loading: "Chargement de ta playlist\u2026",
           findCat: "Chercher une cat\u00E9gorie", noCat: "Aucune cat\u00E9gorie avec ce nom.", sel1: "1 s\u00E9lectionn\u00E9e", seln: "{n} s\u00E9lectionn\u00E9es", toTop: "Tout en haut", toBottom: "Tout en bas",
           moveAfter: "Placer apr\u00E8s\u2026", placeHint: "Touche maintenant la cat\u00E9gorie apr\u00E8s laquelle les mettre.", cancel: "Annuler",
@@ -843,7 +843,7 @@ var EDIT_TEXT = {
           groupsHint: "Twoje w\u0142asne listy kana\u0142\u00F3w, widoczne w TV na \u017Cywo i w Przewodniku po Ulubionych. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kana\u0142.", rename: "Zmie\u0144 nazw\u0119", del: "Usu\u0144", addChans: "Dodaj kana\u0142y", newGroup: "Nowa grupa",
           favsHint: "Twoje ulubione kana\u0142y w kolejno\u015Bci, w jakiej pokazuje je telewizor. Przytrzymaj \u2261 i przeci\u0105gnij, aby przenie\u015B\u0107 kana\u0142.", noChans: "Brak kana\u0142\u00F3w.", search: "Szukaj kana\u0142u", done: "Gotowe", noMatch: "Brak kana\u0142u o tej nazwie.",
           groupName: "Nazwa grupy", delGroup: "Usun\u0105\u0107 grup\u0119 \u201E{name}\u201D?", send: "Wy\u015Blij do telewizora", sent: "Wys\u0142ano!", sentHow: "Sp\u00F3jrz na telewizor: zmiany ju\u017C tam s\u0105.",
-          again: "Edytuj dalej", expired: "Ten kod wygas\u0142", expiredHow: "Na telewizorze otw\u00F3rz APL TV \u203A Ustawienia \u203A Edytuj na telefonie, a potem zeskanuj nowy kod.",
+          again: "Edytuj dalej", expired: "Ten kod wygas\u0142", expiredHow: "Na telewizorze otw\u00F3rz Aura TV \u203A Ustawienia \u203A Edytuj na telefonie, a potem zeskanuj nowy kod.",
           noAnswer: "Telewizor nie odpowiedzia\u0142. Czy telefon jest w tej samej sieci Wi-Fi?", error: "Co\u015B posz\u0142o nie tak. Zeskanuj kod ponownie.", loading: "Wczytywanie playlisty\u2026",
           findCat: "Szukaj kategorii", noCat: "Brak kategorii o tej nazwie.", sel1: "Zaznaczone: 1", seln: "Zaznaczone: {n}", toTop: "Na g\u00F3r\u0119", toBottom: "Na d\u00F3\u0142",
           moveAfter: "Umie\u015B\u0107 za\u2026", placeHint: "Teraz stuknij kategori\u0119, za kt\u00F3r\u0105 maj\u0105 si\u0119 znale\u017A\u0107.", cancel: "Anuluj",
@@ -851,7 +851,7 @@ var EDIT_TEXT = {
           names: "Nazwy", namesHint: "Nadaj kana\u0142owi dowoln\u0105 nazw\u0119: telewizor poka\u017Ce j\u0105 wsz\u0119dzie (TV na \u017Cywo, przewodnik, wyszukiwanie, Kontynuuj ogl\u0105danie) i zachowa j\u0105 po aktualizacji playlisty. Zostaw pole puste, aby przywr\u00F3ci\u0107 nazw\u0119 od dostawcy.",
           hideCh: "Ukryj", showCh: "Poka\u017C", hiddenCh: "Ukryte",
           renamed: "Ze zmienion\u0105 nazw\u0105", findChan: "Wyszukaj kana\u0142, aby zmieni\u0107 nazw\u0119 lub go ukry\u0107", newName: "Nazwa kana\u0142u", was: "wcze\u015Bniej: {name}", reset: "Nazwa od dostawcy", typeMore: "Wpisz kilka liter nazwy kana\u0142u." },
-    it: {"sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri APL TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"}
+    it: {"sub":"Nascondi o sposta le categorie, crea i tuoi gruppi di canali, ordina i preferiti. Poi invia tutto alla TV.","cats":"Categorie","groups":"Gruppi","favs":"Preferiti","live":"TV","movies":"Film","series":"Serie","catsHint":"L'interruttore nasconde o mostra una categoria ovunque sulla TV; Nascondi tutto / Mostra tutto agiscono su tutto l'elenco, o solo su ciò che trova la ricerca (“ar”, “adult”…). Tieni premuto ≡ e trascina per spostarne una, o tocca le categorie per selezionarle, poi spostale, nascondile o mostrale tutte insieme.","none":"Niente qui.","groupsHint":"Le tue liste di canali, in TV in diretta e nella Guida dopo i Preferiti. Tieni premuto ≡ e trascina per spostare un canale.","rename":"Rinomina","del":"Elimina","addChans":"Aggiungi canali","newGroup":"Nuovo gruppo","favsHint":"I tuoi canali preferiti, nell'ordine in cui la TV li mostra. Tieni premuto ≡ e trascina per spostarne uno.","noChans":"Ancora nessun canale.","search":"Cerca un canale","done":"Fine","noMatch":"Nessun canale con questo nome.","groupName":"Nome del gruppo","delGroup":"Eliminare il gruppo “{name}”?","send":"Invia alla TV","sent":"Inviato!","sentHow":"Guarda la TV: le tue modifiche sono lì.","again":"Continua a modificare","expired":"Questo codice è scaduto","expiredHow":"Sulla TV, apri Aura TV › Impostazioni › Modifica dal telefono, poi inquadra il nuovo codice.","noAnswer":"La TV non ha risposto. Il telefono è sulla stessa rete Wi-Fi?","error":"Qualcosa è andato storto. Inquadra di nuovo il codice.","loading":"Caricamento della playlist…","findCat":"Cerca una categoria","noCat":"Nessuna categoria con questo nome.","sel1":"1 selezionata","seln":"{n} selezionate","toTop":"In cima","toBottom":"In fondo","moveAfter":"Metti dopo…","placeHint":"Ora tocca la categoria dopo la quale metterle.","cancel":"Annulla","hideAll":"Nascondi tutto","showAll":"Mostra tutto","hideN":"Nascondi queste {n}","showN":"Mostra queste {n}","hideSel":"Nascondi","showSel":"Mostra","shownOf":"{n} su {t} visibili sulla TV","names":"Nomi","namesHint":"Dai a un canale il nome che vuoi: la TV lo mostra ovunque (TV in diretta, guida, ricerca, Continua a guardare) e lo mantiene quando la playlist si aggiorna. Lascia vuoto per tornare al nome del fornitore.","renamed":"Rinominati","findChan":"Cerca un canale da rinominare","newName":"Nome del canale","was":"prima: {name}","reset":"Nome del fornitore","typeMore":"Scrivi qualche lettera del canale.","hideCh":"Nascondi","showCh":"Mostra","hiddenCh":"Nascosti"}
 };
 var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid rgba(255,255,255,.08)}.card>.r:first-child{border-top:0}" +
     ".r .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.r small{color:rgba(255,255,255,.5);font-size:13px;margin-left:4px}.r.off .n{opacity:.45}" +
@@ -896,7 +896,7 @@ function editScript() {
         }).join("");
     }
     function draw() {
-        var html = "<h1>APL <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
+        var html = "<h1>Aura <span>TV</span></h1><p class=sub>" + h(L.sub) + "</p>" + seg("tabs", [["cats", L.cats], ["groups", L.groups], ["favs", L.favs], ["names", L.names]], tab);
         if (tab === "cats") {
             html += seg("kinds", [["live", L.live], ["movies", L.movies], ["series", L.series]], kind) + "<p class=hint>" + h(L.catsHint) + "</p>";
             if (cats().length > 8) html += "<input class=find id=find type=search placeholder='" + h(L.findCat) + "' value='" + h(filter) + "' autocomplete=off autocorrect=off autocapitalize=off>";
@@ -1233,7 +1233,7 @@ function ytScript() {
 function editPage(lang, token, ok) {
     var L = {}, mine = EDIT_TEXT[/^fr/i.test(lang || "") ? "fr" : /^pl/i.test(lang || "") ? "pl" : /^it/i.test(lang || "") ? "it" : "en"], k;
     for (k in EDIT_TEXT.en) L[k] = mine[k] || EDIT_TEXT.en[k];          // a text not translated yet: in English
-    var head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>APL TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
+    var head = "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Aura TV</title><style>" + phoneCss() + EDIT_CSS + "</style></head><body>";
     if (!ok) return head + "<div class=done><div class=big>\u231B</div><h2>" + L.expired + "</h2><p>" + L.expiredHow + "</p></div></body></html>";
     return head + "<div id=app></div><script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",L=" + JSON.stringify(L).replace(/</g, "\\u003c") + ";(" + editScript.toString() + ")();</" + "script></body></html>";
 }

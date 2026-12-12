@@ -119,8 +119,8 @@ final class Scraper {
                 tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode));
             }
             if (!primaryQuery.isEmpty()) {
-                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, isSeries, season, episode, deadlineAt));
-                tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, isSeries, season, episode, deadlineAt));
+                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt));
+                tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt));
             }
             if (isSeries && validImdb) {
                 tasks.add(() -> scrapeEztv(cleanImdb, season, episode));
@@ -292,17 +292,55 @@ final class Scraper {
         return hits;
     }
 
+    private static final Pattern YEAR_PATTERN = Pattern.compile("(?:^|[^0-9])(19\\d{2}|20\\d{2})(?:$|[^0-9])");
+
+    private static boolean isAcceptableMovieHit(String name, String expectedTitle, int expectedYear) {
+        if (name == null || name.isEmpty()) return false;
+        if (SE_PATTERN.matcher(name).find() || SEASON_ONLY_PATTERN.matcher(name).find()) return false;
+        if (expectedYear > 0) {
+            Matcher ym = YEAR_PATTERN.matcher(name);
+            boolean sawYear = false, matchedYear = false;
+            while (ym.find()) {
+                int y = Integer.parseInt(ym.group(1));
+                if (y >= 1920 && y <= 2035) {
+                    sawYear = true;
+                    if (Math.abs(y - expectedYear) <= 1) { matchedYear = true; break; }
+                }
+            }
+            if (sawYear && !matchedYear) return false;
+        }
+        if (expectedTitle == null || expectedTitle.isEmpty()) return true;
+        String normName = " " + name.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim() + " ";
+        String[] rawTokens = expectedTitle.toLowerCase(Locale.US).replaceAll("[^a-z0-9]+", " ").trim().split("\\s+");
+        List<String> tokens = new ArrayList<>();
+        for (String tok : rawTokens) {
+            if (tok.length() >= 3) tokens.add(tok);
+        }
+        if (tokens.isEmpty()) {
+            for (String tok : rawTokens) {
+                if (!tok.isEmpty()) tokens.add(tok);
+            }
+        }
+        if (tokens.isEmpty()) return true;
+        int hits = 0;
+        for (String tok : tokens) {
+            if (normName.contains(" " + tok + " ")) hits++;
+        }
+        int needed = tokens.size() <= 2 ? tokens.size() : (int) Math.ceil(tokens.size() * 0.75);
+        return hits >= needed;
+    }
+
     private static List<Hit> scrapeKnaben(
-            String query, String seasonPackQuery, boolean isSeries, int season, int episode, long deadlineAt) {
+            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt) {
         List<Hit> hits = new ArrayList<>();
-        queryKnabenOnce(query, isSeries, season, episode, hits);
+        queryKnabenOnce(query, cleanTitle, year, isSeries, season, episode, hits);
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
-            queryKnabenOnce(seasonPackQuery, true, season, episode, hits);
+            queryKnabenOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits);
         }
         return hits;
     }
 
-    private static void queryKnabenOnce(String query, boolean isSeries, int season, int episode, List<Hit> out) {
+    private static void queryKnabenOnce(String query, String cleanTitle, int year, boolean isSeries, int season, int episode, List<Hit> out) {
         try {
             JSONObject req = new JSONObject();
             req.put("search_type", "100%");
@@ -327,7 +365,7 @@ final class Scraper {
                 if (obj == null) continue;
                 String hash = obj.optString("hash", "");
                 String name = obj.optString("title", "");
-                if (isSeries && !isAcceptableSeriesHit(name, season, episode)) {
+                if (isSeries ? !isAcceptableSeriesHit(name, season, episode) : !isAcceptableMovieHit(name, cleanTitle, year)) {
                     continue;
                 }
                 long size = parseLong(obj, "bytes");
@@ -341,16 +379,16 @@ final class Scraper {
     }
 
     private static List<Hit> scrapeTpb(
-            String query, String seasonPackQuery, boolean isSeries, int season, int episode, long deadlineAt) {
+            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt) {
         List<Hit> hits = new ArrayList<>();
-        queryTpbOnce(query, isSeries, season, episode, hits);
+        queryTpbOnce(query, cleanTitle, year, isSeries, season, episode, hits);
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
-            queryTpbOnce(seasonPackQuery, true, season, episode, hits);
+            queryTpbOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits);
         }
         return hits;
     }
 
-    private static void queryTpbOnce(String query, boolean isSeries, int season, int episode, List<Hit> out) {
+    private static void queryTpbOnce(String query, String cleanTitle, int year, boolean isSeries, int season, int episode, List<Hit> out) {
         try {
             String url = "https://apibay.org/q.php?q=" + urlEncode(query) + "&cat=200";
             String body = httpGet(url);
@@ -363,7 +401,7 @@ final class Scraper {
                 String hash = obj.optString("info_hash", "");
                 if (ZERO_HASH.equals(hash.trim())) continue;
                 String name = obj.optString("name", "");
-                if (isSeries && !isAcceptableSeriesHit(name, season, episode)) {
+                if (isSeries ? !isAcceptableSeriesHit(name, season, episode) : !isAcceptableMovieHit(name, cleanTitle, year)) {
                     continue;
                 }
                 long size = parseLong(obj, "size");

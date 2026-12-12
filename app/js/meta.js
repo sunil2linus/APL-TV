@@ -67,7 +67,7 @@
         ["pa", "Punjabi", /\b(punjabi|ptc\s*punjabi|zee\s*punjabi)\b|\(\s*pun(?:jabi)?\s*\)/i],
         ["ko", "Korean", /\b(korean|k-?drama|kbs|sbs|mbc|tvn|jtbc)\b|\(\s*kor(?:ean)?\s*\)/i],
         ["id", "Indonesian", /\b(indonesian|indonesia|sctv|rcti|indosiar)\b|\(\s*ind(?:onesian)?\s*\)/i],
-        ["ja", "Japanese", /\b(japanese|anime|nhk|fuji\s*tv)\b|\(\s*jpn|japanese\s*\)/i],
+        ["ja", "Japanese", /\b(japanese|anime|nhk|fuji\s*tv)\b|\(\s*(?:jpn|japanese)\s*\)/i],
         ["th", "Thai", /\b(thai|thailand)\b|\(\s*thai\s*\)/i]
     ];
     function hintLangInfo(item) {

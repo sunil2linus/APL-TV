@@ -671,7 +671,9 @@
     };
 
     /* ---------- alert ---------- */
+    var closeOpenAlert = null;
     TV.alert = function (o) {
+        if (closeOpenAlert) { var prev = closeOpenAlert; closeOpenAlert = null; prev(); }
         var root = TV.$("alert");
         root.innerHTML = "";
         var box = el("div", "alert__box");
@@ -683,11 +685,13 @@
         var tiles = buttons.map(function (b) { var d = el("div", "alert__btn" + (b.danger ? " is-danger" : ""), esc(b.label)); btns.appendChild(d); return d; });
         box.appendChild(btns);
         root.appendChild(box);
+        var closed = false;
         var nav = new TV.Nav({
             onSelect: function (i) { close(); if (buttons[i].run) buttons[i].run(); },
             onBack: function () { close(); if (o.onCancel) o.onCancel(); }
         });
-        function close() { root.classList.remove("is-open"); TV.popNav(nav); }
+        function close() { if (closed) return; closed = true; if (closeOpenAlert === close) closeOpenAlert = null; root.classList.remove("is-open"); TV.popNav(nav); }
+        closeOpenAlert = close;
         root.classList.add("is-open");
         TV.pushNav(nav);
         nav.setTiles(tiles, o.focus || 0);

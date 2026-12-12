@@ -488,7 +488,6 @@ final class MpvPlayer {
         currentJson = "[]";
         videoJson = "{}";
         statsJson = "{}";
-        lastRect = new double[]{0, 0, 1920, 1080};
         ui.post(() -> {
             if (surfaceView != null) {
                 if (surfaceView.getParent() == null) {
@@ -570,6 +569,7 @@ final class MpvPlayer {
         videoJson = "{}";
         statsJson = "{}";
         lastSubText = "";
+        lastRect = new double[]{0, 0, 1920, 1080};
         ui.post(() -> {
             resetRefreshRateUi();
             if (surfaceView != null) {

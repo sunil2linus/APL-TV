@@ -451,12 +451,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void open(String url) {
             pendingUrl = url;
             pendingProps.clear();
-            useMpv = mpvPlayer != null && mpvPlayer.isAvailable();
-            if (useMpv) {
-                if (player != null) player.close();
-            } else {
-                if (mpvPlayer != null) mpvPlayer.close();
-            }
+            // Default to Media3 ExoPlayer until AURA_LIVE="0" explicitly selects libmpv
+            useMpv = false;
         }
         @JavascriptInterface public void prepare() {
             String url = pendingUrl;
