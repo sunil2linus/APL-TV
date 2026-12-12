@@ -140,7 +140,20 @@
         this.render = opts.render; this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.onWindow = opts.onWindow || null;
+        this.inner._hlist = this;
     }
+    HList.prototype.setScrollPx = function (x) {
+        var n = this.items.length, step = this.step;
+        if (!n) return 0;
+        var max = Math.max(0, n * step - this.viewW + step * 0.4);
+        x = TV.clamp(x, 0, max);
+        this.scroll = x;
+        var first = Math.max(0, Math.floor(x / step) - 1), last = Math.min(n, Math.ceil((x + this.viewW) / step) + 2);
+        this.fill(first, last, true);
+        this.inner.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
+        if (this.onWindow) this.onWindow(Math.max(0, first - 4), Math.min(n, last + 6));
+        return x;
+    };
     HList.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
@@ -326,7 +339,19 @@
         this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
         this.viewH = opts.viewH || 840;
+        this.inner._grid = this;
     }
+    Grid.prototype.setScrollPx = function (y) {
+        if (!this.items.length) return 0;
+        var rows = Math.ceil(this.items.length / this.cols);
+        var max = Math.max(0, rows * this.ch - this.viewH + 120);
+        y = TV.clamp(y, 0, max);
+        this.scroll = y;
+        var seeFirst = Math.max(0, Math.floor(y / this.ch) - 1), seeLast = Math.ceil((y + this.viewH) / this.ch) + 2;
+        this.fill(seeFirst, seeLast, true);
+        this.inner.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
+        return y;
+    };
     Grid.prototype.set = function (items, index) {
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.scroll = 0; this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;     // as VList and HList do (#4)

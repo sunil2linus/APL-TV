@@ -45,7 +45,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
@@ -68,7 +71,7 @@ final class Helper {
     private static final String UA = "APL TV (Android)";
     private final Context ctx;
     private ServerSocket server;
-    private final ExecutorService pool = Executors.newCachedThreadPool();
+    private ExecutorService pool;
     private volatile boolean running = false;
 
     private final Object lock = new Object();
@@ -82,9 +85,32 @@ final class Helper {
 
     Helper(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
+    private static ExecutorService makePool() {
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                2,
+                12,
+                60L,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(64),
+                new ThreadFactory() {
+                    private int n = 1;
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "aura-helper-" + (n++));
+                        t.setDaemon(true);
+                        return t;
+                    }
+                },
+                new ThreadPoolExecutor.DiscardPolicy()
+        );
+        exec.allowCoreThreadTimeOut(true);
+        return exec;
+    }
+
     /* ---------- the server ---------- */
     synchronized void start() {
         if (running) return;
+        if (pool == null || pool.isShutdown()) pool = makePool();
         running = true;
         bg(() -> {
             try {
@@ -103,8 +129,9 @@ final class Helper {
             }
         });
         bg(() -> {                     // guides are kept 10 minutes after their last use
-            while (true) {
+            while (running) {
                 try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
+                if (!running) return;
                 long now = System.currentTimeMillis();
                 for (Iterator<Map.Entry<String, Epg>> it = epgCache.entrySet().iterator(); it.hasNext(); ) {
                     Epg e = it.next().getValue();
@@ -116,10 +143,16 @@ final class Helper {
     /* Every task of the service runs through this: on Android an error a thread does not catch closes the whole app
        (the page, the video, everything). A request that fails, even for lack of memory, is only that request. */
     private void bg(Runnable r) {
-        pool.execute(() -> {
-            try { r.run(); }
-            catch (Throwable e) { log("background task: " + e); }
-        });
+        ExecutorService p = pool;
+        if (p == null || p.isShutdown()) return;
+        try {
+            p.execute(() -> {
+                try { r.run(); }
+                catch (Throwable e) { log("background task: " + e); }
+            });
+        } catch (Throwable e) {
+            log("background task rejected: " + e);
+        }
     }
     /* Android says memory is short (MainActivity.onTrimMemory), or the page was stopped (it starts again from
        nothing): the guides kept here and IMDb's table are let go; they are read again when the app asks. */
@@ -148,7 +181,7 @@ final class Helper {
     synchronized void stop() {
         running = false;
         try { if (server != null) server.close(); } catch (IOException ignored) {}
-        pool.shutdownNow();
+        if (pool != null) pool.shutdownNow();
     }
 
     private void log(String line) {

@@ -1,6 +1,7 @@
 package com.knikt.apltv;
 
 import android.annotation.TargetApi;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -9,10 +10,12 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.AudioTrack;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import java.util.List;
 
@@ -34,10 +37,38 @@ final class AudioRouter {
             this.mpvAudioSpdif = mpvAudioSpdif != null ? mpvAudioSpdif : "";
             this.maxChannels = maxChannels;
         }
+
+        boolean sameRoute(Profile other) {
+            if (other == null) return false;
+            return isHeadphones == other.isHeadphones
+                    && maxChannels == other.maxChannels
+                    && mpvAudioSpdif.equals(other.mpvAudioSpdif)
+                    && deviceName.equals(other.deviceName);
+        }
     }
+
+    private static volatile Profile cached;
+    private static volatile long lastProbeAt = 0L;
+    private static final Object REFRESH_LOCK = new Object();
 
     private static Profile defaultProfile() {
         return new Profile(false, "Default", "ac3,eac3,dts", 6);
+    }
+
+    /** Fast non-allocating read of the last detected audio route; probes once if uninitialized. */
+    static Profile getCached(Context ctx) {
+        Profile p = cached;
+        if (p != null) return p;
+        return refresh(ctx);
+    }
+
+    /** Re-probes the active audio route and updates the shared cache. */
+    static Profile refresh(Context ctx) {
+        synchronized (REFRESH_LOCK) {
+            Profile p = detect(ctx);
+            cached = p;
+            return p;
+        }
     }
 
     static Profile detect(Context ctx) {
@@ -58,38 +89,116 @@ final class AudioRouter {
                     activeDevice = Api23.probeRoutedDevice();
                 }
                 if (activeDevice != null) {
-                    return Api23.classifyDevice(appCtx, activeDevice);
+                    Profile p = Api23.classifyDevice(appCtx, activeDevice);
+                    cached = p;
+                    return p;
                 }
             }
 
-            return detectLegacy(appCtx, am);
+            Profile p = detectLegacy(appCtx, am);
+            cached = p;
+            return p;
         } catch (Throwable ignored) {
             return defaultProfile();
         }
     }
 
-    static Object registerListener(Context ctx, Runnable onChanged) {
-        if (ctx == null || onChanged == null || Build.VERSION.SDK_INT < 23) return null;
+    private static final class ListenerHandle {
+        final Context appCtx;
+        final AudioManager am;
+        final Handler handler;
+        final Runnable debouncedRefresh;
+        Object deviceCb;
+        Object playbackCb;
+        BroadcastReceiver hdmiReceiver;
+
+        ListenerHandle(Context appCtx, AudioManager am, Handler handler, Runnable debouncedRefresh) {
+            this.appCtx = appCtx;
+            this.am = am;
+            this.handler = handler;
+            this.debouncedRefresh = debouncedRefresh;
+        }
+    }
+
+    static Object registerListener(Context ctx, final Runnable onChanged) {
+        if (ctx == null || onChanged == null) return null;
         try {
-            Context appCtx = ctx.getApplicationContext();
-            if (appCtx == null) appCtx = ctx;
-            AudioManager am = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
+            final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            final AudioManager am = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return null;
-            return Api23.registerCallback(am, onChanged);
+
+            final Handler handler = new Handler(Looper.getMainLooper());
+            final Runnable debouncedRefresh = new Runnable() {
+                @Override
+                public void run() {
+                    Profile prev = cached;
+                    Profile next = refresh(appCtx);
+                    if (prev == null || !prev.sameRoute(next)) {
+                        try {
+                            onChanged.run();
+                        } catch (Throwable ignored) {}
+                    }
+                }
+            };
+            final Runnable scheduleRefresh = new Runnable() {
+                @Override
+                public void run() {
+                    handler.removeCallbacks(debouncedRefresh);
+                    handler.postDelayed(debouncedRefresh, 300);
+                }
+            };
+
+            ListenerHandle handle = new ListenerHandle(appCtx, am, handler, debouncedRefresh);
+
+            if (Build.VERSION.SDK_INT >= 23) {
+                handle.deviceCb = Api23.registerCallback(am, handler, scheduleRefresh);
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                handle.playbackCb = Api26.registerPlaybackCallback(am, handler, scheduleRefresh);
+            }
+            try {
+                BroadcastReceiver rx = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        scheduleRefresh.run();
+                    }
+                };
+                IntentFilter filter = new IntentFilter(AudioManager.ACTION_HDMI_AUDIO_PLUG);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    appCtx.registerReceiver(rx, filter, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    appCtx.registerReceiver(rx, filter);
+                }
+                handle.hdmiReceiver = rx;
+            } catch (Throwable ignored) {}
+
+            return handle;
         } catch (Throwable ignored) {
             return null;
         }
     }
 
-    static void unregisterListener(Context ctx, Object handle) {
-        if (ctx == null || handle == null || Build.VERSION.SDK_INT < 23) return;
+    static void unregisterListener(Context ctx, Object handleObj) {
+        if (!(handleObj instanceof ListenerHandle)) return;
+        ListenerHandle handle = (ListenerHandle) handleObj;
         try {
-            Context appCtx = ctx.getApplicationContext();
-            if (appCtx == null) appCtx = ctx;
-            AudioManager am = (AudioManager) appCtx.getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return;
-            Api23.unregisterCallback(am, handle);
+            handle.handler.removeCallbacks(handle.debouncedRefresh);
         } catch (Throwable ignored) {}
+        if (Build.VERSION.SDK_INT >= 23 && handle.deviceCb != null) {
+            try {
+                Api23.unregisterCallback(handle.am, handle.deviceCb);
+            } catch (Throwable ignored) {}
+        }
+        if (Build.VERSION.SDK_INT >= 26 && handle.playbackCb != null) {
+            try {
+                Api26.unregisterPlaybackCallback(handle.am, handle.playbackCb);
+            } catch (Throwable ignored) {}
+        }
+        if (handle.hdmiReceiver != null) {
+            try {
+                handle.appCtx.unregisterReceiver(handle.hdmiReceiver);
+            } catch (Throwable ignored) {}
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -186,6 +295,7 @@ final class AudioRouter {
     private static final class Api23 {
         static AudioDeviceInfo probeRoutedDevice() {
             AudioTrack track = null;
+            lastProbeAt = SystemClock.elapsedRealtime();
             try {
                 int minBuf = AudioTrack.getMinBufferSize(
                         48000,
@@ -236,6 +346,7 @@ final class AudioRouter {
                         track.release();
                     } catch (Throwable ignored) {}
                 }
+                lastProbeAt = SystemClock.elapsedRealtime();
             }
         }
 
@@ -313,7 +424,7 @@ final class AudioRouter {
             }
         }
 
-        static Object registerCallback(AudioManager am, final Runnable onChanged) {
+        static Object registerCallback(AudioManager am, Handler handler, final Runnable onChanged) {
             AudioDeviceCallback cb = new AudioDeviceCallback() {
                 @Override
                 public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
@@ -325,7 +436,7 @@ final class AudioRouter {
                     if (hasOutputDevice(removedDevices)) safeRun(onChanged);
                 }
             };
-            am.registerAudioDeviceCallback(cb, new Handler(Looper.getMainLooper()));
+            am.registerAudioDeviceCallback(cb, handler);
             return cb;
         }
 
@@ -347,6 +458,29 @@ final class AudioRouter {
             try {
                 r.run();
             } catch (Throwable ignored) {}
+        }
+    }
+
+    @TargetApi(26)
+    private static final class Api26 {
+        static Object registerPlaybackCallback(AudioManager am, Handler handler, final Runnable onChanged) {
+            AudioManager.AudioPlaybackCallback cb = new AudioManager.AudioPlaybackCallback() {
+                @Override
+                public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+                    if (SystemClock.elapsedRealtime() - lastProbeAt < 1200L) return;
+                    try {
+                        onChanged.run();
+                    } catch (Throwable ignored) {}
+                }
+            };
+            am.registerAudioPlaybackCallback(cb, handler);
+            return cb;
+        }
+
+        static void unregisterPlaybackCallback(AudioManager am, Object handle) {
+            if (handle instanceof AudioManager.AudioPlaybackCallback) {
+                am.unregisterAudioPlaybackCallback((AudioManager.AudioPlaybackCallback) handle);
+            }
         }
     }
 }

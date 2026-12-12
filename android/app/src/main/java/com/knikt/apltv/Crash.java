@@ -137,7 +137,7 @@ final class Crash {
             ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
             ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
             am.getMemoryInfo(mi);
-            return am.isLowRamDevice() || (mi.totalMem > 0 && mi.totalMem < 1600L * 1024 * 1024);
+            return am.isLowRamDevice() || (mi.totalMem > 0 && mi.totalMem <= 2200L * 1024 * 1024);
         } catch (Throwable e) { return false; }
     }
     static String memoryJson(Context c) {

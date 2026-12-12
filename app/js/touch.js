@@ -105,6 +105,14 @@
                 }
             };
         }
+        var hl = closest(target, ".lv__cardin");
+        if (hl && hl._hlist) {
+            return {
+                el: hl,
+                get: function () { return hl._hlist.scroll || 0; },
+                set: function (x) { return hl._hlist.setScrollPx(x); }
+            };
+        }
         var box = closest(target, ".detail__eps, .detail__cast, .detail__seasons, .vod__chips, .lv__chips");
         if (!box) return null;
         var inner = matches(box, ".detail__seasons, .lv__chips") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip");
@@ -123,11 +131,31 @@
     }
 
     function findVScroller(target, scope) {
-        var el = closest(target, ".sheet__list, .home, .detail__in, .vod__gridin, .lv__cardin, .search__in");
-        if (!el && scope) {
-            el = scope.querySelector(".sheet__list, .home, .detail__in, .vod__gridin, .lv__cardin, .search__in");
+        // Native-scrollable popup / menu lists (.menu__list, .osd__poplist, .osd__listclip)
+        var nat = closest(target, ".menu__list, .osd__poplist, .osd__listclip");
+        if (nat) {
+            return {
+                el: nat,
+                get: function () { return nat.scrollTop || 0; },
+                set: function (y) {
+                    var max = Math.max(0, (nat.scrollHeight || 0) - (nat.clientHeight || 0));
+                    y = Math.max(0, Math.min(max, y));
+                    nat.scrollTop = y;
+                    return y;
+                }
+            };
         }
+        var sel = ".sheet__list, .home, .detail__in, .vod__gridin, .search__in, .guide__rows, .sports, .match__scroll, .person__in";
+        var el = closest(target, sel);
+        if (!el && scope) el = scope.querySelector(sel);
         if (!el) return null;
+        if (el._grid) {
+            return {
+                el: el,
+                get: function () { return el._grid.scroll || 0; },
+                set: function (y) { return el._grid.setScrollPx(y); }
+            };
+        }
         var wrap = el.parentNode;
         return {
             el: el,
@@ -142,6 +170,43 @@
                 return y;
             }
         };
+    }
+
+    /* ---------- Draggable touch seekbar for fullscreen VOD playback ---------- */
+    var seekTrack = null, seekRatio = -1;
+    function findSeekTrack(target, clientX, clientY) {
+        var osdEl = TV.$("osd");
+        if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("is-shown") || !osdEl.classList.contains("osd--vod")) return null;
+        var tr = closest(target, ".osd__track, .osd__seek .bar, .osd__seek");
+        if (tr && matches(tr, ".osd__seek")) tr = tr.querySelector(".bar") || tr;
+        if (!tr && closest(target, ".osd__bar")) {
+            var cand = osdEl.querySelector(".osd__seek .bar, .osd__track");
+            if (cand && cand.getBoundingClientRect) {
+                var r = cand.getBoundingClientRect();
+                if (clientX >= r.left - 30 && clientX <= r.right + 30 && Math.abs(clientY - (r.top + r.height / 2)) <= 44) tr = cand;
+            }
+        }
+        return tr;
+    }
+    function updateSeekVisual(track, clientX) {
+        if (!track || !track.getBoundingClientRect) return -1;
+        var rect = track.getBoundingClientRect();
+        var ratio = Math.max(0, Math.min(1, (clientX - rect.left) / (rect.width || 1)));
+        var fill = track.querySelector("i");
+        var thumb = track.querySelector("u");
+        var pct = (ratio * 100).toFixed(2) + "%";
+        if (fill) fill.style.width = pct;
+        if (thumb) thumb.style.left = pct;
+        return ratio;
+    }
+    function commitSeek(ratio) {
+        if (ratio < 0 || !TV.player || !TV.player.duration) return;
+        var dur = TV.player.duration();
+        if (dur <= 0) return;
+        var sec = ratio * dur;
+        if (TV.osd && TV.osd.seekTo) TV.osd.seekTo(sec);
+        else if (TV.osd && TV.osd.voice && TV.osd.voice.seekTo) TV.osd.voice.seekTo(sec);
+        else if (TV.player.seekTo) TV.player.seekTo(sec);
     }
 
     var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
@@ -190,12 +255,24 @@
 
     document.addEventListener("touchstart", function (e) {
         markTouch();
+        TV.keyAt = Date.now();
+        if (TV.saver && TV.saver.isOn && TV.saver.isOn() && TV.saver.wake) { TV.saver.wake(); }
         stopInertia();
+        seekTrack = null;
+        seekRatio = -1;
         if (!e.touches || e.touches.length !== 1) {
             touchTracking = false;
             return;
         }
         var t = e.touches[0];
+        var st = findSeekTrack(e.target, t.clientX, t.clientY);
+        if (st) {
+            seekTrack = st;
+            seekRatio = updateSeekVisual(st, t.clientX);
+            touchTracking = true;
+            touchDragged = false;
+            return;
+        }
         touchStartX = touchLastX = t.clientX;
         touchStartY = touchLastY = t.clientY;
         touchLastT = Date.now();
@@ -209,6 +286,14 @@
     document.addEventListener("touchmove", function (e) {
         if (!touchTracking || !e.touches || e.touches.length !== 1) return;
         var t = e.touches[0];
+        if (seekTrack) {
+            if (e.cancelable) e.preventDefault();
+            seekRatio = updateSeekVisual(seekTrack, t.clientX);
+            touchDragged = true;
+            lastDragAt = Date.now();
+            TV.keyAt = lastDragAt;
+            return;
+        }
         var x = t.clientX, y = t.clientY;
         if (!touchAxis) {
             var tdx = x - touchStartX, tdy = y - touchStartY;
@@ -246,6 +331,14 @@
     document.addEventListener("touchend", function () {
         if (!touchTracking) return;
         touchTracking = false;
+        if (seekTrack) {
+            var r = seekRatio;
+            seekTrack = null;
+            seekRatio = -1;
+            lastDragAt = Date.now();
+            commitSeek(r);
+            return;
+        }
         if (touchDragged && activeScroller) {
             lastDragAt = Date.now();
             var sc = activeScroller, pos = scrollerPos, vel = velocity;
@@ -538,7 +631,22 @@
             return;
         }
 
-        // 10. Category / season / filter chips (.chip)
+        // 10. Category / season / filter chips (.chip) and See All pills (.wgrid__pills > div)
+        var wgPill = closest(target, ".wgrid__pills > div");
+        if (wgPill && scope.contains(wgPill)) {
+            var pBox = wgPill.parentNode;
+            if (pBox) {
+                var pills = pBox.querySelectorAll("div");
+                var pIdx = indexOf(pills, wgPill);
+                if (pIdx >= 0) {
+                    sendKey(K.UP);
+                    for (var pi = 0; pi < pills.length; pi++) sendKey(K.LEFT);
+                    for (var pj = 0; pj < pIdx; pj++) sendKey(K.RIGHT);
+                    sendOk();
+                }
+            }
+            return;
+        }
         var chip = closest(target, ".chip");
         if (chip && scope.contains(chip)) {
             ensureViewFocus();

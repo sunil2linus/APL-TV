@@ -118,7 +118,34 @@
     };
     TV.save = function (key, value) {
         memo[key] = value;
-        try { global.localStorage.setItem(PFX + key, JSON.stringify(value)); return true; } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
+        var raw;
+        try { raw = JSON.stringify(value); } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
+        try {
+            global.localStorage.setItem(PFX + key, raw);
+            return true;
+        } catch (e) {
+            // QuotaExceededError: evict rebuildable caches and retry once so user settings/resume/favorites survive
+            try {
+                var ls = global.localStorage, drop = [], i, k;
+                for (i = 0; i < ls.length; i++) {
+                    k = ls.key(i);
+                    if (!k || k === PFX + key) continue;
+                    if (k.indexOf("aura_cache_v1_") === 0 || k === "telugu_olang_v2" || k === PFX + "themeHits" || k === PFX + "stremioHas" || k === PFX + "stremioImdbs") {
+                        drop.push(k);
+                    }
+                }
+                for (i = 0; i < drop.length; i++) {
+                    try { ls.removeItem(drop[i]); } catch (e2) {}
+                }
+                if (drop.length) {
+                    ls.setItem(PFX + key, raw);
+                    TV.log("save recovered " + key + " (evicted " + drop.length + " cache entries)");
+                    return true;
+                }
+            } catch (e3) {}
+            TV.log("save failed " + key + ": " + e.message);
+            return false;
+        }
     };
     TV.drop = function (key) { delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
 

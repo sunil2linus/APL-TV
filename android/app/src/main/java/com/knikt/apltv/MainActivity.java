@@ -117,6 +117,13 @@ public class MainActivity extends Activity {
 
         web.loadUrl(PAGE);
         web.requestFocus();
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                        () -> { if (web != null) { sendKey("keydown", 10009, false); sendKey("keyup", 10009, false); } });
+            } catch (Throwable ignored) {}
+        }
     }
 
     private void fitWebView() {
@@ -185,7 +192,13 @@ public class MainActivity extends Activity {
             @Override public boolean onCheckIsTextEditor() { return editing && super.onCheckIsTextEditor(); }
         };
         web.setBackgroundColor(Color.TRANSPARENT);
-        web.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        web.setLayerType(View.LAYER_TYPE_NONE, null);
+        web.setOnTouchListener((v, ev) -> {
+            if (typing && ev != null && ev.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                endTyping(true, true);
+            }
+            return false;
+        });
         web.setFocusable(true);
         web.setFocusableInTouchMode(true);
         web.setVerticalScrollBarEnabled(false);
@@ -259,6 +272,13 @@ public class MainActivity extends Activity {
         if (mpvPlayer != null) mpvPlayer.page(web);
         web.loadUrl(PAGE);
         web.requestFocus();
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                        () -> { if (web != null) { sendKey("keydown", 10009, false); sendKey("keyup", 10009, false); } });
+            } catch (Throwable ignored) {}
+        }
     }
 
     /* ---------- what APL TV is opened for ----------
@@ -360,8 +380,9 @@ public class MainActivity extends Activity {
                 if (typing) endTyping(true, true);
                 return true;
             });
-            stage.addView(field, new FrameLayout.LayoutParams(600, 60, Gravity.TOP | Gravity.START));
+            stage.addView(field, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START));
         }
+        field.setVisibility(View.VISIBLE);
         int type = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
         if ("secret".equals(kind)) type = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD;
         else if ("url".equals(kind)) type = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI;
@@ -390,7 +411,7 @@ public class MainActivity extends Activity {
         String text = field == null ? "" : field.getText().toString();
         InputMethodManager im = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         if (im != null && field != null) im.hideSoftInputFromWindow(field.getWindowToken(), 0);
-        if (field != null) { field.clearFocus(); field.setFocusable(false); }   // nothing gives it the focus back by itself
+        if (field != null) { field.clearFocus(); field.setFocusable(false); field.setVisibility(View.GONE); }   // nothing gives it the focus back or steals touches
         if (web != null) {
             web.requestFocus();
             /* The keyboard follows the focus to the page (a WebView always says it takes text): closed there too, and
@@ -458,41 +479,48 @@ public class MainActivity extends Activity {
             String url = pendingUrl;
             pendingUrl = null;
             if (url == null) return;
-            if (useMpv) {
-                if (player != null) player.close();
+            boolean runMpv = useMpv && mpvPlayer != null && mpvPlayer.isAvailable();
+            useMpv = runMpv;
+            if (runMpv) {
+                if (player != null) player.releaseInactive();
                 mpvPlayer.open(url);
                 for (String[] kv : pendingProps) mpvPlayer.property(kv[0], kv[1]);
                 pendingProps.clear();
                 mpvPlayer.prepare();
             } else {
-                if (mpvPlayer != null) mpvPlayer.close();
+                if (mpvPlayer != null) mpvPlayer.releaseInactive();
                 player.open(url);
                 for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
                 pendingProps.clear();
                 player.prepare();
             }
         }
-        @JavascriptInterface public void play() { if (useMpv) mpvPlayer.play(); else player.play(); }
-        @JavascriptInterface public void pause() { if (useMpv) mpvPlayer.pause(); else player.pause(); }
-        @JavascriptInterface public void stop() { if (useMpv) mpvPlayer.stop(); else player.stop(); }
+        @JavascriptInterface public void play() { if (useMpv && mpvPlayer != null) mpvPlayer.play(); else if (player != null) player.play(); }
+        @JavascriptInterface public void pause() { if (useMpv && mpvPlayer != null) mpvPlayer.pause(); else if (player != null) player.pause(); }
+        @JavascriptInterface public void stop() { if (useMpv && mpvPlayer != null) mpvPlayer.stop(); else if (player != null) player.stop(); }
         @JavascriptInterface public void close() {
             pendingUrl = null;
             pendingProps.clear();
-            if (useMpv) mpvPlayer.close(); else player.close();
+            if (useMpv && mpvPlayer != null) mpvPlayer.close(); else if (player != null) player.close();
         }
-        @JavascriptInterface public void seek(double ms, int id) { if (useMpv) mpvPlayer.seek((long) ms, id); else player.seek((long) ms, id); }
-        @JavascriptInterface public double duration() { return useMpv ? mpvPlayer.duration() : player.duration(); }
-        @JavascriptInterface public double position() { return useMpv ? mpvPlayer.position() : player.position(); }
-        @JavascriptInterface public void rect(double x, double y, double w, double h) { if (useMpv) mpvPlayer.rect(x, y, w, h); else player.rect(x, y, w, h); }
-        @JavascriptInterface public void method(String m) { if (useMpv) mpvPlayer.method(m); else player.method(m); }
-        @JavascriptInterface public String tracks() { return useMpv ? mpvPlayer.tracksJson() : player.tracksJson(); }
-        @JavascriptInterface public String current() { return useMpv ? mpvPlayer.currentJson() : player.currentJson(); }
-        @JavascriptInterface public void select(String type, int index) { if (useMpv) mpvPlayer.select(type, index); else player.select(type, index); }
-        @JavascriptInterface public void subtitles(boolean on) { if (useMpv) mpvPlayer.subtitles(on); else player.subtitles(on); }
+        @JavascriptInterface public void seek(double ms, int id) { if (useMpv && mpvPlayer != null) mpvPlayer.seek((long) ms, id); else if (player != null) player.seek((long) ms, id); }
+        @JavascriptInterface public double duration() { return (useMpv && mpvPlayer != null) ? mpvPlayer.duration() : (player != null ? player.duration() : 0); }
+        @JavascriptInterface public double position() { return (useMpv && mpvPlayer != null) ? mpvPlayer.position() : (player != null ? player.position() : 0); }
+        @JavascriptInterface public void rect(double x, double y, double w, double h) { if (useMpv && mpvPlayer != null) mpvPlayer.rect(x, y, w, h); else if (player != null) player.rect(x, y, w, h); }
+        @JavascriptInterface public void method(String m) { if (useMpv && mpvPlayer != null) mpvPlayer.method(m); else if (player != null) player.method(m); }
+        @JavascriptInterface public String tracks() { return (useMpv && mpvPlayer != null) ? mpvPlayer.tracksJson() : (player != null ? player.tracksJson() : "[]"); }
+        @JavascriptInterface public String current() { return (useMpv && mpvPlayer != null) ? mpvPlayer.currentJson() : (player != null ? player.currentJson() : "[]"); }
+        @JavascriptInterface public void select(String type, int index) { if (useMpv && mpvPlayer != null) mpvPlayer.select(type, index); else if (player != null) player.select(type, index); }
+        @JavascriptInterface public void subtitles(boolean on) { if (useMpv && mpvPlayer != null) mpvPlayer.subtitles(on); else if (player != null) player.subtitles(on); }
         @JavascriptInterface public void property(String key, String value) {
             if ("AURA_LIVE".equals(key)) {
                 useMpv = !"1".equals(value) && mpvPlayer != null && mpvPlayer.isAvailable();
                 if (!useMpv && mpvPlayer != null) mpvPlayer.close();
+                return;
+            }
+            if ("AURA_AFR".equals(key)) {
+                if (player != null) player.setAfrMode(value);
+                if (mpvPlayer != null) mpvPlayer.setAfrMode(value);
                 return;
             }
             if (pendingUrl != null) pendingProps.add(new String[]{key, value});
@@ -500,15 +528,15 @@ public class MainActivity extends Activity {
             if (mpvPlayer != null) mpvPlayer.property(key, value);
         }
         /* 1.0.11: Stream Info and the Quality button */
-        @JavascriptInterface public String stats() { return useMpv ? mpvPlayer.stats() : player.stats(); }
-        @JavascriptInterface public String videoTracks() { return useMpv ? mpvPlayer.videoJson() : player.videoJson(); }
-        @JavascriptInterface public void selectVideo(int index) { if (useMpv) mpvPlayer.selectVideo(index); else player.selectVideo(index); }
+        @JavascriptInterface public String stats() { return (useMpv && mpvPlayer != null) ? mpvPlayer.stats() : (player != null ? player.stats() : "{}"); }
+        @JavascriptInterface public String videoTracks() { return (useMpv && mpvPlayer != null) ? mpvPlayer.videoJson() : (player != null ? player.videoJson() : "{}"); }
+        @JavascriptInterface public void selectVideo(int index) { if (useMpv && mpvPlayer != null) mpvPlayer.selectVideo(index); else if (player != null) player.selectVideo(index); }
         /* AV Sync, in milliseconds: + the sound later, - earlier (Settings > Playback) */
         @JavascriptInterface public void audioDelay(int ms) {
             Player.audioOffsetUs = Math.max(-2000, Math.min(2000, ms)) * 1000L;
             if (mpvPlayer != null) mpvPlayer.setAudioDelayMs(ms);
         }
-        @JavascriptInterface public void suspend() { if (useMpv) mpvPlayer.suspend(); else player.suspend(); }
+        @JavascriptInterface public void suspend() { if (useMpv && mpvPlayer != null) mpvPlayer.suspend(); else if (player != null) player.suspend(); }
         /* js/crash.js: what Android knows about the last stop without warning, then "answered" */
         /* js/core.js TV.SMALL: { total, free (MB), small, heap } */
         @JavascriptInterface public String memory() { return Crash.memoryJson(MainActivity.this); }
@@ -522,7 +550,7 @@ public class MainActivity extends Activity {
             if ("page".equals(kind)) runOnUiThread(() -> { WebView w = web; if (w != null) w.loadUrl("chrome://crash"); });
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
-        @JavascriptInterface public void restore() { if (useMpv) mpvPlayer.restore(); else player.restore(); }
+        @JavascriptInterface public void restore() { if (useMpv && mpvPlayer != null) mpvPlayer.restore(); else if (player != null) player.restore(); }
         /* fork: hand off a video ExoPlayer cannot decode to an external Android player (VLC, Nova, MX, Just Player, Kodi…) with optional OpenSubtitles URL */
         @JavascriptInterface public boolean openExternal(String url, String title) { return openExternal(url, title, ""); }
         @JavascriptInterface public boolean openExternal(String url, String title, String subUrl) {
@@ -604,6 +632,10 @@ public class MainActivity extends Activity {
         super.onTrimMemory(level);
         if (helper != null && (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE))
             helper.trim("Android asked to free memory (" + level + ")");
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
+            if (!useMpv && mpvPlayer != null) mpvPlayer.releaseInactive();
+            else if (useMpv && player != null) player.releaseInactive();
+        }
     }
     @Override
     protected void onDestroy() {

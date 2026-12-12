@@ -515,6 +515,7 @@ final class Debrid {
             }
             if (bestStrict != null) return bestStrict;
             if (bestEpisodeOnly != null) return bestEpisodeOnly;
+            if (candidates.size() > 1) return null;
         }
 
         FileItem largest = null;

@@ -176,14 +176,33 @@
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
         if (TV.ANDROID) rows.push({
             label: "VOD Player Engine",
-            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (DV / TrueHD)" : "Media3 ExoPlayer (Recommended)",
+            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (ASS / Software)" : "Media3 ExoPlayer (Recommended)",
             acc: "chevron",
-            desc: "Media3 ExoPlayer (with FFmpeg audio) gives reliable video on all TVs, projectors, and phones. Switch to libmpv if you want native Dolby Vision Profile 7 on Shield TV.",
+            desc: "Media3 ExoPlayer (with FFmpeg audio) gives hardware Dolby Vision / HDR10, TrueHD / DTS-HD passthrough, and reliable video on all TVs, projectors, and phones. Switch to libmpv for styled ASS/SSA anime subtitles or software codec fallback.",
             run: function () {
                 choose("VOD Player Engine", "vodPlayer", [
                     ["media3", "Media3 ExoPlayer (Recommended)"],
-                    ["mpv", "libmpv (DV / TrueHD)"]
+                    ["mpv", "libmpv (ASS / Software)"]
                 ]);
+            }
+        });
+        if (TV.ANDROID) rows.push({
+            label: "Match Content Frame Rate",
+            value: { off: T("Off"), seamless: "Seamless Only", always: "Always" }[TV.pref("matchFrameRate")] || T("Off"),
+            acc: "chevron",
+            desc: "Matches your TV or projector refresh rate to the video (e.g. 24 Hz for movies). Off avoids HDMI blackouts on start/stop; Seamless Only switches without a blackout on supported Android 12+ TVs.",
+            run: function () {
+                choose("Match Content Frame Rate", "matchFrameRate", [
+                    ["off", T("Off") + " (Recommended)"],
+                    ["seamless", "Seamless Only (Android 12+)"],
+                    ["always", "Always (May brief HDMI blackout)"]
+                ], function () {
+                    try {
+                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
+                            global.webapis.avplay.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off");
+                        }
+                    } catch (e) {}
+                });
             }
         });
         // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
@@ -307,7 +326,8 @@
                 qr.appendChild(el("div", "alert__qrurl", esc(TV.DONATE.replace(/^https?:\/\//, ""))));
                 TV.alert({ title: T("Support APL TV"), message: T("Scan the code with your phone's camera. Thank you!"), node: qr });
             } });
-        rows.push({ label: "Aura TV", value: T("Version {v}", { v: TV.VERSION }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
+        var runVer = (TV.updater && TV.updater.running && TV.updater.running()) || (global.TV_BUILD && global.TV_BUILD.version) || TV.VERSION;
+        rows.push({ label: "Aura TV", value: T("Version {v}", { v: runVer }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
                     desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
         rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
             T("Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licences), video summaries on YouTube from the official channels.") });

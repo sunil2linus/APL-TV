@@ -335,6 +335,7 @@
             if (TV.ANDROID) {
                 var wantMpv = !opts.live && TV.pref("vodPlayer") === "mpv";
                 try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
             }
             // A server that only lets some players in (core.js remembered which): the same name for its streams
             var ua = TV.uaFor ? TV.uaFor(url) : "";

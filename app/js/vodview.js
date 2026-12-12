@@ -455,12 +455,13 @@
             if (f.top) out = out.map(function (x, i) { return { x: x, v: +(x.wVote || x.rating || 0), i: i }; }).sort(function (a, b) { return b.v - a.v || a.i - b.i; }).map(function (o) { return o.x; });
             return out;
         }
+        var GRID_BATCH = 42;
         function refill(g, keepId) {
             g.items = filtered(g);
             g.cards = []; g.inner.innerHTML = ""; g.step = 0;
-            addCards(g);
             var j = 0;
             if (keepId) g.items.forEach(function (x, k) { if (x.id === keepId) j = k; });
+            addCards(g, Math.max(GRID_BATCH, (Math.floor(j / 7) + 4) * 7));
             g.i = 0;
             if (g.cards.length) focusGrid(j); else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
@@ -481,6 +482,18 @@
             var box = el("div", "vod__grid");
             box.style.top = "350px";
             g.inner = el("div", "vod__gridin");
+            g.inner._vodOnTouchScrollY = function (y) {
+                if (grid !== g) return;
+                var step = g.step || 440;
+                var line = Math.max(0, Math.floor(y / step));
+                var want = (line + 6) * 7;
+                if (want > g.cards.length && g.cards.length < g.items.length) addCards(g, want + GRID_BATCH);
+                for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 5) * 7); k++) {
+                    var c = g.cards[k];
+                    if (c && c._art && !c._loaded) { c._loaded = true; c._art(); }
+                }
+                if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
+            };
             box.appendChild(g.inner); g.el.appendChild(box);
             root.appendChild(g.el);
             document.body.classList.add("in-rows");
@@ -489,13 +502,27 @@
             TV.pushNav(gridScreen);
             gridUpdate(g);
         }
-        function addCards(g) {
-            for (var k = g.cards.length; k < g.items.length; k++) { var c = TV.card.poster(g.items[k]); g.cards.push(c); g.inner.appendChild(c); }
-            g.el.querySelector(".wgrid__n").textContent = g.items.length + " titles" + (g.done ? "" : " · more as you scroll down");
+        function addCards(g, limit) {
+            var cap = Math.min(g.items.length, limit || Math.max(g.cards.length, GRID_BATCH));
+            if (cap > g.cards.length) {
+                var frag = document.createDocumentFragment();
+                for (var k = g.cards.length; k < cap; k++) {
+                    var c = TV.card.poster(g.items[k]);
+                    g.cards.push(c);
+                    frag.appendChild(c);
+                }
+                g.inner.appendChild(frag);
+            }
+            g.el.querySelector(".wgrid__n").textContent = g.items.length + " titles" + (g.done && g.cards.length >= g.items.length ? "" : " · more as you scroll down");
         }
         function focusGrid(i) {
             var g = grid;
-            if (!g || !g.cards.length) return;
+            if (!g || !g.items.length) return;
+            i = TV.clamp(i, 0, g.items.length - 1);
+            if (i >= g.cards.length - 14 && g.cards.length < g.items.length) {
+                addCards(g, Math.max(i + 21, g.cards.length + GRID_BATCH));
+            }
+            if (!g.cards.length) return;
             i = TV.clamp(i, 0, g.cards.length - 1);
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
             g.i = i;
@@ -507,7 +534,7 @@
             if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
             for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
             // near the end: the next page of the row's lists
-            if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
+            if (!g.done && g.cards.length >= g.items.length && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
         }
         function more(g) {
             if (g.asking) return;
@@ -571,8 +598,8 @@
                 if (!d) return;
                 if (code === K.UP && g.i < 7) { g.inPills = true; TV.sound.tick(); if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused"); drawPills(g); return; }
                 var n = g.i + d;
-                if (code === K.DOWN && n >= g.cards.length && Math.floor(g.i / 7) < Math.floor((g.cards.length - 1) / 7)) n = g.cards.length - 1;
-                if (n < 0 || n >= g.cards.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / 7) !== Math.floor(g.i / 7))) { TV.sound.edge(); return; }
+                if (code === K.DOWN && n >= g.items.length && Math.floor(g.i / 7) < Math.floor((g.items.length - 1) / 7)) n = g.items.length - 1;
+                if (n < 0 || n >= g.items.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / 7) !== Math.floor(g.i / 7))) { TV.sound.edge(); return; }
                 TV.sound.tick();
                 focusGrid(n);
             },

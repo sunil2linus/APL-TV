@@ -40,7 +40,7 @@ final class MpvPlayer {
 
     private volatile boolean available;
     private volatile boolean initFailed = false;
-    private boolean initialized = false;
+    private volatile boolean initialized = false;
     private MPVLib lib;
 
     private SurfaceView surfaceView;
@@ -54,18 +54,20 @@ final class MpvPlayer {
     private String lastMethod = "PLAYER_DISPLAY_MODE_LETTER_BOX";
     private double[] lastRect = {0, 0, 1920, 1080};
 
-    private boolean prepared = false;
-    private boolean wantPlay = false;
-    private boolean isPaused = true;
-    private boolean suspended = false;
+    private volatile boolean prepared = false;
+    private volatile boolean wantPlay = false;
+    private volatile boolean isPaused = true;
+    private volatile boolean suspended = false;
     private boolean wasPlaying = false;
     private boolean eofReached = false;
-    private boolean stoppedByUser = false;
-    private boolean inFile = false;
+    private volatile boolean stoppedByUser = false;
+    private volatile boolean inFile = false;
     private int pendingStarts = 0;
     private boolean surfaceAttached = false;
     private boolean pendingLoad = false;
     private String pendingLoadUrl = null;
+    private volatile String afrMode = "off";
+    private boolean afrApplied = false;
 
     private volatile boolean subtitlesEnabled = false;
     private String lastSubText = "";
@@ -177,16 +179,21 @@ final class MpvPlayer {
             }
 
             ActivityManager am = (ActivityManager) act.getSystemService(Context.ACTIVITY_SERVICE);
-            int memClass = am != null ? am.getMemoryClass() : 128;
-            if (memClass >= 256) {
+            long totalMb = 0;
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                totalMb = mi.totalMem >> 20;
+            }
+            if (totalMb > 0 && totalMb <= 2200) {
+                lib.setOptionString("demuxer-max-bytes", "32MiB");
+                lib.setOptionString("demuxer-max-back-bytes", "12MiB");
+            } else if (totalMb >= 3000) {
                 lib.setOptionString("demuxer-max-bytes", "150MiB");
                 lib.setOptionString("demuxer-max-back-bytes", "50MiB");
-            } else if (memClass >= 128) {
-                lib.setOptionString("demuxer-max-bytes", "48MiB");
-                lib.setOptionString("demuxer-max-back-bytes", "16MiB");
             } else {
-                lib.setOptionString("demuxer-max-bytes", "24MiB");
-                lib.setOptionString("demuxer-max-back-bytes", "8MiB");
+                lib.setOptionString("demuxer-max-bytes", "64MiB");
+                lib.setOptionString("demuxer-max-back-bytes", "20MiB");
             }
 
             lib.setOptionString("vo", "null");
@@ -207,7 +214,6 @@ final class MpvPlayer {
             initialized = true;
 
             lib.addObserver(observer);
-            lib.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_INT64);
             lib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_INT64);
             lib.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
             lib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG);
@@ -237,7 +243,7 @@ final class MpvPlayer {
     private void applyAudioProfile() {
         if (lib == null) return;
         try {
-            AudioRouter.Profile p = AudioRouter.detect(act);
+            AudioRouter.Profile p = AudioRouter.getCached(act);
             String channels = p.isHeadphones ? "stereo" : "auto-safe";
             String spdif = p.isHeadphones ? "" : p.mpvAudioSpdif;
             if (!initialized) {
@@ -402,23 +408,53 @@ final class MpvPlayer {
         }
     }
 
+    void setAfrMode(String mode) {
+        final String norm = "seamless".equals(mode) || "always".equals(mode) ? mode : "off";
+        afrMode = norm;
+        if ("off".equals(norm)) {
+            ui.post(this::resetRefreshRateUi);
+        } else if (lastFrameRate > 10.0) {
+            final double fps = lastFrameRate;
+            lastFrameRate = 0.0;
+            applyRefreshRate(fps);
+        }
+    }
+
     private void applyRefreshRate(double fps) {
         if (Build.VERSION.SDK_INT < 30) return;
         if (fps <= 10.0 || fps >= 125.0) return;
+        final String mode = afrMode;
+        if ("off".equals(mode)) return;
+        if ("seamless".equals(mode) && Build.VERSION.SDK_INT < 31) return;
         if (Math.abs(fps - lastFrameRate) <= 0.01) return;
         lastFrameRate = fps;
         final float targetFps = (float) fps;
+        final boolean seamlessOnly = "seamless".equals(mode);
         ui.post(() -> {
             Surface s = surfaceView != null ? surfaceView.getHolder().getSurface() : null;
-            if (s != null && s.isValid()) Api30.setFrameRate(s, targetFps);
+            if (s != null && s.isValid()) {
+                if (Build.VERSION.SDK_INT >= 31) {
+                    Api31.setFrameRate(s, targetFps, seamlessOnly);
+                } else {
+                    Api30.setFrameRate(s, targetFps);
+                }
+                afrApplied = true;
+            }
         });
     }
 
     private void resetRefreshRateUi() {
         lastFrameRate = 0.0;
-        if (Build.VERSION.SDK_INT < 30) return;
+        if (!afrApplied || Build.VERSION.SDK_INT < 30) return;
+        afrApplied = false;
         Surface s = surfaceView != null ? surfaceView.getHolder().getSurface() : null;
-        if (s != null && s.isValid()) Api30.setFrameRate(s, 0f);
+        if (s != null && s.isValid()) {
+            if (Build.VERSION.SDK_INT >= 31) {
+                Api31.setFrameRate(s, 0f, true);
+            } else {
+                Api30.setFrameRate(s, 0f);
+            }
+        }
     }
 
     private void event(String name, String arg) {
@@ -501,6 +537,7 @@ final class MpvPlayer {
         postMpv(() -> {
             pendingLoad = false;
             pendingLoadUrl = null;
+            AudioRouter.refresh(act);
             ensure();
             if (!initialized || lib == null) return;
             audioIds.clear();
@@ -730,6 +767,48 @@ final class MpvPlayer {
             if (!initialized || lib == null || !suspended) return;
             suspended = false;
             if (wasPlaying) lib.setPropertyBoolean("pause", false);
+        });
+    }
+
+    void releaseInactive() {
+        if (!available) return;
+        wantPlay = false;
+        url = null;
+        prepared = false;
+        durationMs = 0.0;
+        positionMs = 0.0;
+        tracksJson = "[]";
+        currentJson = "[]";
+        videoJson = "{}";
+        statsJson = "{}";
+        lastSubText = "";
+        ui.post(() -> {
+            resetRefreshRateUi();
+            if (surfaceView != null) {
+                surfaceView.setVisibility(View.GONE);
+                if (surfaceView.getParent() == root) root.removeView(surfaceView);
+            }
+        });
+        AudioRouter.unregisterListener(act, audioListenerHandle);
+        audioListenerHandle = null;
+        postMpv(() -> {
+            pendingLoad = false;
+            pendingLoadUrl = null;
+            if (mpv != null) mpv.removeCallbacks(ticker);
+            audioIds.clear();
+            textIds.clear();
+            videoIds.clear();
+            inFile = false;
+            stoppedByUser = true;
+            surfaceAttached = false;
+            if (initialized && lib != null) {
+                try { lib.removeObserver(observer); } catch (Throwable ignored) {}
+                try { lib.setPropertyString("vo", "null"); } catch (Throwable ignored) {}
+                try { lib.detachSurface(); } catch (Throwable ignored) {}
+                try { lib.destroy(); } catch (Throwable ignored) {}
+                lib = null;
+                initialized = false;
+            }
         });
     }
 
@@ -967,6 +1046,19 @@ final class MpvPlayer {
     private static final class Api30 {
         static void setFrameRate(Surface surface, float fps) {
             surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+        }
+    }
+
+    @TargetApi(31)
+    private static final class Api31 {
+        static void setFrameRate(Surface surface, float fps, boolean seamlessOnly) {
+            int strategy = seamlessOnly
+                    ? Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+                    : Surface.CHANGE_FRAME_RATE_ALWAYS;
+            int compat = fps == 0f
+                    ? Surface.FRAME_RATE_COMPATIBILITY_DEFAULT
+                    : Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE;
+            surface.setFrameRate(fps, compat, strategy);
         }
     }
 }

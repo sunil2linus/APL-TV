@@ -59,6 +59,10 @@ final class Player {
     private DefaultBandwidthMeter meter;
     private final List<int[]> audio = new ArrayList<>(), text = new ArrayList<>(), video = new ArrayList<>();
     private double[] lastRect = {0, 0, 1920, 1080};
+    private Object audioListener = null;
+    private boolean lastIsHeadphones = false;
+    private volatile String afrMode = "off";
+    private boolean afrApplied = false;
     private static final String UA = "APL TV (Android)";
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
@@ -66,9 +70,11 @@ final class Player {
     /* fork: downmix 3/4/5/6(5.1)/7(6.1)/8(7.1) decoded PCM to 2ch Stereo when headphones are the active output —
        pass 1ch/2ch (mono/stereo) and any unsupported PCM format straight through instead of throwing ConfigurationException */
     private static final class SafeStereoDownmixer implements androidx.media3.common.audio.AudioProcessor {
+        private final android.content.Context ctx;
         private final androidx.media3.common.audio.ChannelMixingAudioProcessor inner = new androidx.media3.common.audio.ChannelMixingAudioProcessor();
         private boolean active = false;
-        SafeStereoDownmixer() {
+        SafeStereoDownmixer(android.content.Context ctx) {
+            this.ctx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
             inner.putChannelMixingMatrix(new androidx.media3.common.audio.ChannelMixingMatrix(3, 2, new float[] {
                 0.6f, 0f,  0f, 0.6f,  0.42f, 0.42f
             }));
@@ -89,7 +95,7 @@ final class Player {
             }));
         }
         @Override public AudioFormat configure(AudioFormat inputAudioFormat) {
-            if (inputAudioFormat.channelCount <= 2) {
+            if (!AudioRouter.getCached(ctx).isHeadphones || inputAudioFormat.channelCount <= 2) {
                 active = false;
                 return AudioFormat.NOT_SET;
             }
@@ -115,10 +121,10 @@ final class Player {
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
-            androidx.media3.exoplayer.audio.AudioSink sink = AudioRouter.detect(ctx).isHeadphones
+            androidx.media3.exoplayer.audio.AudioSink sink = AudioRouter.getCached(ctx).isHeadphones
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
-                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer() })
+                    .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx) })
                     .setEnableFloatOutput(floatOut)
                     .setEnableAudioTrackPlaybackParams(params)
                     .build()
@@ -126,15 +132,15 @@ final class Player {
             if (sink == null) return null;
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
                 @Override public boolean supportsFormat(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.detect(ctx).isHeadphones) return false;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.getCached(ctx).isHeadphones) return false;
                     return super.supportsFormat(format);
                 }
                 @Override public int getFormatSupport(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.detect(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.getCached(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
                     return super.getFormatSupport(format);
                 }
                 @Override public androidx.media3.exoplayer.audio.AudioOffloadSupport getFormatOffloadSupport(Format format) {
-                    if (AudioRouter.detect(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
+                    if (AudioRouter.getCached(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
                     return super.getFormatOffloadSupport(format);
                 }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
@@ -183,6 +189,11 @@ final class Player {
 
     private void ensure() {
         if (exo != null) return;
+        AudioRouter.Profile prof = AudioRouter.refresh(act);
+        lastIsHeadphones = prof.isHeadphones;
+        if (audioListener == null) {
+            audioListener = AudioRouter.registerListener(act, () -> ui.post(this::onAudioRouteChanged));
+        }
         selector = new DefaultTrackSelector(act);
         // IPTV MPEG-TS streams: keyframes not always marked, access units to be found
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
@@ -203,6 +214,7 @@ final class Player {
             .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
             .setLoadControl(load)
             .build();
+        applyExoAfrStrategy();
         view.setPlayer(exo);
         exo.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -210,6 +222,7 @@ final class Player {
                 else if (s == androidx.media3.common.Player.STATE_READY) {
                     durationMs = exo.isCurrentMediaItemLive() || exo.getDuration() == C.TIME_UNSET ? 0 : exo.getDuration();
                     readTracks();
+                    applySurfaceAfr();
                     if (!prepared) { prepared = true; exo.setPlayWhenReady(wantPlay); event("prepared", null); }
                     event("buffering", "false");
                 } else if (s == androidx.media3.common.Player.STATE_ENDED) event("ended", null);
@@ -267,8 +280,100 @@ final class Player {
     void page(WebView w) { web = w; }
 
     /* ---------- AVPlay's calls ---------- */
+    private void onAudioRouteChanged() {
+        AudioRouter.Profile prof = AudioRouter.getCached(act);
+        if (prof.isHeadphones == lastIsHeadphones) return;
+        lastIsHeadphones = prof.isHeadphones;
+        if (exo == null) return;
+        String resumeUrl = url;
+        long resumePos = Math.max(0, exo.getCurrentPosition());
+        boolean resumePlay = wantPlay;
+        boolean wasPrepared = prepared;
+        ui.removeCallbacks(ticker);
+        exo.release();
+        exo = null;
+        if (view != null) view.setPlayer(null);
+        if (resumeUrl == null) return;
+        ensure();
+        url = resumeUrl;
+        prepared = wasPrepared;
+        wantPlay = resumePlay;
+        MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(resumeUrl));
+        String l = resumeUrl.toLowerCase();
+        if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
+        else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
+        exo.setMediaItem(b.build());
+        if (resumePos > 0) exo.seekTo(resumePos);
+        exo.setPlayWhenReady(resumePlay);
+        exo.prepare();
+    }
+
+    void setAfrMode(String mode) {
+        String norm = "seamless".equals(mode) || "always".equals(mode) ? mode : "off";
+        afrMode = norm;
+        ui.post(() -> {
+            applyExoAfrStrategy();
+            if ("off".equals(norm)) resetSurfaceAfr();
+            else applySurfaceAfr();
+        });
+    }
+
+    private void applyExoAfrStrategy() {
+        if (exo == null) return;
+        try {
+            int strategy = "off".equals(afrMode)
+                ? C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                : C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS;
+            exo.setVideoChangeFrameRateStrategy(strategy);
+        } catch (Throwable ignored) {}
+    }
+
+    private void applySurfaceAfr() {
+        if (exo == null || view == null || !"always".equals(afrMode)) return;
+        if (android.os.Build.VERSION.SDK_INT < 30) return;
+        Format v = exo.getVideoFormat();
+        if (v == null || v.frameRate <= 1f) return;
+        View sv = view.getVideoSurfaceView();
+        if (!(sv instanceof android.view.SurfaceView)) return;
+        android.view.Surface s = ((android.view.SurfaceView) sv).getHolder().getSurface();
+        if (s == null || !s.isValid()) return;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                s.setFrameRate(v.frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE,
+                    android.view.Surface.CHANGE_FRAME_RATE_ALWAYS);
+            } else {
+                s.setFrameRate(v.frameRate, android.view.Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE);
+            }
+            afrApplied = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void resetSurfaceAfr() {
+        if (!afrApplied || view == null || android.os.Build.VERSION.SDK_INT < 30) return;
+        afrApplied = false;
+        View sv = view.getVideoSurfaceView();
+        if (!(sv instanceof android.view.SurfaceView)) return;
+        android.view.Surface s = ((android.view.SurfaceView) sv).getHolder().getSurface();
+        if (s == null || !s.isValid()) return;
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 31) {
+                s.setFrameRate(0f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    android.view.Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+            } else {
+                s.setFrameRate(0f, android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     void open(String u) {
         ui.post(() -> {
+            AudioRouter.Profile prof = AudioRouter.refresh(act);
+            if (exo != null && prof.isHeadphones != lastIsHeadphones) {
+                ui.removeCallbacks(ticker);
+                exo.release();
+                exo = null;
+                if (view != null) view.setPlayer(null);
+            }
             ensure();
             url = u; prepared = false; wantPlay = false; durationMs = 0; positionMs = 0; lastSummary = "";
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
@@ -297,8 +402,9 @@ final class Player {
     void close() {
         ui.post(() -> {
             wantPlay = false; url = null; prepared = false;
+            resetSurfaceAfr();
             if (exo != null) { exo.stop(); exo.clearMediaItems(); }
-            view.setVisibility(View.GONE);
+            if (view != null) view.setVisibility(View.GONE);
             tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";
         });
     }
@@ -515,5 +621,32 @@ final class Player {
     /* The app in the background: the picture waits (a channel starts again live when it comes back) */
     void suspend() { ui.post(() -> { if (exo == null || suspended) return; suspended = true; wasPlaying = exo.getPlayWhenReady(); exo.setPlayWhenReady(false); }); }
     void restore() { ui.post(() -> { if (exo == null || !suspended) return; suspended = false; if (wasPlaying) exo.setPlayWhenReady(true); }); }
-    void release() { ui.removeCallbacks(ticker); if (exo != null) { exo.release(); exo = null; } }
+    void releaseInactive() {
+        ui.post(() -> {
+            if (exo == null) return;
+            wantPlay = false; url = null; prepared = false;
+            resetSurfaceAfr();
+            ui.removeCallbacks(ticker);
+            if (audioListener != null) {
+                AudioRouter.unregisterListener(act, audioListener);
+                audioListener = null;
+            }
+            exo.release();
+            exo = null;
+            if (view != null) {
+                view.setPlayer(null);
+                view.setVisibility(View.GONE);
+            }
+            tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";
+        });
+    }
+    void release() {
+        ui.removeCallbacks(ticker);
+        resetSurfaceAfr();
+        if (audioListener != null) {
+            AudioRouter.unregisterListener(act, audioListener);
+            audioListener = null;
+        }
+        if (exo != null) { exo.release(); exo = null; }
+    }
 }

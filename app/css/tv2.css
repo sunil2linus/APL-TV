@@ -342,7 +342,8 @@
 /* ---------- 10. Aura TV touch targets ---------- */
 .top .tabs, .top .tab { pointer-events: auto; }
 .top.is-hidden .tabs, .in-rows .top .tabs, .has-video:not(.in-live):not(.in-guide) .top .tabs, .is-fullscreen .top .tabs { pointer-events: none; }
-.osd.is-open, .osd.is-open .osd__bar, .osd.is-open .osd__list, .osd.is-open .osd__pop, .osd.is-open .osd__nextcard { pointer-events: auto; }
+.osd.is-on, .osd.is-on .osd__bar, .osd.is-on .osd__list, .osd.is-on .osd__pop, .osd.is-on .osd__nextcard, .osd.is-on .osd__seek, .osd.is-on .osd__track { pointer-events: auto; }
+.is-fullscreen .detail { pointer-events: none !important; }
 .menu.is-open, .alert.is-open { pointer-events: auto; }
 body.is-touch .top, body.is-touch.in-rows .top { opacity: 1 !important; transform: none !important; }
 body.is-touch .top .tabs { pointer-events: auto !important; }

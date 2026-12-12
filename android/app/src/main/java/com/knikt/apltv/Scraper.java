@@ -24,8 +24,11 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,6 +39,30 @@ import java.util.zip.GZIPInputStream;
  */
 final class Scraper {
     private static final int THREAD_COUNT = 5;
+    private static final Semaphore SCRAPE_GATE = new Semaphore(2);
+    private static final ExecutorService SCRAPE_POOL = createScrapePool();
+
+    private static ExecutorService createScrapePool() {
+        ThreadPoolExecutor exec = new ThreadPoolExecutor(
+                THREAD_COUNT,
+                THREAD_COUNT * 2,
+                30L,
+                TimeUnit.SECONDS,
+                new LinkedBlockingQueue<Runnable>(32),
+                new ThreadFactory() {
+                    private int n = 1;
+                    @Override
+                    public Thread newThread(Runnable r) {
+                        Thread t = new Thread(r, "aura-scraper-" + (n++));
+                        t.setDaemon(true);
+                        return t;
+                    }
+                },
+                new ThreadPoolExecutor.CallerRunsPolicy()
+        );
+        exec.allowCoreThreadTimeOut(true);
+        return exec;
+    }
     private static final int CONNECT_TIMEOUT_MS = 8000;
     private static final int READ_TIMEOUT_MS = 8000;
     private static final long DEADLINE_MS = 10000L;
@@ -134,9 +161,13 @@ final class Scraper {
             }
 
             Map<String, Hit> deduped = new LinkedHashMap<>();
-            ExecutorService pool = Executors.newFixedThreadPool(THREAD_COUNT);
+            boolean acquired = false;
             try {
-                List<Future<List<Hit>>> futures = pool.invokeAll(tasks, DEADLINE_MS, TimeUnit.MILLISECONDS);
+                acquired = SCRAPE_GATE.tryAcquire(DEADLINE_MS, TimeUnit.MILLISECONDS);
+                if (!acquired) {
+                    return "[]";
+                }
+                List<Future<List<Hit>>> futures = SCRAPE_POOL.invokeAll(tasks, DEADLINE_MS, TimeUnit.MILLISECONDS);
                 for (Future<List<Hit>> f : futures) {
                     if (f.isDone() && !f.isCancelled()) {
                         try {
@@ -146,12 +177,16 @@ final class Scraper {
                             }
                         } catch (Throwable ignored) {
                         }
+                    } else {
+                        f.cancel(true);
                     }
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
             } finally {
-                pool.shutdownNow();
+                if (acquired) {
+                    SCRAPE_GATE.release();
+                }
             }
 
             if (deduped.isEmpty()) {

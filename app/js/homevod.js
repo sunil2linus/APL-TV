@@ -479,8 +479,8 @@
             "?language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + f.lang + "&" + f.q();
     }
     function fetchFeed(f) {
-        var base = feedUrl(f), pages = [];
-        for (var p = 1; p <= (f.pages || 2); p++) pages.push(p);
+        var base = feedUrl(f), pages = [], maxP = TV.SMALL ? 1 : (f.pages || 2);
+        for (var p = 1; p <= maxP; p++) pages.push(p);
         return Promise.all(pages.map(function (n) {
             return tmdb(base + "&page=" + n).then(function (j) { return (j && j.results) || []; }, function () { return null; });
         })).then(function (r) {
@@ -968,8 +968,8 @@
                     var emptyMsg = !key() ? "Add your TMDB key in Settings to see movies and series." :
                         !feedsSnap.length ? "No languages configured. Open Settings \u2192 Home Screen to add languages." :
                         !anyList ? (feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
-                        TV.stremio && TV.stremio.account() && pending ? "Finding the titles your addons have in Full HD or 4K\u2026 They appear here as they are found." :
-                        "Link your Stremio account (with your TorBox addon) in Settings to play these titles.";
+                        TV.stremio && TV.stremio.account() && pending ? "Finding the titles your scrapers & addons have in Full HD or 4K\u2026 They appear here as they are found." :
+                        "Add a Real-Debrid / TorBox key or link a Stremio account in Settings to play these titles.";
 
                     return { rows: rows, empty: emptyMsg };
                 });

@@ -452,8 +452,15 @@
             pumpHas();
         }, 8000);
     }
+    var hasPlayTimer = null;
     function pumpHas() {
         if (hasGapTimer) return;
+        if (TV.player && TV.player.state && TV.player.state() === "PLAYING") {
+            if (!hasPlayTimer) {
+                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 5000);
+            }
+            return;
+        }
         if (hasRunning >= 2 || !hasQueue.length) { scheduleRetries(); return; }
         var j = hasQueue.shift();
         hasRunning++;
