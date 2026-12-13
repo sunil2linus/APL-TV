@@ -258,14 +258,19 @@
         it: /italian|italiano|(^|[^a-z])(it|ita)([^a-z]|$)/i
     };
 
+    var teCatsRef = null, teCatsCache = {};
     function teCats() {
-        var cat = D.catalog && D.catalog(), out = {};
-        if (!cat) return out;
+        var cat = D.catalog && D.catalog();
+        if (!cat) return {};
+        if (cat === teCatsRef) return teCatsCache;
+        var out = {};
         ["movies", "series"].forEach(function (kind) {
             ((cat[kind] && cat[kind].cats) || []).forEach(function (c) {
                 if (!c.media && TE_CAT.test(c.raw || c.name || "")) out[c.id] = 1;
             });
         });
+        teCatsRef = cat;
+        teCatsCache = out;
         return out;
     }
 
@@ -622,6 +627,7 @@
                 if (picked) mine[x._ref.id] = picked;
             });
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
+            var probedCount = 0, probeCap = TV.SMALL ? 8 : 16;
             refs.forEach(function (r) {
                 var x = mine[r.id], l = r.l || f.lang || "", te = l === "te";
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
@@ -630,7 +636,8 @@
                     if (!S2 || !S2.account()) return;
                     if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0);
                     var known = S2.knownHas(type, r.id);
-                    if (known === null) {
+                    if (known === null && probedCount < probeCap) {
+                        probedCount++;
                         pending++;
                         S2.wantHas(type, r.id, function (v) {
                             if (v) { probed(); if (te) S2.imdbOf(type, r.id).then(markTe); }

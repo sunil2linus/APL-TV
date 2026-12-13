@@ -71,9 +71,12 @@
                     return;
                 }
                 if (!strips.length) return;
-                var targetTop = y + 360, best = 0, bestDist = 1e9;
-                for (var i = 0; i < strips.length; i++) {
-                    var d = Math.abs((strips[i].root.offsetTop || 0) - targetTop);
+                if (!page._stripTops || page._stripTops.length !== strips.length) {
+                    page._stripTops = strips.map(function (st) { return st.root.offsetTop || 0; });
+                }
+                var targetTop = y + 360, best = 0, bestDist = 1e9, tops = page._stripTops;
+                for (var i = 0; i < tops.length; i++) {
+                    var d = Math.abs(tops[i] - targetTop);
                     if (d < bestDist) { bestDist = d; best = i; }
                 }
                 if (zone !== best || (info && info.style.display === "none")) {
@@ -181,9 +184,10 @@
                         }, 4000);
                     }
                     box._pRaf = global.requestAnimationFrame(step);
-                }, 10000);
+                }, 9850);
             }
-            cycle();
+            // Defer scrollHeight measurement out of the keydown/touch frame to avoid synchronous forced reflow
+            box._pTimer = setTimeout(function () { box._pTimer = null; cycle(); }, 150);
         }
         /* box: the name, year, rating, IMDb, genres, quality and plot of it (enriched from TMDB when focused) */
         function metaHtml(it, m) {
@@ -354,7 +358,7 @@
         function draw(d) {
             var rows = d.rows || [];
             page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
-            rowsEl.innerHTML = ""; strips = [];
+            rowsEl.innerHTML = ""; strips = []; page._stripTops = null;
             var all = [];
             rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
             if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { empty(d.empty || T("Loading…")); return; }

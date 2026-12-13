@@ -84,8 +84,17 @@
         });
     }
 
-    /* Scripts in order: the update's (kept text) or the screen's files. */
-    var list = useBundle ? bundle.scripts : BUILD.scripts;
+    /* Scripts in order: skip unused i18n bundles (~340 KB saved on English devices) */
+    var wantLang = "en";
+    try {
+        var pr = JSON.parse(global.localStorage.getItem("apltv.prefs") || "{}") || {};
+        var prefLang = pr.language && pr.language !== "auto" ? String(pr.language) : String((global.navigator && global.navigator.language) || "en");
+        wantLang = prefLang.toLowerCase().slice(0, 2);
+    } catch (e) {}
+    var list = (useBundle ? bundle.scripts : BUILD.scripts).filter(function (p) {
+        var m = /^js\/lang-([a-z]{2})\.js$/.exec(p);
+        return !m || m[1] === wantLang;
+    });
     var i = 0;
     (function next() {
         if (i >= list.length) return;

@@ -537,7 +537,7 @@ final class MpvPlayer {
         postMpv(() -> {
             pendingLoad = false;
             pendingLoadUrl = null;
-            AudioRouter.refresh(act);
+            AudioRouter.getCached(act);
             ensure();
             if (!initialized || lib == null) return;
             audioIds.clear();

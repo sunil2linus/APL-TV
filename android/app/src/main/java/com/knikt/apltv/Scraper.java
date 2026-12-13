@@ -70,6 +70,7 @@ final class Scraper {
     private static final long DEADLINE_MS = 4500L;
     private static final long FAST_EXIT_MIN_MS = 1200L;
     private static final long CACHE_TTL_MS = 10L * 60L * 1000L;
+    private static final long EMPTY_CACHE_TTL_MS = 2L * 60L * 1000L;
     private static final int CACHE_MAX = 64;
     private static final Map<String, CacheEntry> SCRAPE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
@@ -82,7 +83,8 @@ final class Scraper {
     private static final class CacheEntry {
         final String json;
         final long at;
-        CacheEntry(String json, long at) { this.json = json; this.at = at; }
+        final long ttl;
+        CacheEntry(String json, long at, long ttl) { this.json = json; this.at = at; this.ttl = ttl; }
     }
     private static final int MAX_HITS = 60;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -135,7 +137,7 @@ final class Scraper {
             final String cacheKey = (isSeries ? "s|" : "m|") + cleanImdb + "|" + cleanTitle.toLowerCase(Locale.US)
                     + "|" + year + "|" + season + "|" + episode + "|" + (Debrid.hasTb(ctx) ? "1" : "0") + (Debrid.hasRd(ctx) ? "1" : "0");
             CacheEntry cached = SCRAPE_CACHE.get(cacheKey);
-            if (cached != null && (System.currentTimeMillis() - cached.at) < CACHE_TTL_MS) {
+            if (cached != null && (System.currentTimeMillis() - cached.at) < cached.ttl) {
                 return cached.json;
             }
 
@@ -240,6 +242,7 @@ final class Scraper {
             }
 
             if (deduped.isEmpty()) {
+                SCRAPE_CACHE.put(cacheKey, new CacheEntry("[]", System.currentTimeMillis(), EMPTY_CACHE_TTL_MS));
                 return "[]";
             }
 
@@ -291,9 +294,7 @@ final class Scraper {
             }
 
             String result = out.toString();
-            if (out.length() > 0) {
-                SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis()));
-            }
+            SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
             return result;
         } catch (Throwable ignored) {
             return "[]";

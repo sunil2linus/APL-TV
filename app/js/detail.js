@@ -511,7 +511,12 @@
         if (!url || it._sUrl === url) return;
         it._sUrl = url; it._streams = null; it._others = null;
         // as each addon answers: the slowest one does not hold the others back
-        function got(r) { if (my !== token) return; it._streams = r.playable; it._others = r.others || []; drawSoon(); }
+        function got(r) {
+            if (my !== token) return;
+            it._streams = r.playable; it._others = r.others || [];
+            if (it._onStreamsPart) it._onStreamsPart(r.playable || []);
+            drawSoon();
+        }
         it._sPromise = TV.stremio.versions(url, got).then(got,
             function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; });
     }
@@ -660,26 +665,43 @@
         var canScrape = it && it.kind === "movie" && TV.stremio && TV.stremio.account && TV.stremio.account();
         if (canScrape && !it._streams) {
             TV.toast("Finding highest quality stream…");
-            var settled = false;
-            var go = function () { if (settled) return; settled = true; launchMovie(it, start); };
-            var timer = setTimeout(go, 6000);
-            var done = function () { clearTimeout(timer); go(); };
+            var settled = false, earlyTimer = null;
+            var go = function () {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                clearTimeout(earlyTimer);
+                it._onStreamsPart = null;
+                launchMovie(it, start);
+            };
+            var timer = setTimeout(go, 5000);
+            var onPart = function (list) {
+                if (settled || !list || !list.length) return;
+                var has4k = list.some(function (x) { return textQualScore(x.label || "") >= 2160; });
+                if (has4k) { go(); return; }
+                if (!earlyTimer) earlyTimer = setTimeout(go, 1200);
+            };
             if (it._sPromise) {
-                it._sPromise.then(done, done);
+                it._onStreamsPart = onPart;
+                it._sPromise.then(go, go);
                 return;
             }
             var lookup = (meta && meta.imdbId) ? Promise.resolve(meta) : (TV.meta && TV.meta.lookup ? TV.meta.lookup(it, (it._ref && it._ref.id) || it.tmdb) : Promise.resolve(null));
             lookup.then(function (m) {
                 var sUrl = it._sUrl || (m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "");
-                if (!sUrl) { done(); return; }
+                if (!sUrl) { go(); return; }
                 it._sUrl = sUrl;
                 if (TV.stremio.rememberTitle && m && m.imdbId) TV.stremio.rememberTitle(m.imdbId, (m && m.title) || it.title || it.name || "", (m && m.year) || it.year || 0);
-                TV.stremio.versions(sUrl).then(function (r) {
+                TV.stremio.versions(sUrl, function (r) {
                     it._streams = (r && r.playable) || [];
                     it._others = (r && r.others) || [];
-                    done();
-                }, done);
-            }, done);
+                    onPart(it._streams);
+                }).then(function (r) {
+                    it._streams = (r && r.playable) || [];
+                    it._others = (r && r.others) || [];
+                    go();
+                }, go);
+            }, go);
             return;
         }
         launchMovie(it, start);

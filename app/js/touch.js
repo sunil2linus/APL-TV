@@ -117,13 +117,12 @@
         if (!box) return null;
         var inner = matches(box, ".detail__seasons, .lv__chips") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip");
         if (!inner) return null;
+        var cachedMax = Math.max(0, (inner.scrollWidth || 0) - (box.clientWidth || 1728) + 120);
         return {
             el: inner,
             get: function () { return Math.max(0, readTranslate(inner, "x")); },
             set: function (x) {
-                var vw = box.clientWidth || 1728;
-                var max = Math.max(0, (inner.scrollWidth || 0) - vw + 120);
-                x = Math.max(0, Math.min(max, x));
+                x = Math.max(0, Math.min(cachedMax, x));
                 inner.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
                 return x;
             }
@@ -134,12 +133,12 @@
         // Native-scrollable popup / menu lists (.menu__list, .osd__poplist, .osd__listclip)
         var nat = closest(target, ".menu__list, .osd__poplist, .osd__listclip");
         if (nat) {
+            var natMax = Math.max(0, (nat.scrollHeight || 0) - (nat.clientHeight || 0));
             return {
                 el: nat,
                 get: function () { return nat.scrollTop || 0; },
                 set: function (y) {
-                    var max = Math.max(0, (nat.scrollHeight || 0) - (nat.clientHeight || 0));
-                    y = Math.max(0, Math.min(max, y));
+                    y = Math.max(0, Math.min(natMax, y));
                     nat.scrollTop = y;
                     return y;
                 }
@@ -157,14 +156,14 @@
             };
         }
         var wrap = el.parentNode;
+        var vh = (wrap && wrap.clientHeight) ? wrap.clientHeight : 1080;
+        var sh = el.scrollHeight || el.offsetHeight || 0;
+        var vMax = Math.max(0, sh - vh + 140);
         return {
             el: el,
             get: function () { return Math.max(0, readTranslate(el, "y")); },
             set: function (y) {
-                var vh = (wrap && wrap.clientHeight) ? wrap.clientHeight : 1080;
-                var sh = el.scrollHeight || el.offsetHeight || 0;
-                var max = Math.max(0, sh - vh + 140);
-                y = Math.max(0, Math.min(max, y));
+                y = Math.max(0, Math.min(vMax, y));
                 el.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
                 if (el._vodOnTouchScrollY) el._vodOnTouchScrollY(y);
                 return y;

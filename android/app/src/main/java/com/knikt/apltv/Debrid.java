@@ -46,9 +46,9 @@ final class Debrid {
     private static final int RESOLVE_READ_TIMEOUT_MS = 15000;
     private static final int TB_BATCH_SIZE = 60;
     private static final int RD_META_ATTEMPTS = 3;
-    private static final long RD_META_INTERVAL_MS = 500L;
-    private static final int RD_POLL_ATTEMPTS = 5;
-    private static final long RD_POLL_INTERVAL_MS = 800L;
+    private static final long RD_META_INTERVAL_MS = 250L;
+    private static final int RD_POLL_ATTEMPTS = 4;
+    private static final long RD_POLL_INTERVAL_MS = 400L;
 
     private static final String RD_BASE = "https://api.real-debrid.com/rest/1.0";
     private static final String TB_BASE = "https://api.torbox.app/v1/api";
@@ -363,6 +363,9 @@ final class Debrid {
                         break;
                     }
                 }
+                if ("downloading".equals(lastStatus) || "queued".equals(lastStatus)) {
+                    break;
+                }
             }
 
             if (link == null) {
@@ -394,10 +397,14 @@ final class Debrid {
         }
     }
 
-    private static void deleteRdTorrentQuietly(String key, String torrentId) {
-        try {
-            request("DELETE", RD_BASE + "/torrents/delete/" + urlEncode(torrentId), key, null, null, 4000, 4000);
-        } catch (Throwable ignored) {}
+    private static void deleteRdTorrentQuietly(final String key, final String torrentId) {
+        Thread t = new Thread(() -> {
+            try {
+                request("DELETE", RD_BASE + "/torrents/delete/" + urlEncode(torrentId), key, null, null, 4000, 4000);
+            } catch (Throwable ignored) {}
+        }, "aura-rd-clean");
+        t.setDaemon(true);
+        t.start();
     }
 
     private static String resolveTb(Context ctx, String hash, int season, int episode) throws IOException {
@@ -463,14 +470,18 @@ final class Debrid {
         }
     }
 
-    private static void deleteTbTorrentQuietly(String key, long torrentId) {
-        try {
-            JSONObject body = new JSONObject();
-            body.put("torrent_id", torrentId);
-            body.put("operation", "delete");
-            byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
-            request("POST", TB_BASE + "/torrents/controltorrent", key, "application/json; charset=UTF-8", bytes, 4000, 4000);
-        } catch (Throwable ignored) {}
+    private static void deleteTbTorrentQuietly(final String key, final long torrentId) {
+        Thread t = new Thread(() -> {
+            try {
+                JSONObject body = new JSONObject();
+                body.put("torrent_id", torrentId);
+                body.put("operation", "delete");
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                request("POST", TB_BASE + "/torrents/controltorrent", key, "application/json; charset=UTF-8", bytes, 4000, 4000);
+            } catch (Throwable ignored) {}
+        }, "aura-tb-clean");
+        t.setDaemon(true);
+        t.start();
     }
 
     /* ---------- file selection ---------- */

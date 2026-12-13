@@ -452,16 +452,20 @@
             pumpHas();
         }, 8000);
     }
-    var hasPlayTimer = null;
+    var hasPlayTimer = null, interactiveStreams = 0, failedDebrid = {};
+    var FAILED_DEBRID_TTL = 10 * 60 * 1000;
     function pumpHas() {
         if (hasGapTimer) return;
-        if (TV.player && TV.player.state && TV.player.state() === "PLAYING") {
+        var busy = (TV.player && TV.player.state && TV.player.state() === "PLAYING")
+            || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
+            || interactiveStreams > 0;
+        if (busy) {
             if (!hasPlayTimer) {
-                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 5000);
+                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 3000);
             }
             return;
         }
-        if (hasRunning >= 2 || !hasQueue.length) { scheduleRetries(); return; }
+        if (hasRunning >= 1 || !hasQueue.length) { scheduleRetries(); return; }
         var j = hasQueue.shift();
         hasRunning++;
         (function (j) {
@@ -702,6 +706,7 @@
         return "";
     }
     function streams(src, type, id, onPart) {
+        interactiveStreams++;
         var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id); });
         var nativeOn = hasNativeDebrid();
         var got = list.map(function () { return []; });
@@ -747,6 +752,7 @@
             })());
         }
         return Promise.all(tasks).then(function (all) {
+            interactiveStreams = Math.max(0, interactiveStreams - 1);
             // others: what an addon gives that the screen cannot play by itself (a torrent, a link needing headers)
             // without a streaming server; shown too, so you see what each addon has
             var out = [], others = [];
@@ -833,6 +839,7 @@
         n += { "2160p": 24, "1440p": 18, "1080p": 15, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
         if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) n += 4; else if (/\bhdr(10\+?)?\b/i.test(t)) n += 2;
         if (x.s.url && (TV.ANDROID || !(x.s.behaviorHints || {}).proxyHeaders)) n += 20;    // plays at once (a debrid service's cached link…)
+        if (/⚡|\[TB ⚡\]|\bcached\b/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n += 8;    // verified instant cached stream over unverified
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
         if (/\bav1\b/i.test(t)) n -= 6;                                                     // many TVs cannot decode it
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
@@ -1006,7 +1013,12 @@
             var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
                              list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
             var ordered = same ? [same].concat(list.filter(function (x) { return x !== same; })) : list.slice();
-            var candidates = ordered.slice(0, 5), idx = 0, lastErr = null;
+            var nowFail = Date.now();
+            var fresh = ordered.filter(function (x) {
+                var fAt = failedDebrid[x.link];
+                return !fAt || (nowFail - fAt) > FAILED_DEBRID_TTL;
+            });
+            var candidates = (fresh.length ? fresh : ordered).slice(0, 5), idx = 0, lastErr = null;
             function tryNext() {
                 if (idx >= candidates.length) return Promise.reject(lastErr || new Error("No playable stream found after " + candidates.length + " links."));
                 var x = candidates[idx++];
@@ -1017,6 +1029,7 @@
                     return resolved;
                 }, function (err) {
                     lastErr = err;
+                    if (/^debrid:\/\//i.test(String(x.link || ""))) failedDebrid[x.link] = Date.now();
                     TV.log("stremio: link " + idx + " failed: " + (err && err.message || err));
                     return tryNext();
                 });

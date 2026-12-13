@@ -288,7 +288,7 @@
                     screen: TV.shell && TV.shell.current ? String(TV.shell.current() || "") : "", playing: playing(), lines: logs.slice(-150) }));
             } catch (e) {}
         }
-        setInterval(function () { if (changed) save(); }, 5000);
+        setInterval(function () { if (changed) save(); }, 30000);
         document.addEventListener("visibilitychange", save);
         // a reload (an update, a new language) or the page closed by the screen: not a stop without warning
         global.addEventListener("pagehide", function () { if (!end) end = "unload"; save(); });

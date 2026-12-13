@@ -355,7 +355,8 @@ body.is-touch .wfocus .wfocus__plot { height: 108px !important; }
 .is-touch-drag { transition: none !important; }
 /* Android TV / Shield TV 60fps boost: skip painting off-screen Home rows and isolate card layout/paint */
 #v-home .row { content-visibility: auto; contain-intrinsic-size: auto 494px; padding-bottom: 40px; margin-bottom: -14px; }
-.row__strip { will-change: transform; }
+.row__strip { will-change: auto; }
+.row.is-active .row__strip, .row__strip.is-touch-drag { will-change: transform; }
 .card, .ep, .pcard { contain: layout style; }
 
 /* ---------- 11. Aura TV Mobile Adaptive Layout (Landscape + Portrait) ---------- */

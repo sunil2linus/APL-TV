@@ -232,6 +232,8 @@
         }).then(function (m) {
             delete inflight[fly];
             m = m && !m.none ? m : null;
+            var mk = Object.keys(memo);
+            if (mk.length >= 250) delete memo[mk[0]];
             memo[key] = m;
             if (m && TV.data && TV.data.checkTheme) TV.data.checkTheme(item, m);
             return m;

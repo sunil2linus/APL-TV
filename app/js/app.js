@@ -14,13 +14,13 @@
     TV.VERSION = "1.4.17";
     TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
     var BASE = [
+        { id: "search", icon: "search", label: T("Search") },
         { id: "home", label: T("Home") },
         { id: "live", label: T("Live TV") },
         { id: "guide", label: T("Guide") },
         { id: "sports", label: T("Sports") },
         { id: "movies", label: T("Movies") },
         { id: "series", label: T("Series") },
-        { id: "search", icon: "search", label: T("Search") },
         { id: "settings", icon: "gear", label: T("Settings") }
     ];
     var TABS = BASE.slice(), mediaIds = "";

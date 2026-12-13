@@ -269,9 +269,16 @@
     };
     Strip.prototype.lazy = function () {
         var w = this.cardW() + this.gap, first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(this.width / w) + 3;
-        for (var i = Math.max(0, first); i < Math.min(this.cards.length, last); i++) {
+        var keepLo = first - 10, keepHi = last + 10;
+        for (var i = 0; i < this.cards.length; i++) {
             var c = this.cards[i];
-            if (c._art && !c._loaded) { c._loaded = true; c._art(); }
+            if (!c) continue;
+            if (i >= first && i < last) {
+                if (c._art && !c._loaded) { c._loaded = true; c._art(); }
+            } else if (c._loaded && (i < keepLo || i > keepHi)) {
+                var img = c.querySelector ? c.querySelector(".card__img") : null;
+                if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); c._loaded = false; }
+            }
         }
     };
     Strip.prototype.focus = function (i, silent) {
@@ -285,16 +292,19 @@
         var w = this.step(), x = i * w, right = this.width - this.left - 140;
         if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
         this.index = i;
+        if (this.cards[i - 1]) TV.lift(this.cards[i - 1]);
         TV.lift(c);
+        if (this.cards[i + 1]) TV.lift(this.cards[i + 1]);
         if (this.active) c.classList.add("is-focused");
         if (x - this.scroll + w > right) this.scroll = x + w - right;
         if (x - this.scroll < 0) this.scroll = x;
-        this.strip.style.transform = "translateX(" + (-this.scroll) + "px)";
+        this.strip.style.transform = "translate3d(" + (-this.scroll) + "px, 0, 0)";
         this.lazy();
         if (!silent) this.onFocus(i, this.items[i], c);
     };
     Strip.prototype.setActive = function (on) {
         this.active = on;
+        if (this.root && this.root.classList) this.root.classList.toggle("is-active", !!on);
         var c = this.cards[this.index];
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);
