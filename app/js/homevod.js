@@ -707,6 +707,10 @@
         if (!x) return 0;
         var y = parseInt(x.year, 10) || 0;
         if (!y && x.released) y = parseInt(String(x.released).slice(0, 4), 10) || 0;
+        if (!y && TV.meta && TV.meta.known) {
+            var km = TV.meta.known(x);
+            if (km && km.year) y = parseInt(km.year, 10) || 0;
+        }
         if (!y) {
             var m = String(x.name || x.title || "").match(/\b(19[5-9]\d|20[0-4]\d)\b/);
             if (m) y = parseInt(m[1], 10) || 0;
@@ -755,7 +759,6 @@
             }
             return Date.UTC(yr, 6, 1);
         }
-        if (x.added > 1e9) return Math.min(Date.now(), x.added * (x.added > 1e12 ? 1 : 1000));
         return 0;
     }
     function byDateDesc(items) {

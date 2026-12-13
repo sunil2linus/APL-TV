@@ -383,8 +383,21 @@
             rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
             if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { empty(d.empty || T("Loading…")); return; }
             featured = [];
-            rows.forEach(function (l) { if (l.hero) featured = featured.concat((l.items || []).filter(function (x) { return x.backdrop; }).slice(0, l.hero)); });
-            if (featured.length < 3) featured = all.filter(function (x) { return x.backdrop; }).slice(0, 8);
+            var minHeroYear = new Date().getFullYear() - 2;
+            function heroOk(x) {
+                if (!x || !x.backdrop) return false;
+                var y = parseInt(x.year, 10) || (x.released ? parseInt(String(x.released).slice(0, 4), 10) : 0) || 0;
+                if (!y && TV.meta && TV.meta.known) {
+                    var km = TV.meta.known(x);
+                    if (km && km.year) y = parseInt(km.year, 10) || 0;
+                }
+                return !y || y >= minHeroYear;
+            }
+            rows.forEach(function (l) { if (l.hero) featured = featured.concat((l.items || []).filter(heroOk).slice(0, l.hero)); });
+            if (featured.length < 3) {
+                var recentAll = all.filter(heroOk).slice(0, 8);
+                featured = recentAll.length ? recentAll : all.filter(function (x) { return x.backdrop; }).slice(0, 8);
+            }
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
             heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "360px";
             drawHero(featured[heroIndex]);
