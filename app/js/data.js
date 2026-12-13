@@ -688,8 +688,12 @@
                 return copy;
             });
         }
-        // A to Z (Settings > Channel Order, issue #18): by the name you see, "Canal+ 2" before "Canal+ 10"; Recent stays by time
-        if (TV.pref("chanOrder") === "az" && catId !== "recent") out = byName(out);
+        // Channel order (Default / A–Z / Z–A); Recent stays by time
+        var ord = TV.pref("chanOrder");
+        if ((ord === "az" || ord === "za") && catId !== "recent") {
+            out = byName(out);
+            if (ord === "za") out = out.slice().reverse();
+        }
         if (catId !== "fav" && catId !== "recent") groupCache[catId] = out;
         return out;
     }

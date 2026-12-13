@@ -120,6 +120,7 @@
                 if (!it.plot && info.info && info.info.plot) it.plot = info.info.plot;
                 var start = startEp();
                 if (start) seasonKeys.forEach(function (k, i) { if (seasons[k].indexOf(start.ep) >= 0) seasonIndex = i; });
+                else if (seasonKeys.length > 1) seasonIndex = seasonKeys.length - 1;
                 // fork: opened from Continue Watching for a series: resume the episode (or play Up Next) straight away
                 if (wantResume && start) {
                     wantResume = false;
@@ -666,9 +667,9 @@
             });
             if (!added) return;
             Object.keys(seasons).forEach(function (k) { seasons[k].sort(function (a, b) { return a.episode - b.episode; }); });
-            var cur = seasonKeys[seasonIndex];
+            var cur = seasonKeys[seasonIndex], wasLatest = seasonIndex === seasonKeys.length - 1;
             seasonKeys = Object.keys(seasons).filter(function (k) { return seasons[k].length; }).sort(function (a, b) { return a - b; });
-            seasonIndex = Math.max(0, seasonKeys.indexOf(cur));
+            seasonIndex = wasLatest && !startEp() ? Math.max(0, seasonKeys.length - 1) : Math.max(0, seasonKeys.indexOf(cur));
             drawSoon();
         });
     }

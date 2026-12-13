@@ -669,6 +669,45 @@ public class MainActivity extends Activity {
                 }
             });
         }
+        @JavascriptInterface public float getBrightness() {
+            try {
+                float b = getWindow().getAttributes().screenBrightness;
+                if (b >= 0f && b <= 1f) return b;
+                int sys = android.provider.Settings.System.getInt(getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 178);
+                return Math.max(0.05f, Math.min(1f, sys / 255f));
+            } catch (Throwable ignored) { return 0.7f; }
+        }
+        @JavascriptInterface public void setBrightness(float level) {
+            final float clamped = Math.max(0.02f, Math.min(1f, level));
+            runOnUiThread(() -> {
+                try {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = clamped;
+                    getWindow().setAttributes(lp);
+                } catch (Throwable ignored) {}
+            });
+        }
+        @JavascriptInterface public float getVolume() {
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return 0.5f;
+                int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+                return max > 0 ? (float) cur / (float) max : 0.5f;
+            } catch (Throwable ignored) { return 0.5f; }
+        }
+        @JavascriptInterface public void setVolume(float level) {
+            final float clamped = Math.max(0f, Math.min(1f, level));
+            runOnUiThread(() -> {
+                try {
+                    android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                    if (am == null) return;
+                    int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                    int idx = Math.round(clamped * max);
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.max(0, Math.min(max, idx)), 0);
+                } catch (Throwable ignored) {}
+            });
+        }
         @JavascriptInterface public String debridStatus() { return Debrid.statusJson(MainActivity.this); }
         @JavascriptInterface public void setDebridKeys(String rdKey, String tbKey) { Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
         @JavascriptInterface public void setScrapersEnabled(boolean on) { Debrid.setScrapersEnabled(MainActivity.this, on); }

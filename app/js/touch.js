@@ -234,6 +234,46 @@
     var touchAxis = "", touchTracking = false, touchDragged = false, lastDragAt = 0;
     var activeScroller = null, scrollerPos = 0, velocity = 0, inertiaRaf = 0;
     var longPressTimer = null, longPressFired = false, longPressTarget = null;
+    var vlcGesture = "", vlcVal = 0.7, vlcHud = null, vlcDim = null, vlcTimer = null;
+
+    function ensureVlcHud() {
+        if (!vlcHud && document.body) {
+            vlcHud = document.createElement("div");
+            vlcHud.className = "vlc__hud";
+            document.body.appendChild(vlcHud);
+            vlcDim = document.createElement("div");
+            vlcDim.className = "vlc__dim";
+            document.body.appendChild(vlcDim);
+        }
+    }
+    function showVlcHud(kind, val) {
+        ensureVlcHud();
+        if (!vlcHud) return;
+        var pct = Math.round(Math.max(0, Math.min(1, val)) * 100);
+        vlcHud.innerHTML = "<div class='vlc__icon'>" + (kind === "bright" ? "☀" : (pct === 0 ? "🔇" : "🔊")) + "</div>" +
+            "<div class='vlc__bar'><i style='width:" + pct + "%'></i></div>" +
+            "<div class='vlc__pct'>" + pct + "%</div>";
+        vlcHud.classList.add("is-on");
+        clearTimeout(vlcTimer);
+        vlcTimer = setTimeout(function () { if (vlcHud) vlcHud.classList.remove("is-on"); }, 900);
+    }
+    function applyVlcGesture(kind, val) {
+        val = Math.max(0, Math.min(1, val));
+        vlcVal = val;
+        if (kind === "bright") {
+            if (global.APLAndroid && global.APLAndroid.setBrightness) {
+                try { global.APLAndroid.setBrightness(Math.max(0.02, val)); } catch (e) {}
+            } else {
+                ensureVlcHud();
+                if (vlcDim) vlcDim.style.opacity = ((1 - val) * 0.75).toFixed(2);
+            }
+        } else if (kind === "vol") {
+            if (global.APLAndroid && global.APLAndroid.setVolume) {
+                try { global.APLAndroid.setVolume(val); } catch (e) {}
+            }
+        }
+        showVlcHud(kind, val);
+    }
 
     function cancelLongPress() {
         if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
@@ -348,6 +388,7 @@
         touchAxis = "";
         touchDragged = false;
         activeScroller = null;
+        vlcGesture = "";
         velocity = 0;
         touchTracking = true;
         cancelLongPress();
@@ -392,8 +433,33 @@
                 activeScroller = findHScroller(e.target);
                 touchAxis = activeScroller ? "x" : "none";
             } else {
-                activeScroller = findVScroller(e.target, scope);
-                touchAxis = activeScroller ? "y" : "none";
+                var osdFs = document.body && document.body.classList.contains("is-fullscreen") && TV.$("osd") && TV.$("osd").classList.contains("is-on") && !TV.$("osd").classList.contains("has-list");
+                if (osdFs && !closest(e.target, ".osd__bar, .osd__list, .osd__pop, .osd__nextcard")) {
+                    var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;
+                    if (touchStartX < vw * 0.45) {
+                        vlcGesture = "bright";
+                        vlcVal = (global.APLAndroid && global.APLAndroid.getBrightness) ? global.APLAndroid.getBrightness() : 0.7;
+                        touchAxis = "vlc";
+                        touchDragged = true;
+                        lastDragAt = Date.now();
+                    } else if (touchStartX > vw * 0.55) {
+                        vlcGesture = "vol";
+                        vlcVal = (global.APLAndroid && global.APLAndroid.getVolume) ? global.APLAndroid.getVolume() : 0.6;
+                        touchAxis = "vlc";
+                        touchDragged = true;
+                        lastDragAt = Date.now();
+                    }
+                }
+                if (touchAxis !== "vlc") {
+                    activeScroller = findVScroller(e.target, scope);
+                    touchAxis = activeScroller ? "y" : "none";
+                }
+            }
+            if (touchAxis === "vlc") {
+                var vh0 = (document.documentElement && document.documentElement.clientHeight) || 720;
+                applyVlcGesture(vlcGesture, vlcVal + (touchLastY - y) / Math.max(240, vh0 * 0.65));
+                touchLastX = x; touchLastY = y; touchLastT = Date.now();
+                return;
             }
             if (!activeScroller) {
                 touchDragged = true;
@@ -403,6 +469,12 @@
             lastDragAt = Date.now();
             scrollerPos = activeScroller.get();
             if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
+        }
+        if (touchAxis === "vlc" && vlcGesture) {
+            var vh1 = (document.documentElement && document.documentElement.clientHeight) || 720;
+            applyVlcGesture(vlcGesture, vlcVal + (touchLastY - y) / Math.max(240, vh1 * 0.65));
+            touchLastX = x; touchLastY = y; touchLastT = Date.now(); lastDragAt = touchLastT;
+            return;
         }
         if (!activeScroller) return;
         var now = Date.now(), dt = Math.max(4, now - touchLastT);

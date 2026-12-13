@@ -16,7 +16,7 @@
     var FULL = [0, 0, 1920, 1080];
     var root, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
     var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
-    var mLive = null, mStage = null, mVideo = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
+    var mLive = null, mStage = null, mVideo = null, mWait = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
     var tvLive = null, tvCatBox = null, tvChanBox = null, tvVideo = null, tvEpg = null, catVList = null, chanVList = null;
     function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
 
@@ -98,6 +98,7 @@
         tvChanBox = el("div", "tvlive__chans");
         var tvRight = el("div", "tvlive__right");
         tvVideo = el("div", "tvlive__video");
+        tvVideo.appendChild(wait);
         tvEpg = el("div", "tvlive__epg");
         tvRight.appendChild(tvVideo);
         tvRight.appendChild(tvEpg);
@@ -132,6 +133,8 @@
         mLive = el("div", "mlive");
         mStage = el("div", "mlive__stage");
         mVideo = el("div", "mlive__video");
+        mWait = el("div", "lv__wait is-hidden", "<div class='osd__spin'></div>");
+        mVideo.appendChild(mWait);
         mStageInfo = el("div", "mlive__stagebar");
         mStage.appendChild(mVideo);
         mStage.appendChild(mStageInfo);
@@ -168,9 +171,30 @@
             "</div><div class='mlive__fsbtn'>" + esc(T("Full Screen")) + "</div>";
     }
 
+    function setWait(on) {
+        if (wait) wait.classList.toggle("is-hidden", !on);
+        if (mWait) mWait.classList.toggle("is-hidden", !on);
+    }
+
+    function cycleChanSort() {
+        var cur = TV.pref("chanOrder") || "default";
+        var next = cur === "default" ? "az" : cur === "az" ? "za" : "default";
+        TV.setPref("chanOrder", next);
+        if (D.regroup) D.regroup();
+        var lbl = next === "az" ? "A–Z" : next === "za" ? "Z–A" : "Default";
+        TV.toast("Sort: " + lbl);
+        renderMobileCats();
+        loadCategory(playing && playing.id);
+    }
+
     function renderMobileCats() {
         if (!mCats) return;
         mCats.innerHTML = "";
+        var curSort = TV.pref("chanOrder") || "default";
+        var sortLbl = curSort === "az" ? "A–Z" : curSort === "za" ? "Z–A" : "Sort";
+        var sortBtn = el("div", "mlive__cat mlive__sort", "⇅ " + esc(sortLbl));
+        sortBtn.addEventListener("click", function (ev) { ev.stopPropagation(); cycleChanSort(); });
+        mCats.appendChild(sortBtn);
         cats.forEach(function (c, i) {
             var b = el("div", "mlive__cat" + (i === catIndex ? " is-current" : ""));
             var ic = c.id === "fav" ? TV.icon("star", 20) : c.id === "pick" ? TV.icon("list", 20) : "";
@@ -280,7 +304,6 @@
         root.innerHTML = "";
         root.appendChild(el("div", "lv__scrim"));
         wait = el("div", "lv__wait is-hidden", "<div class='osd__spin'></div>");
-        root.appendChild(wait);
         hero = el("div", "lv__hero");
         root.appendChild(hero);
         var chips = el("div", "lv__chips");
@@ -524,7 +547,7 @@
         if (!built) build();
         playing = ch;
         markPlaying();
-        wait.classList.remove("is-hidden");
+        setWait(true);
         D.pushRecent(ch.id);
         TV.setPref("lastChannel", ch.id);
         more = more || {};
@@ -551,19 +574,19 @@
         }
         TV.player.play(addr, {
             live: true, rect: rect || FULL, uhd: ch.q === "4K",
-            onBuffering: function (b) { if (TV.osd.isOpen()) TV.osd.buffering(b); else wait.classList.toggle("is-hidden", !b); },
-            onPlaying: function () { wait.classList.add("is-hidden"); if (TV.osd.isOpen()) TV.osd.buffering(false); },
+            onBuffering: function (b) { if (TV.osd.isOpen()) TV.osd.buffering(b); else setWait(b); },
+            onPlaying: function () { setWait(false); if (TV.osd.isOpen()) TV.osd.buffering(false); },
             // the picture moves: no spinner left, in Live TV or full screen
-            onTime: function (ms) { seen = true; if (!wait.classList.contains("is-hidden")) wait.classList.add("is-hidden"); if (TV.osd.isOpen()) TV.osd.buffering(false); if (more.onTime) more.onTime(ms); },
+            onTime: function (ms) { seen = true; setWait(false); if (TV.osd.isOpen()) TV.osd.buffering(false); if (more.onTime) more.onTime(ms); },
             onReconnect: function (n) {
                 if (n >= 2 && tryTs(true)) return;
-                if (TV.osd.isOpen()) TV.osd.buffering(true); else wait.classList.remove("is-hidden");
+                if (TV.osd.isOpen()) TV.osd.buffering(true); else setWait(true);
             },
             onError: function (e) {
                 TV.log("channel " + ch.name + " failed: " + e);
                 if (more.onError && more.onError(e) === true) return;
                 if (tryTs()) return;
-                wait.classList.add("is-hidden");
+                setWait(false);
                 // refused right after a video of the same provider was left (#27): it is the provider still counting it
                 var msg = /^held /.test(String(e)) ? T("Your provider still counts the video you just left. With an account for one screen, wait a few minutes, then try again.") : T("This channel is not available right now.");
                 if (TV.osd.isOpen()) TV.osd.error(msg, String(e));
@@ -616,6 +639,7 @@
                 if (inFav) loadCategory(); else { cards.refresh(); showInfo(cards.current()); }
             } },
             { label: T("Watch in Multiview"), icon: "grid", run: function () { TV.multiview.open([ch]); } },
+            { label: "Sort Channels: " + ((TV.pref("chanOrder") || "default") === "az" ? "A–Z" : (TV.pref("chanOrder") || "default") === "za" ? "Z–A" : "Default"), icon: "list", run: function () { cycleChanSort(); } },
             { label: T("Full Screen"), icon: "tv", run: function () { fullScreen(ch); } }
         ];
         items.splice(1, 0, { label: T("Add to a Group"), icon: "plus", run: function () { groupMenu(ch); } },
