@@ -172,11 +172,17 @@
        the playlist: its file read and kept, the public guides of several countries. Settings turns both on again, and
        that choice stays. Light Mode left: what it turned off comes back. */
     var smallSet = TV.load("smallSet", 0);
+    var tinyRam = TV.RAM_MB > 0 && TV.RAM_MB < 1500;
     if (TV.SMALL && !smallSet) {
-        TV.save("smallSet", { tvGuide: TV.pref("tvGuide"), motion: TV.pref("motion") });
+        TV.save("smallSet", { tvGuide: TV.pref("tvGuide"), motion: TV.pref("motion"), v: 2 });
         TV.setPref("tvGuide", false);
-        TV.setPref("motion", false);
+        if (tinyRam) TV.setPref("motion", false);
         TV.smallFirst = true;
+    } else if (TV.SMALL && smallSet && !smallSet.v && !tinyRam) {
+        // Restore animations on 2 GB devices that previously had motion disabled by Light Mode
+        if (TV.pref("motion") === false && smallSet.motion !== false) TV.setPref("motion", true);
+        smallSet.v = 2;
+        TV.save("smallSet", smallSet);
     } else if (!TV.SMALL && smallSet) {
         var was = typeof smallSet === "object" ? smallSet : { tvGuide: true, motion: true };
         if (TV.pref("tvGuide") === false && was.tvGuide !== false) TV.setPref("tvGuide", true);
