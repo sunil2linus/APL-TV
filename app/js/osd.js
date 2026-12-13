@@ -51,6 +51,13 @@
         applySubStyle();
     }
     function renderRow(c) {
+        if (listMode === "cats") {
+            var r = el("div", "crow crow--cat");
+            var ic = c.id === "fav" ? TV.icon("star", 26) : c.mine ? TV.icon("tv", 26) : TV.icon("list", 24);
+            r.innerHTML = "<div class='crow__catic'>" + ic + "</div><div class='crow__txt'><div class='crow__name'>" + esc(c.name) + "</div>" +
+                (c.count ? "<div class='crow__prog'>" + esc(String(c.count)) + "</div>" : "") + "</div><div class='crow__fav'>" + TV.icon("chevron", 24) + "</div>";
+            return r;
+        }
         var r = el("div", "crow"), n = TV.epg.now(c), cur = n && n.cur, logo = el("div", "crow__logo");
         TV.logoBox(logo, c);
         r.appendChild(el("div", "crow__num", String(c.num)));
@@ -68,7 +75,7 @@
     function show(ms) {
         root.classList.add("is-shown");
         clearTimeout(hideTimer);
-        if (ms !== 0) hideTimer = setTimeout(function () { if (!busy()) root.classList.remove("is-shown"); }, ms || 5000);
+        if (ms !== 0) hideTimer = setTimeout(function () { if (!busy()) root.classList.remove("is-shown"); }, ms || 1500);
     }
     function hideBar() { clearTimeout(hideTimer); root.classList.remove("is-shown"); }
     function tickClock() { clock.textContent = TV.hhmm(new Date()); }
@@ -841,16 +848,40 @@
         zapTo(ctx[(i + d + n) % n]);
     }
     function indexIn(arr, c) { for (var i = 0; i < arr.length; i++) if (arr[i].id === c.id || (arr[i].variants && arr[i].variants.some(function (v) { return v.id === c.id; }))) return i; return -1; }
-    function openList() {
-        var cat = D.catOf(ctx[0] || ch);
-        list.firstChild.innerHTML = "<span>" + esc(ctx === D.favChannels() ? T("Favorites") : (cat.name || T("Channels"))) + "</span><small>" + ctx.length + "</small>";
+    var listMode = "chans", listCatName = "", listCats = [];
+    function openCatList() {
+        listMode = "cats";
+        listCats = (TV.live && TV.live.categories ? TV.live.categories() : []).filter(function (x) { return x && x.id !== "pick"; });
+        var head = list.firstChild;
+        head.innerHTML = "<span>" + esc(T("Categories")) + "</span><small>" + listCats.length + "</small>";
+        var closeBtn = el("div", "osd__catbtn", "✕");
+        closeBtn.addEventListener("click", function (ev) { ev.stopPropagation(); closeList(); });
+        head.appendChild(closeBtn);
+        root.classList.add("has-list");
+        vlist.set(listCats, 0);
+        vlist.setActive(true);
+        show(0);
+    }
+    function openList(catObj) {
+        listMode = "chans";
+        var cat = catObj || D.catOf(ctx[0] || ch);
+        var title = (catObj && catObj.name) || listCatName || (cat && cat.name) || T("Channels");
+        var head = list.firstChild;
+        head.innerHTML = "";
+        var backBtn = el("div", "osd__catbtn", "‹ " + esc(T("Categories")));
+        backBtn.addEventListener("click", function (ev) { ev.stopPropagation(); openCatList(); });
+        var label = el("span", "osd__listtitle", esc(title));
+        var cnt = el("small", "", String(ctx.length));
+        head.appendChild(backBtn);
+        head.appendChild(label);
+        head.appendChild(cnt);
         root.classList.add("has-list");
         vlist.set(ctx, Math.max(0, indexIn(ctx, ch)));
         vlist.setActive(true);
         show(0);
         TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10));
     }
-    function closeList() { root.classList.remove("has-list"); show(); }
+    function closeList() { listMode = "chans"; root.classList.remove("has-list"); show(1500); }
 
     function liveMenu() {
         var fav = D.isFav(ch.id);
@@ -1406,9 +1437,13 @@
         var d = TV.digit(code), shown = root.classList.contains("is-shown");
         if (d >= 0) { number(d, function (n) { var c = TV.live.findNumber(n); if (c) zapTo(c); else TV.toast(T("No channel {n}", { n: n })); }); return; }
         if (root.classList.contains("has-list")) {
-            if (code === K.UP) { vlist.move(-1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
-            if (code === K.DOWN) { vlist.move(1); TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
-            if (code === K.LEFT || TV.isBack(code)) { closeList(); return; }
+            if (code === K.UP) { vlist.move(-1); if (listMode === "chans") TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
+            if (code === K.DOWN) { vlist.move(1); if (listMode === "chans") TV.epg.ensure(ctx.slice(Math.max(0, vlist.index - 5), vlist.index + 10)); return; }
+            if (code === K.LEFT || TV.isBack(code)) {
+                if (listMode === "chans" && TV.live && TV.live.categories) { openCatList(); return; }
+                closeList();
+                return;
+            }
             return;
         }
         if (zone === "icons") {
@@ -1497,11 +1532,20 @@
                 if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
+                    if (listMode === "cats") {
+                        var cat = vlist.current();
+                        if (cat) {
+                            ctx = D.channelsIn(cat.id) || [];
+                            listCatName = cat.name || "";
+                            openList(cat);
+                        }
+                        return;
+                    }
                     var c = vlist.current();
                     if (c && ch && c.id === ch.id) closeList();
                     else if (c) {
                         zapTo(c);
-                        if (document.body && document.body.classList.contains("is-touch")) { closeList(); show(2500); }
+                        if (document.body && document.body.classList.contains("is-touch")) { closeList(); show(1500); }
                         else vlist.refresh();
                     }
                     return;
@@ -1519,7 +1563,7 @@
                 return;
             }
             if (scrub) { commitSeek(); return; }
-            TV.player.toggle(); drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 3000);
+            TV.player.toggle(); drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 1500);
         },
         canHold: function () { return !root.classList.contains("has-list") && !scrub && !pop && (zone === "track" || zone === "live"); },
         longOk: function () { if (mode === "live") liveMenu(); else vodMenu(); }

@@ -166,7 +166,11 @@
             return {
                 el: el,
                 get: function () { return el._grid.scroll || 0; },
-                set: function (y) { return el._grid.setScrollPx(y); }
+                set: function (y) {
+                    var res = el._grid.setScrollPx(y);
+                    if (document.body && document.body.classList.contains("is-mobile")) document.body.classList.toggle("is-scrolled", res > 40);
+                    return res;
+                }
             };
         }
         var wrap = el.parentNode;
@@ -181,6 +185,9 @@
                 el.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
                 if (typeof el._touchScrollY === "number") el._touchScrollY = y;
                 if (el._vodOnTouchScrollY) el._vodOnTouchScrollY(y);
+                if (document.body && document.body.classList.contains("is-mobile") && matches(el, ".home, .vod__gridin, .search__in")) {
+                    document.body.classList.toggle("is-scrolled", y > 40);
+                }
                 return y;
             }
         };
@@ -879,6 +886,7 @@
     }
 
     function syncMobileNav() {
+        if (document.body) document.body.classList.remove("is-scrolled");
         if (!mTop) return;
         var cur = TV.shell && TV.shell.current ? TV.shell.current() : "home";
         var tabs = TV.shell && TV.shell.tabs ? TV.shell.tabs() : [];

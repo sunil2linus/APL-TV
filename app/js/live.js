@@ -16,12 +16,13 @@
     var FULL = [0, 0, 1920, 1080];
     var root, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
     var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
-    var mLive = null, mStage = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
+    var mLive = null, mStage = null, mVideo = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
     function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
 
     function previewRect() {
-        if (!isMobileUi() || !mStage || (TV.osd && TV.osd.isOpen && TV.osd.isOpen())) return FULL;
-        var r = mStage.getBoundingClientRect ? mStage.getBoundingClientRect() : null;
+        var box = mVideo || mStage;
+        if (!isMobileUi() || !box || (TV.osd && TV.osd.isOpen && TV.osd.isOpen())) return FULL;
+        var r = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
         var vw = (document.documentElement && document.documentElement.clientWidth) || 0;
         var vh = (document.documentElement && document.documentElement.clientHeight) || 0;
         if (!r || !vw || !vh || r.width < 40 || r.height < 40) return FULL;
@@ -40,7 +41,9 @@
     function buildMobileLive() {
         mLive = el("div", "mlive");
         mStage = el("div", "mlive__stage");
+        mVideo = el("div", "mlive__video");
         mStageInfo = el("div", "mlive__stagebar");
+        mStage.appendChild(mVideo);
         mStage.appendChild(mStageInfo);
         mStage.addEventListener("click", function (ev) {
             ev.stopPropagation();
@@ -66,9 +69,12 @@
         if (!mStageInfo) return;
         if (!ch) { mStageInfo.innerHTML = "<div class='mlive__stitle'>" + esc(T("Live TV")) + "</div>"; return; }
         var n = TV.epg.now(ch), cur = n && n.cur;
+        var desc = cur && cur[3] ? "<div class='mlive__sdesc'>" + esc(cur[3]) + "</div>" : "";
+        var bar = cur ? "<div class='bar mlive__sbar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div>" : "";
         mStageInfo.innerHTML =
             "<div class='mlive__stext'><div class='mlive__stitle'>" + esc(ch.name) + "</div>" +
             (cur ? "<div class='mlive__ssub'>" + esc(cur[2]) + " · " + TV.hhmm(cur[0]) + " – " + TV.hhmm(cur[1]) + "</div>" : "") +
+            bar + desc +
             "</div><div class='mlive__fsbtn'>" + esc(T("Full Screen")) + "</div>";
     }
 
@@ -874,6 +880,7 @@
             cards.focus(idx);
             paintChips();
         },
+        categories: categories,
         syncRect: syncMobileVideoRect,
         refreshMobile: syncMobileRowsInPlace
     };

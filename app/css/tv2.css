@@ -352,6 +352,10 @@ body.is-touch.is-fullscreen .top .tabs, body.is-touch.has-video:not(.in-live):no
 body.is-touch .home.is-rows .hero { opacity: 1 !important; }
 body.is-touch .wfocus { top: 108px !important; height: 252px !important; padding: 12px 96px 0 96px !important; background: linear-gradient(180deg, rgba(6,7,11,0.96) 0%, rgba(6,7,11,0.90) 78%, rgba(6,7,11,0) 100%) !important; }
 body.is-touch .wfocus .wfocus__plot { height: 108px !important; }
+body.is-mobile .wfocus { display: none !important; }
+body.is-mobile .top, body.is-mobile .mtop { transition: transform 200ms ease, opacity 200ms ease !important; }
+body.is-mobile.is-scrolled .top,
+body.is-mobile.is-scrolled .mtop { transform: translateY(-105%) !important; opacity: 0 !important; pointer-events: none !important; }
 .is-touch-drag { transition: none !important; }
 /* Android TV / Shield TV 60fps boost: skip painting off-screen Home rows and isolate card layout/paint */
 #v-home .row { content-visibility: auto; contain-intrinsic-size: auto 494px; padding-bottom: 40px; margin-bottom: -14px; }
@@ -385,19 +389,28 @@ body.is-mobile .mlive {
     display: flex; flex-direction: column; overflow: hidden; background: rgba(6,7,11,0.45);
 }
 body.is-mobile .mlive__stage {
-    position: relative; flex: none; height: 405px; width: 100%;
-    background: linear-gradient(180deg, rgba(6,7,11,0.18) 0%, rgba(6,7,11,0.06) 55%, rgba(6,7,11,0.86) 100%);
-    display: flex; align-items: flex-end; border-bottom: 1px solid rgba(255,255,255,0.10);
+    position: relative; flex: none; width: 100%;
+    display: flex; flex-direction: column; background: transparent;
+}
+body.is-mobile .mlive__video {
+    position: relative; flex: none; width: 100%; aspect-ratio: 16 / 9; background: transparent;
 }
 body.is-mobile .mlive__stagebar {
-    width: 100%; padding: 14px 24px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    width: 100%; padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    background: rgba(10,12,18,0.96); border-top: 1px solid rgba(255,255,255,0.08); border-bottom: 1px solid rgba(255,255,255,0.10);
 }
 body.is-mobile .mlive__stext { flex: 1; min-width: 0; }
-body.is-mobile .mlive__stitle { font-size: 28px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.is-mobile .mlive__stitle { font-size: 26px; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 body.is-mobile .mlive__ssub { margin-top: 4px; font-size: 20px; color: rgba(255,255,255,0.78); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.is-mobile .mlive__sbar { margin-top: 8px; height: 4px; max-width: 340px; }
+body.is-mobile .mlive__sdesc {
+    margin-top: 8px; font-size: 19px; line-height: 1.38; color: rgba(255,255,255,0.66);
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+body.is-portrait .mlive__sdesc { display: none; }
 body.is-mobile .mlive__fsbtn {
-    flex: none; height: 52px; padding: 0 22px; border-radius: 26px; background: rgba(255,255,255,0.22); color: #fff;
-    font-size: 21px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+    flex: none; height: 50px; padding: 0 20px; border-radius: 25px; background: rgba(255,255,255,0.20); color: #fff;
+    font-size: 20px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; line-height: 1;
 }
 body.is-mobile .mlive__right {
     flex: 1; min-height: 0; display: flex; flex-direction: column; background: rgba(10,12,18,0.96);
@@ -442,9 +455,10 @@ body.is-mobile .mlive__more {
 }
 body.is-mobile .mlive__fav.is-on { color: #ffd60a; background: rgba(255,214,10,0.16); }
 body.is-mobile .mlive__empty { padding: 64px 24px; text-align: center; font-size: 24px; color: rgba(255,255,255,0.68); }
-body.is-mobile-land .mlive { top: 88px; flex-direction: row; }
-body.is-mobile-land .mlive__stage { width: 44%; height: 100%; border-bottom: 0; border-right: 1px solid rgba(255,255,255,0.10); }
-body.is-mobile-land .mlive__right { width: 56%; height: 100%; }
+body.is-mobile-land .mlive { top: 88px; flex-direction: row-reverse; }
+body.is-mobile-land .mlive__stage { width: 52%; height: 100%; border-bottom: 0; border-left: 1px solid rgba(255,255,255,0.10); }
+body.is-mobile-land .mlive__stagebar { flex: 1; min-height: 0; align-items: flex-start; padding: 16px 22px; border-bottom: 0; overflow: hidden; }
+body.is-mobile-land .mlive__right { width: 48%; height: 100%; }
 /* Instant 1:1 finger-tracking on touch devices (no TV-remote CSS transition lag, no delayed row paint) */
 body.is-touch .home,
 body.is-touch .row__strip,
@@ -664,6 +678,12 @@ body.is-portrait .sfav__in { left: 24px; right: 24px; top: 104px; bottom: 132px;
 body.is-portrait .match__body--where { width: 100% !important; }
 body.is-portrait .osd__list { left: 16px; right: 16px; width: auto; top: auto; bottom: 16px; height: 56%; border-radius: 28px; }
 body.is-portrait .osd__pop { left: 16px !important; right: 16px !important; width: auto !important; max-width: none !important; }
+.osd__catbtn {
+    flex: none; height: 42px; padding: 0 16px; border-radius: 21px; background: rgba(255,255,255,0.16);
+    color: #fff; font-size: 20px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; line-height: 1;
+}
+.osd__listtitle { flex: 1; min-width: 0; margin: 0 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crow--cat .crow__catic { flex: none; width: 48px; display: flex; align-items: center; justify-content: center; color: rgba(255,255,255,0.82); }
 body.is-portrait .menu__panel, body.is-portrait .alert__box { width: 92%; max-width: 660px; min-width: 0; padding: 28px 22px; border-radius: 30px; }
 body.is-portrait .menu__title, body.is-portrait .alert__title { font-size: 30px; }
 body.is-portrait .menu__item { height: 74px; padding: 0 22px; font-size: 25px; gap: 20px; }
