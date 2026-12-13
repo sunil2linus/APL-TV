@@ -18,6 +18,7 @@
     var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
     var mLive = null, mStage = null, mVideo = null, mWait = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
     var tvLive = null, tvCatBox = null, tvChanBox = null, tvVideo = null, tvEpg = null, catVList = null, chanVList = null;
+    var movingCat = false, moveBackup = null;
     function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
 
     function previewRect() {
@@ -40,13 +41,66 @@
         if (TV.player && TV.player.setRect) TV.player.setRect(previewRect());
     }
 
-    function renderTvCatRow(c) {
-        var r = el("div", "tvlive__cat");
-        var ic = c.id === "fav" ? TV.icon("star", 22) : c.mine ? TV.icon("tv", 22) : "";
+    function renderTvCatRow(c, i) {
+        var isMov = movingCat && (i + 1) === catIndex;
+        var r = el("div", "tvlive__cat" + (isMov ? " is-moving" : ""));
+        var ic = isMov ? "<span style='font-size:24px;font-weight:800'>↕</span>" : c.id === "fav" ? TV.icon("star", 22) : c.mine ? TV.icon("tv", 22) : "";
         r.innerHTML = (ic ? "<span class='tvlive__catic'>" + ic + "</span>" : "") +
             "<span class='tvlive__catname'>" + (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name) + "</span>" +
             (c.count ? "<span class='tvlive__catn'>" + esc(String(c.count)) + "</span>" : "");
         return r;
+    }
+
+    function firstMovableCat() {
+        for (var i = 1; i < cats.length; i++) if (cats[i] && cats[i].kind) return i;
+        return cats.length;
+    }
+    function startCatMove() {
+        var c = cats[catIndex];
+        if (!c || !c.kind) return;
+        movingCat = true;
+        moveBackup = { cats: cats.slice(), idx: catIndex };
+        if (catVList) { catVList.refresh(); catVList.setActive(true); }
+        TV.toast("Move with ▲ ▼ · OK to save · Back to cancel");
+    }
+    function stepCatMove(delta) {
+        var minI = firstMovableCat(), maxI = cats.length - 1;
+        var next = catIndex + delta;
+        if (next < minI || next > maxI) { TV.sound.edge(); return; }
+        var tmp = cats[catIndex];
+        cats[catIndex] = cats[next];
+        cats[next] = tmp;
+        catIndex = next;
+        TV.sound.tick();
+        if (catVList) {
+            catVList.set(cats.slice(1), catIndex - 1);
+            catVList.setActive(true);
+        }
+        renderMobileCats();
+    }
+    function saveCatMove() {
+        movingCat = false;
+        moveBackup = null;
+        var ord = TV.pref("catOrder") || {}, newOrd = {};
+        ["live", "movies", "series"].forEach(function (k) { newOrd[k] = ord[k] || []; });
+        newOrd.live = cats.filter(function (c) { return c && c.kind; }).map(function (c) { return c.kind + ":" + (c.raw || c.name); });
+        TV.setPref("catOrder", newOrd);
+        var keepId = cats[catIndex] && cats[catIndex].id;
+        if (D.rebuild) D.rebuild();
+        cats = categories();
+        if (keepId) for (var i = 1; i < cats.length; i++) if (cats[i].id === keepId) { catIndex = i; break; }
+        buildChips();
+        paintChips();
+        loadCategory();
+        TV.toast("Category order saved");
+    }
+    function cancelCatMove() {
+        if (!movingCat) return;
+        movingCat = false;
+        if (moveBackup) { cats = moveBackup.cats; catIndex = moveBackup.idx; moveBackup = null; }
+        buildChips();
+        paintChips();
+        TV.toast("Cancelled");
     }
 
     function renderTvChanRow(ch) {
@@ -109,6 +163,7 @@
         catVList = new TV.VList({
             clip: tvCatBox, rowH: 70, viewH: 910, render: renderTvCatRow,
             onFocus: function (i) {
+                if (movingCat) return;
                 var targetIdx = i + 1;
                 if (targetIdx >= 1 && targetIdx < cats.length && catIndex !== targetIdx) {
                     catIndex = targetIdx;
@@ -795,6 +850,20 @@
                 return true;
             }
             if (!isMobileUi() && catVList && chanVList) {
+                if (movingCat) {
+                    if (code === K.UP) { stepCatMove(-1); return true; }
+                    if (code === K.DOWN) { stepCatMove(1); return true; }
+                    if (code === K.RIGHT) { saveCatMove(); return true; }
+                    if (code === K.LEFT) {
+                        var curC = cats[catIndex];
+                        cancelCatMove();
+                        if (curC) TV.categoryMenu(curC, function () {
+                            cats = categories(); catIndex = Math.min(catIndex, cats.length - 1); buildChips(); paintChips(); loadCategory();
+                        });
+                        return true;
+                    }
+                    return true;
+                }
                 if (zone === "chips") {
                     if (code === K.UP) { if (!catVList.move(-1)) return false; return true; }
                     if (code === K.DOWN) { if (!catVList.move(1)) TV.sound.edge(); return true; }
@@ -839,6 +908,7 @@
             return false;
         },
         ok: function () {
+            if (movingCat) { saveCatMove(); return; }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].id === "pick") {
                 var cur = TV.pref("liveCat");
                 pickCategory(cur, function (c) {
@@ -854,8 +924,10 @@
         },
         canHold: function () { return zone === "cards" ? !!cards.current() : zone === "chips" && !!(cats[catIndex] && (cats[catIndex].kind || cats[catIndex].mine)); },
         longOk: function () {
+            if (movingCat) { saveCatMove(); return; }
             if (zone === "chips" && cats[catIndex] && cats[catIndex].mine) { groupChipMenu(cats[catIndex]); return; }
-            if (zone === "chips") {                 // OK held on a category: hide it, or its whole country
+            if (zone === "chips" && cats[catIndex] && cats[catIndex].kind) {
+                if (!isMobileUi() && catVList) { startCatMove(); return; }
                 TV.categoryMenu(cats[catIndex], function () {
                     cats = categories(); catIndex = Math.min(catIndex, cats.length - 1); buildChips(); paintChips(); loadCategory();
                 });
@@ -877,6 +949,7 @@
         },
         /* Back (#47, as in TiviMate): deep in a list, to its first channel; there, to All Channels; then out as before */
         backHandled: function () {
+            if (movingCat) { cancelCatMove(); return true; }
             if (zone === "chips") { zone = "cards"; cards.setActive(true); paintChips(); return true; }
             if (cards.items.length && cards.index > 0) { cards.focus(0); TV.sound.tick(); return true; }
             var all = -1;
