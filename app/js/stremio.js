@@ -998,11 +998,17 @@
         return isLocalLink(link) ? engine().then(function () { return link; }) : Promise.resolve(link);
     }
     function resolve(url) {
-        if (isDebridUri(url)) return resolveLink(url);
+        if (isDebridUri(url)) return resolveLink(url).then(function (u) { TV.stremio._lastLink = url; return u; });
         if (chosen[url]) {
             var pickedLink = chosen[url];
-            return resolveLink(pickedLink).catch(function () {
+            return resolveLink(pickedLink).then(function (u) {
+                TV.stremio._lastLink = pickedLink;
+                return u;
+            }).catch(function () {
+                failedDebrid[pickedLink] = Date.now();
                 delete chosen[url];
+                if (picks["t:" + url]) { delete picks["t:" + url]; TV.save("stremioPicks", picks); }
+                TV.toast("Not cached · trying next link…");
                 return resolve(url);
             });
         }
@@ -1034,11 +1040,12 @@
                 if (idx > 1) TV.toast("Link " + (idx - 1) + " unavailable · trying next (" + idx + "/" + candidates.length + ")…");
                 TV.log("stremio: trying " + idx + "/" + candidates.length + " " + x.label);
                 return resolveLink(x.link).then(function (resolved) {
+                    TV.stremio._lastLink = x.link;
                     if (r.showKey && !p) remember(r.showKey, x);
                     return resolved;
                 }, function (err) {
                     lastErr = err;
-                    if (/^debrid:\/\//i.test(String(x.link || ""))) failedDebrid[x.link] = Date.now();
+                    failedDebrid[x.link] = Date.now();
                     TV.log("stremio: link " + idx + " failed: " + (err && err.message || err));
                     return tryNext();
                 });
@@ -1047,7 +1054,8 @@
         });
     }
 
-    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf,
+    function markFailed(link) { if (link) failedDebrid[link] = Date.now(); }
+    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, _lastLink: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,

@@ -1034,8 +1034,39 @@
             onReconnect: function () { stateBox.classList.add("is-on"); tracksDone = false; },
             onBuffering: function (b) { stateBox.classList.toggle("is-on", !!b); },
             // the picture moves: no spinner and no error left over it (a slow start had shown "timeout" first)
-            onPlaying: function () { stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); if (!tracksDone) setTimeout(applyTrackPrefs, 600); tell("start");
-                if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; } },
+            onPlaying: function () {
+                stateBox.classList.remove("is-on"); errBox.classList.remove("is-on");
+                if (!tracksDone) setTimeout(applyTrackPrefs, 600);
+                tell("start");
+                var curUrl = (usingAlt && usingAlt.url) || o.url;
+                o._playedUrl = (/^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) && TV.stremio && TV.stremio._lastLink) ? TV.stremio._lastLink : curUrl;
+                // Detect short (<45s) Debrid "torrent is being downloaded" placeholder clip on full movies/episodes
+                var dur = TV.player.duration ? TV.player.duration() : 0;
+                if (dur > 0 && dur < 45 && !o.noResume && !o._placeholderHit && o.item && (o.item.kind === "movie" || o.item.kind === "series")) {
+                    o._placeholderHit = true;
+                    if (TV.stremio && TV.stremio.markFailed && o._playedUrl) TV.stremio.markFailed(o._playedUrl);
+                    TV.log("osd: short (" + Math.round(dur) + "s) Debrid downloading placeholder detected, failing over");
+                    if (o.alts && o.alts.length && vod === o) {
+                        var nx = o.alts.shift();
+                        usingAlt = nx;
+                        playedFrames = 0;
+                        o._placeholderHit = false;
+                        if (!o.alts.length) popts.quickFail = false;
+                        TV.toast("Not cached on Debrid · trying next link…");
+                        TV.player.play(nx.url, popts);
+                        return;
+                    }
+                    if (/^stremio:/i.test(String(o.url || "")) && TV.stremio && TV.stremio.forget) {
+                        TV.stremio.forget(o.url);
+                        playedFrames = 0;
+                        o._placeholderHit = false;
+                        TV.toast("Not cached on Debrid · trying next link…");
+                        TV.player.play(o.url, popts);
+                        return;
+                    }
+                }
+                if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; }
+            },
             onTime: function () {
                 stateBox.classList.remove("is-on"); errBox.classList.remove("is-on");
                 if (++playedFrames >= 3) popts.quickFail = false;
@@ -1124,8 +1155,9 @@
         var pos = TV.player.position(), dur = TV.player.duration();
         if (!dur || pos < 5) return;
         var done = ended || (D.finished ? D.finished(pos, dur, !vod.ep) : pos > dur * 0.85), base = { item: vod.item.id, ep: vod.ep ? vod.ep.id : null };
-        if (done) D.setResume(vod.resumeKey, { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true });
-        else D.setResume(vod.resumeKey, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "" });
+        var sUrl = vod._playedUrl || "";
+        if (done) D.setResume(vod.resumeKey, { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true, streamUrl: sUrl });
+        else D.setResume(vod.resumeKey, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", streamUrl: sUrl });
         if (vod.ep) {
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
             else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });

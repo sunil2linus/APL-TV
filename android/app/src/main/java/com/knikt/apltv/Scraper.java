@@ -41,7 +41,7 @@ import java.util.zip.GZIPInputStream;
  */
 final class Scraper {
     private static final int THREAD_COUNT = 5;
-    private static final Semaphore SCRAPE_GATE = new Semaphore(2);
+    private static final Semaphore SCRAPE_GATE = new Semaphore(4);
     private static final ExecutorService SCRAPE_POOL = createScrapePool();
 
     private static ExecutorService createScrapePool() {
@@ -65,10 +65,10 @@ final class Scraper {
         exec.allowCoreThreadTimeOut(true);
         return exec;
     }
-    private static final int CONNECT_TIMEOUT_MS = 2500;
-    private static final int READ_TIMEOUT_MS = 3000;
-    private static final long DEADLINE_MS = 3200L;
-    private static final long FAST_EXIT_MIN_MS = 900L;
+    private static final int CONNECT_TIMEOUT_MS = 2000;
+    private static final int READ_TIMEOUT_MS = 2500;
+    private static final long DEADLINE_MS = 2600L;
+    private static final long FAST_EXIT_MIN_MS = 600L;
     private static final long CACHE_TTL_MS = 10L * 60L * 1000L;
     private static final long EMPTY_CACHE_TTL_MS = 2L * 60L * 1000L;
     private static final int CACHE_MAX = 64;
@@ -86,7 +86,7 @@ final class Scraper {
         final long ttl;
         CacheEntry(String json, long at, long ttl) { this.json = json; this.at = at; this.ttl = ttl; }
     }
-    private static final int MAX_HITS = 25;
+    private static final int MAX_HITS = 15;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
     private static final String ZERO_HASH = "0000000000000000000000000000000000000000";
@@ -210,15 +210,15 @@ final class Scraper {
                     for (Hit h : deduped.values()) {
                         if (resolutionRank(h.title) >= 3) { has4k = true; break; }
                     }
-                    if (elapsed >= FAST_EXIT_MIN_MS && (deduped.size() >= 6 || (has4k && deduped.size() >= 3))) {
+                    if (elapsed >= FAST_EXIT_MIN_MS && (deduped.size() >= 4 || (has4k && deduped.size() >= 2))) {
                         break;
                     }
-                    long pollMs = (deduped.size() >= 6 || (has4k && deduped.size() >= 3))
+                    long pollMs = (deduped.size() >= 4 || (has4k && deduped.size() >= 2))
                             ? Math.min(remaining, Math.max(50L, FAST_EXIT_MIN_MS - elapsed))
                             : remaining;
                     Future<List<Hit>> f = cs.poll(pollMs, TimeUnit.MILLISECONDS);
                     if (f == null) {
-                        if (deduped.size() >= 6 || (has4k && deduped.size() >= 3)) break;
+                        if (deduped.size() >= 4 || (has4k && deduped.size() >= 2)) break;
                         continue;
                     }
                     completed++;

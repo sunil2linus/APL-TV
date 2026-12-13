@@ -42,15 +42,15 @@ final class Debrid {
 
     private static final String UA = "APL TV (Android)";
     private static final int VALIDATE_TIMEOUT_MS = 8000;
-    private static final int TB_CACHE_CONNECT_MS = 2500;
-    private static final int TB_CACHE_READ_MS = 3000;
+    private static final int TB_CACHE_CONNECT_MS = 1800;
+    private static final int TB_CACHE_READ_MS = 2200;
     private static final int RESOLVE_CONNECT_TIMEOUT_MS = 6000;
     private static final int RESOLVE_READ_TIMEOUT_MS = 8000;
-    private static final int TB_BATCH_SIZE = 25;
-    private static final int RD_META_ATTEMPTS = 3;
-    private static final long RD_META_INTERVAL_MS = 180L;
-    private static final int RD_POLL_ATTEMPTS = 4;
-    private static final long RD_POLL_INTERVAL_MS = 250L;
+    private static final int TB_BATCH_SIZE = 15;
+    private static final int RD_META_ATTEMPTS = 2;
+    private static final long RD_META_INTERVAL_MS = 150L;
+    private static final int RD_POLL_ATTEMPTS = 2;
+    private static final long RD_POLL_INTERVAL_MS = 200L;
 
     private static final String RD_BASE = "https://api.real-debrid.com/rest/1.0";
     private static final String TB_BASE = "https://api.torbox.app/v1/api";
@@ -365,7 +365,8 @@ final class Debrid {
                         break;
                     }
                 }
-                if ("downloading".equals(lastStatus) || "queued".equals(lastStatus)) {
+                if ("downloading".equals(lastStatus) || "queued".equals(lastStatus)
+                        || "compressing".equals(lastStatus) || "uploading".equals(lastStatus)) {
                     break;
                 }
             }

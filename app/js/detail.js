@@ -68,10 +68,17 @@
         draw();
         TV.pushNav(screen);
         var t0 = Date.now();
-        // Stremio: start scraping immediately on frame 0 if meta is already cached from Home
+        // Stremio: start scraping immediately on frame 0 if meta or cached TMDB->IMDb mapping is already known
         var cachedMeta = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
         if (cachedMeta) { meta = cachedMeta; if (it.kind === "series") tmdbTv = cachedMeta.tmdbId; }
         stremioFor(it, cachedMeta, my);
+        if (!cachedMeta && (it.tmdb || (it._ref && it._ref.id)) && TV.stremio && TV.stremio.imdbOf && TV.stremio.account && TV.stremio.account()) {
+            var earlyTid = (it._ref && it._ref.id) || it.tmdb;
+            TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", earlyTid).then(function (imdb) {
+                if (my !== token || !imdb || it._sUrl) return;
+                stremioFor(it, { imdbId: imdb, title: (it._ref && it._ref.t) || it.title || it.name || "", year: (it._ref && it._ref.y) || it.year || 0 }, my);
+            });
+        }
         // TMDB at once: usually already known from the covers, so the page is complete in its first frame
         TV.meta.lookup(it, (it._ref && it._ref.id) || it.tmdb).then(function (m) {
             if (my !== token || !m || meta) return;
@@ -662,6 +669,23 @@
                      onClose: function () { if (isOpen) draw(); } });
     }
     function play(it, start) {
+        // Fast-path Continue Watching / Resume: replay the exact working link saved from last session immediately
+        if (start > 0 && it && it.kind === "movie") {
+            var prev = D.resumeOf(it.id);
+            if (prev && prev.streamUrl) {
+                var title = (meta && meta.title) || it.title || it.name;
+                var fbUrl = playUrl(it);
+                var alts = [];
+                if (fbUrl && fbUrl !== prev.streamUrl) alts.push({ url: fbUrl, label: "Fallback" });
+                var moreAlts = buildMovieAlts(it, fbUrl) || [];
+                moreAlts.forEach(function (a) { if (a.url !== prev.streamUrl && a.url !== fbUrl) alts.push(a); });
+                TV.osd.vod({ url: prev.streamUrl, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start,
+                             alts: alts.length ? alts : null,
+                             onAlt: alts.length ? function () { TV.toast("Saved link unavailable · finding next…"); } : null,
+                             onClose: function () { if (isOpen) draw(); } });
+                return;
+            }
+        }
         // If user presses Play before scrapers/Stremio finish loading (e.g. immediately on Detail or from Home Hero),
         // wait briefly (up to 6 s) so a 4K scraper/Debrid stream is chosen over a 1080p IPTV copy.
         var canScrape = it && it.kind === "movie" && TV.stremio && TV.stremio.account && TV.stremio.account();
@@ -720,6 +744,13 @@
         var alts = [];
         if (url === plUrl && epSUrl && epSUrl !== url) alts.push({ url: epSUrl, label: "Scraper link" });
         else if (url !== plUrl && plUrl) alts.push({ url: plUrl, label: "IPTV playlist" });
+        if (!via && start > 0) {
+            var erSaved = D.resumeOf(key);
+            if (erSaved && erSaved.streamUrl && erSaved.streamUrl !== url) {
+                alts.unshift({ url: url, label: "Fallback" });
+                url = erSaved.streamUrl;
+            }
+        }
         TV.osd.vod({ url: url, item: it, ep: ep, title: title, sub: sub, resumeKey: key, start: start || 0,
             alts: alts.length ? alts : null,
             onAlt: alts.length ? function () { TV.toast("Link failed · trying fallback…"); } : null,
