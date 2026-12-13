@@ -17,11 +17,13 @@
     var root, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
     var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
     var mLive = null, mStage = null, mVideo = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
+    var tvLive = null, tvCatBox = null, tvChanBox = null, tvVideo = null, tvEpg = null, catVList = null, chanVList = null;
     function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
 
     function previewRect() {
-        var box = mVideo || mStage;
-        if (!isMobileUi() || !box || (TV.osd && TV.osd.isOpen && TV.osd.isOpen())) return FULL;
+        if (TV.osd && TV.osd.isOpen && TV.osd.isOpen()) return FULL;
+        var box = isMobileUi() ? (mVideo || mStage) : tvVideo;
+        if (!box) return FULL;
         var r = box.getBoundingClientRect ? box.getBoundingClientRect() : null;
         var vw = (document.documentElement && document.documentElement.clientWidth) || 0;
         var vh = (document.documentElement && document.documentElement.clientHeight) || 0;
@@ -36,6 +38,94 @@
     function syncMobileVideoRect() {
         if (!visible || !playing || (TV.osd && TV.osd.isOpen && TV.osd.isOpen())) return;
         if (TV.player && TV.player.setRect) TV.player.setRect(previewRect());
+    }
+
+    function renderTvCatRow(c) {
+        var r = el("div", "tvlive__cat");
+        var ic = c.id === "fav" ? TV.icon("star", 22) : c.mine ? TV.icon("tv", 22) : "";
+        r.innerHTML = (ic ? "<span class='tvlive__catic'>" + ic + "</span>" : "") +
+            "<span class='tvlive__catname'>" + (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name) + "</span>" +
+            (c.count ? "<span class='tvlive__catn'>" + esc(String(c.count)) + "</span>" : "");
+        return r;
+    }
+
+    function renderTvChanRow(ch) {
+        if (!ch) return el("div", "tvlive__ch");
+        var r = el("div", "tvlive__ch" + (playing && playing.id === ch.id ? " is-playing" : ""));
+        r._chId = ch.id;
+        r._ch = ch;
+        var logo = el("div", "tvlive__logo");
+        TV.logoBox(logo, ch);
+        var body = el("div", "tvlive__chbody");
+        var n = TV.epg.now(ch), cur = n && n.cur;
+        var pLine = cur ? esc(cur[2]) : esc(T("No information"));
+        body.innerHTML = "<div class='tvlive__chname'>" + esc(ch.name) +
+            (ch.q && ch.q !== "SD" ? "<span class='tvlive__q'>" + esc(ch.q) + "</span>" : "") + "</div>" +
+            "<div class='tvlive__chprog'>" + pLine + "</div>" +
+            "<div class='bar tvlive__chbar'" + (cur ? "" : " style='display:none'") + "><i style='width:" + (cur ? Math.round(TV.epg.progress(cur) * 100) : 0) + "%'></i></div>";
+        r.appendChild(logo);
+        r.appendChild(body);
+        if (D.isFav(ch.id)) r.appendChild(el("div", "tvlive__fav", TV.icon("star", 24)));
+        return r;
+    }
+
+    function updateTvEpg(ch) {
+        if (!tvEpg) return;
+        if (!ch) { tvEpg.innerHTML = ""; return; }
+        var n = TV.epg.now(ch), cur = n && n.cur, next = (n && n.next) || [];
+        var h = [];
+        h.push("<div class='tvlive__epghead'><span class='badge badge--live'>" + esc(T("LIVE")) + "</span><span class='badge'>" + esc(String(ch.num)) + "</span>" +
+            (ch.q && ch.q !== "SD" ? "<span class='badge'>" + esc(ch.q) + "</span>" : "") +
+            "<span class='tvlive__epgch'>" + esc(ch.name) + "</span></div>");
+        if (cur) {
+            h.push("<div class='tvlive__epgcur'><div class='tvlive__epgtime'>" + TV.hhmm(cur[0]) + " – " + TV.hhmm(cur[1]) + " &nbsp; <b>" + esc(cur[2]) + "</b></div>" +
+                "<div class='bar tvlive__epgbar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div>" +
+                (cur[3] ? "<div class='tvlive__epgdesc'>" + esc(cur[3]) + "</div>" : "") + "</div>");
+            next.slice(0, 3).forEach(function (p) {
+                h.push("<div class='tvlive__epgnext'><div class='tvlive__epgntime'>" + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + " &nbsp; <b>" + esc(p[2]) + "</b></div>" +
+                    (p[3] ? "<div class='tvlive__epgndesc'>" + esc(p[3]) + "</div>" : "") + "</div>");
+            });
+        } else {
+            h.push("<div class='tvlive__epgempty'>" + esc(ch.name) + "</div>");
+        }
+        h.push("<div class='tvlive__epghint'>" + esc(T("OK: full screen · Hold OK: favorites, multiview")) + "</div>");
+        tvEpg.innerHTML = h.join("");
+    }
+
+    function buildTvLive() {
+        tvLive = el("div", "tvlive");
+        tvCatBox = el("div", "tvlive__cats");
+        tvChanBox = el("div", "tvlive__chans");
+        var tvRight = el("div", "tvlive__right");
+        tvVideo = el("div", "tvlive__video");
+        tvEpg = el("div", "tvlive__epg");
+        tvRight.appendChild(tvVideo);
+        tvRight.appendChild(tvEpg);
+        tvLive.appendChild(tvCatBox);
+        tvLive.appendChild(tvChanBox);
+        tvLive.appendChild(tvRight);
+        root.appendChild(tvLive);
+        catVList = new TV.VList({
+            clip: tvCatBox, rowH: 70, viewH: 910, render: renderTvCatRow,
+            onFocus: function (i) {
+                var targetIdx = i + 1;
+                if (targetIdx >= 1 && targetIdx < cats.length && catIndex !== targetIdx) {
+                    catIndex = targetIdx;
+                    clearTimeout(chipTimer);
+                    chipTimer = setTimeout(function () { loadCategory(); }, 180);
+                }
+            }
+        });
+        chanVList = new TV.VList({
+            clip: tvChanBox, rowH: 90, viewH: 910, render: renderTvChanRow,
+            onFocus: function (i, ch) {
+                if (!ch) return;
+                if (cards && cards.index !== i) cards.focus(i, true);
+                showInfo(ch);
+                infoFor = ch;
+                schedulePreview(ch, true);
+            }
+        });
     }
 
     function buildMobileLive() {
@@ -207,6 +297,7 @@
         root.appendChild(hint);
         cards = new TV.HList({ clip: cardsBox, inner: inner, step: 336, viewW: 1728, render: renderCard, onFocus: onCardFocus,
             onWindow: function (a, b) { for (var i = a; i < b; i++) { var c = cards.items[i]; if (c) TV.prefetchLogo(c.logo); } } });
+        buildTvLive();
         buildMobileLive();
         built = true;
     }
@@ -260,6 +351,11 @@
             return e;
         });
         renderMobileCats();
+        if (catVList) {
+            var tvCats = cats.slice(1);
+            catVList.set(tvCats, Math.max(0, Math.min(catIndex - 1, tvCats.length - 1)));
+            catVList.setActive(zone === "chips" && TV.shell.focusOn() === "view");
+        }
     }
     function paintChips() {
         var focusOn = zone === "chips" && TV.shell.focusOn() === "view";
@@ -267,6 +363,11 @@
             e.classList.toggle("is-focused", focusOn && i === catIndex);
             e.classList.toggle("is-current", i === catIndex);
         });
+        if (catVList) {
+            catVList.setActive(focusOn);
+            if (catIndex > 0 && catVList.index !== catIndex - 1) catVList.focus(catIndex - 1, true);
+        }
+        if (chanVList) chanVList.setActive(zone === "cards" && TV.shell.focusOn() === "view");
         var c = chipEls[catIndex];
         if (c) TV.lift(c);
         if (c) {
@@ -285,6 +386,10 @@
         if (want) for (var i = 0; i < items.length; i++) if (items[i].id === want || (items[i].variants && items[i].variants.some(function (v) { return v.id === want; }))) { idx = i; break; }
         cards.set(items, idx);
         cards.setActive(zone === "cards" && TV.shell.focusOn() === "view");
+        if (chanVList) {
+            chanVList.set(items, idx);
+            chanVList.setActive(zone === "cards" && TV.shell.focusOn() === "view");
+        }
         var old = cardsBox.querySelector(".lv__empty");
         if (old) old.parentNode.removeChild(old);
         if (!items.length) cardsBox.appendChild(el("div", "lv__empty", esc(c.id === "fav" ? T("No favorites yet: hold OK on a channel to add it.") : T("No channels here."))));
@@ -342,6 +447,7 @@
     function showInfo(ch) {
         if (TV.mark) TV.mark("info");
         updateMobileStage(ch);
+        updateTvEpg(ch);
         if (!ch) { hero.innerHTML = ""; nextBox.innerHTML = ""; return; }
         var n = TV.epg.now(ch), cur = n && n.cur, now = Date.now();
         var logo = el("div", "lv__logo");
@@ -393,20 +499,24 @@
     }
 
     /* ---------- the picture behind ---------- */
-    function schedulePreview(ch) {
+    function schedulePreview(ch, immediate) {
         clearTimeout(previewTimer);
-        if (!ch || !visible || !TV.pref("autoPreview") || (playing && playing.id === ch.id)) return;
-        previewTimer = setTimeout(function () { if (visible) playChannel(ch, previewRect()); }, 800);
+        if (!ch || !visible || (!immediate && !TV.pref("autoPreview")) || (playing && playing.id === ch.id)) return;
+        previewTimer = setTimeout(function () { if (visible) playChannel(ch, previewRect()); }, immediate ? 420 : 800);
     }
     function markPlaying() {
         if (cards) {
             for (var k in cards.cards) { var it = cards.items[k]; cards.cards[k].classList.toggle("is-playing", !!(playing && it && it.id === playing.id)); }
+        }
+        if (chanVList) {
+            for (var ck in chanVList.rows) { var cit = chanVList.items[ck]; chanVList.rows[ck].classList.toggle("is-playing", !!(playing && cit && cit.id === playing.id)); }
         }
         if (mList) {
             var rows = mList.querySelectorAll(".mlive__row");
             for (var i = 0; i < rows.length; i++) rows[i].classList.toggle("is-playing", !!(playing && rows[i]._chId === playing.id));
         }
         updateMobileStage(playing || (cards && cards.current()));
+        updateTvEpg(playing || (cards && cards.current()));
     }
     /* url: another address for the channel (timeshift: the helper's copy of it); more: callbacks of the caller too */
     function playChannel(ch, rect, url, more) {
@@ -477,7 +587,12 @@
         }, function onZap(c) { playing = c; markPlaying(); });
     }
     function select(id) {
-        for (var i = 0; i < cards.items.length; i++) if (cards.items[i].id === id) { cards.focus(i, true); showInfo(cards.items[i]); return; }
+        for (var i = 0; i < cards.items.length; i++) if (cards.items[i].id === id) {
+            cards.focus(i, true);
+            if (chanVList) chanVList.focus(i, true);
+            showInfo(cards.items[i]);
+            return;
+        }
     }
 
     /* ---------- menus ---------- */
@@ -643,12 +758,40 @@
             document.body.classList.remove("in-live");
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playing = null; }
         },
-        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current()); },
-        blur: function () { cards.setActive(false); paintChips(); },
+        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current(), !isMobileUi()); },
+        blur: function () { cards.setActive(false); if (catVList) catVList.setActive(false); if (chanVList) chanVList.setActive(false); paintChips(); },
         key: function (code) {
             var K = TV.KEY, d = TV.digit(code);
             if (d >= 0) { TV.osd.number(d, function (num) { var ch = findNumber(num); if (ch) { select(ch.id); fullScreen(ch); } else TV.toast(T("No channel {n}", { n: num })); }); return true; }
-            if (code === K.CH_UP || code === K.CH_DOWN) { zone = "cards"; cards.setActive(true); paintChips(); if (!cards.move(code === K.CH_UP ? -1 : 1)) TV.sound.edge(); return true; }
+            if (code === K.CH_UP || code === K.CH_DOWN) {
+                zone = "cards"; cards.setActive(true); paintChips();
+                var delta = code === K.CH_UP ? -1 : 1;
+                if (chanVList && !isMobileUi()) { if (!chanVList.move(delta)) TV.sound.edge(); }
+                else if (!cards.move(delta)) TV.sound.edge();
+                return true;
+            }
+            if (!isMobileUi() && catVList && chanVList) {
+                if (zone === "chips") {
+                    if (code === K.UP) { if (!catVList.move(-1)) return false; return true; }
+                    if (code === K.DOWN) { if (!catVList.move(1)) TV.sound.edge(); return true; }
+                    if (code === K.RIGHT) {
+                        clearTimeout(chipTimer); loadCategory();
+                        if (cards.items.length) { zone = "cards"; paintChips(); TV.sound.tick(); schedulePreview(cards.current(), true); }
+                        else TV.sound.edge();
+                        return true;
+                    }
+                    if (code === K.LEFT) { TV.sound.edge(); return true; }
+                    return true;
+                }
+                switch (code) {
+                    case K.UP: if (!chanVList.move(-1)) return false; return true;
+                    case K.DOWN: if (!chanVList.move(1)) TV.sound.edge(); return true;
+                    case K.LEFT: zone = "chips"; paintChips(); TV.sound.tick(); return true;
+                    case K.RIGHT: TV.sound.edge(); return true;
+                    case K.PLAY: case K.PLAYPAUSE: if (cards.current()) fullScreen(cards.current()); return true;
+                }
+                return false;
+            }
             if (zone === "chips") {
                 if (code === K.LEFT || code === K.RIGHT) {
                     var n = catIndex + (code === K.LEFT ? -1 : 1);
@@ -703,6 +846,7 @@
                 if (!visible || TV.osd.isOpen() || TV.multiview.isOpen()) return;
                 if (TV.mark) TV.mark("refresh");
                 for (var k in cards.cards) if (cards.cards[k]._update) cards.cards[k]._update();
+                if (chanVList && !isMobileUi()) chanVList.refresh();
                 if (isMobileUi()) syncMobileRowsInPlace();
                 if (infoFor === cards.current()) showInfo(cards.current());
             }, 500);
