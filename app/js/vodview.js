@@ -193,7 +193,8 @@
             var vote = it.wVote || it.rating || (m && m.rating) || 0;
             if (vote) bits.push("<span>\u2605 " + esc((+vote).toFixed(1)) + "</span>");
             if (m && m.imdb && TV.meta && TV.meta.imdbBadge) bits.push(TV.meta.imdbBadge(m.imdb));
-            if (m && m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 3).join(", ")) + "</span>");
+            var gs = (m && m.genres && m.genres.length) ? m.genres : (it._genres || []);
+            if (gs.length) bits.push("<span>" + esc(gs.slice(0, 3).join(", ")) + "</span>");
             var html = bits.join("<span class='dot'></span>");
             if (q) html += " <span style='display:inline-block;margin-left:14px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>";
             return html;
@@ -201,15 +202,25 @@
         function fillInfo(box, it, still) {
             stopPlotScroll(box);
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
+            var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
+            var initPlot = (cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "";
             box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
-                "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'>" + metaHtml(it, null) + "</div>" +
-                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(it.plot || "") + "</div></div>";
+                "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'>" + metaHtml(it, cached) + "</div>" +
+                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(initPlot) + "</div></div>";
             startPlotScroll(box, still);
-            var lastM = null;
+            var lastM = cached;
             function paintMeta() {
                 if (!still()) return;
                 var me = box.querySelector(".wfocus__meta");
                 if (me) me.innerHTML = metaHtml(it, lastM);
+            }
+            function setPlot(txt) {
+                if (!still() || !txt) return;
+                var p = box.querySelector(".wfocus__plotin");
+                if (p && txt.length > (p.textContent || "").length) {
+                    p.textContent = txt;
+                    startPlotScroll(box, still);
+                }
             }
             box._mTimer = setTimeout(function () {
                 box._mTimer = null;
@@ -218,20 +229,30 @@
                 probeQuality(it, tid, paintMeta);
                 if (TV.meta && TV.meta.enabled()) {
                     TV.meta.lookup(it, tid || undefined).then(function (m) {
-                        if (!still() || !m) return;
-                        lastM = m;
-                        if (m.tmdbId && !it.tmdb) { it.tmdb = m.tmdbId; probeQuality(it, m.tmdbId, paintMeta); }
-                        paintMeta();
-                        if (m.overview) {
-                            var p = box.querySelector(".wfocus__plotin");
-                            if (p && m.overview.length > (p.textContent || "").length) {
-                                p.textContent = m.overview;
-                                startPlotScroll(box, still);
+                        if (!still()) return;
+                        if (m) {
+                            lastM = m;
+                            if (m.tmdbId && !it.tmdb) { it.tmdb = m.tmdbId; probeQuality(it, m.tmdbId, paintMeta); }
+                            if (m.genres && m.genres.length) it._genres = m.genres;
+                            paintMeta();
+                            if (m.overview) {
+                                if (!it.plot || m.overview.length > it.plot.length) it.plot = m.overview;
+                                setPlot(m.overview);
+                                return;
                             }
                         }
+                        if (!initPlot && !it.virtual && D.details) {
+                            D.details(it).then(function (d) {
+                                if (d && d.plot) { it._plot = d.plot; setPlot(d.plot); }
+                            }, function () {});
+                        }
                     });
+                } else if (!initPlot && !it.virtual && D.details) {
+                    D.details(it).then(function (d) {
+                        if (d && d.plot) { it._plot = d.plot; setPlot(d.plot); }
+                    }, function () {});
                 }
-            }, 220);
+            }, cached ? 40 : 80);
         }
 
         /* ---------- the hero ---------- */
@@ -241,9 +262,10 @@
             heroEl.appendChild(el("div", "hero__kicker", esc((cfg.kicker && cfg.kicker(item)) || "VOD")));
             var title = el("div", "hero__title", esc(item.title || item.name));
             heroEl.appendChild(title);
-            var metaEl = el("div", "hero__meta", metaHtml(item, null));
+            var cachedHero = TV.meta && TV.meta.known ? TV.meta.known(item) : null;
+            var metaEl = el("div", "hero__meta", metaHtml(item, cachedHero));
             heroEl.appendChild(metaEl);
-            var desc = el("div", "hero__desc", esc(item.plot || ""));
+            var desc = el("div", "hero__desc", esc((cachedHero && cachedHero.overview) || item._plot || item.plot || (item._ref && item._ref.ov) || ""));
             heroEl.appendChild(desc);
             var btns = el("div", "hero__btns"), r = D.resumeOf(item.id);
             var play = el("div", "btn btn--primary", TV.icon("play", 28) + esc(r && !r.done && r.pos >= 10 ? T("Resume") : (item.kind === "series" ? T("Episodes") : T("Play"))));
@@ -293,7 +315,24 @@
                     if (c) c._vodItem = it;
                     return c;
                 },
-                onFocus: function (i, it) { if (it.seeAll || it.diag) return; bgSoon(it.item || it); if (visible && strips[zone] === s) showInfo(it.item || it); }
+                onFocus: function (i, it) {
+                    if (it.seeAll || it.diag) return;
+                    bgSoon(it.item || it);
+                    if (visible && strips[zone] === s) {
+                        showInfo(it.item || it);
+                        if (TV.meta && TV.meta.enabled && TV.meta.enabled()) {
+                            [1, 2].forEach(function (off) {
+                                var nx = items[i + off];
+                                nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
+                                if (nx && !(TV.meta.known && TV.meta.known(nx))) {
+                                    setTimeout(function () {
+                                        if (visible && strips[zone] === s) TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
+                                    }, off * 250);
+                                }
+                            });
+                        }
+                    }
+                }
             });
             s._title = row.title;
             strips.push(s);

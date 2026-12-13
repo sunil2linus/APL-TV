@@ -341,13 +341,30 @@
         try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now(), list: list })); }
         catch (e) { TV.log("homevod: cache " + k + ": " + e.message); }
     }
+    var TMDB_GENRES = {
+        28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime",
+        99: "Documentary", 18: "Drama", 10751: "Family", 14: "Fantasy", 36: "History",
+        27: "Horror", 10402: "Music", 9648: "Mystery", 10749: "Romance", 878: "Sci-Fi",
+        10770: "TV Movie", 53: "Thriller", 10752: "War", 37: "Western",
+        10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
+        10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics"
+    };
+    function genreNamesOf(ids) {
+        var out = [];
+        (ids || []).forEach(function (id) {
+            var n = TMDB_GENRES[+id];
+            if (n && out.indexOf(n) < 0) out.push(n);
+        });
+        return out.slice(0, 3);
+    }
     function ref(r) {
         var d = r.release_date || r.first_air_date || "";
         return {
             id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "",
             y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
             p: r.poster_path || "", b: r.backdrop_path || "",
-            ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0
+            ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0,
+            g: Array.isArray(r.genre_ids) ? r.genre_ids.slice(0, 3) : []
         };
     }
 
@@ -547,7 +564,8 @@
             src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, released: r.d || "",
             cat: a.id + ":tmdb", added: 0,
             poster: r.p ? TV.meta.img(r.p, "w342") : "", backdrop: r.b ? TV.meta.img(r.b, "w1280") : "",
-            plot: r.ov || "", rating: 0, tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y },
+            plot: r.ov || "", rating: 0, tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y, ov: r.ov || "" },
+            _genres: genreNamesOf(r.g),
             virtual: true, isTeluguTmdb: l === "te", tLang: l, wLang: l, wVote: r.v || 0, noIptvSource: true,
             id: a.id + (type === "series" ? "|st" : "|mt") + r.id
         };
@@ -585,6 +603,8 @@
                 x = x || virtual(f.kind, r);
                 if (!x || used[x.id]) return;
                 used[x.id] = 1;
+                if (r.ov && !x.plot) x.plot = r.ov;
+                if (r.g && r.g.length && !(x._genres && x._genres.length)) x._genres = genreNamesOf(r.g);
                 if (l && l !== "en") SOUND_LANG[x.id] = l;
                 out.push(x);
             });
