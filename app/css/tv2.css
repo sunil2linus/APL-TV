@@ -367,6 +367,46 @@ body.is-touch { -webkit-user-select: none; user-select: none; -webkit-touch-call
 body.is-touch input, body.is-touch textarea { -webkit-user-select: text; user-select: text; }
 body.is-touch .views, body.is-touch .detail, body.is-touch .sheet, body.is-touch .person, body.is-touch .match, body.is-touch .osd { touch-action: none; }
 body.is-touch .menu__list, body.is-touch .osd__poplist, body.is-touch .osd__listclip, body.is-touch .mdrawer { touch-action: pan-y; }
+/* Instant 1:1 finger-tracking on touch devices (no TV-remote CSS transition lag, no delayed row paint) */
+body.is-touch .home,
+body.is-touch .row__strip,
+body.is-touch .sheet__list,
+body.is-touch .detail__in,
+body.is-touch .detail__epstrip,
+body.is-touch .detail__caststrip,
+body.is-touch .detail__seasons,
+body.is-touch .vod__gridin,
+body.is-touch .vod__chipstrip,
+body.is-touch .lv__cardin,
+body.is-touch .lv__chipstrip,
+body.is-touch .guide__rows,
+body.is-touch .person__in,
+body.is-touch .search__in { transition: none !important; }
+body.is-touch #v-home .row { content-visibility: visible !important; }
+/* Crisp vertical centering of text & icons on all touch buttons, chips, tabs, and rows */
+body.is-touch .btn,
+body.is-touch .chip,
+body.is-touch .tab,
+body.is-touch .alert__btn,
+body.is-touch .srow,
+body.is-touch .menu__item,
+body.is-touch .mbot__item,
+body.is-touch .mdrawer__item,
+body.is-touch .kb__key,
+body.is-touch .lv__nextitem { line-height: 1; box-sizing: border-box; }
+body.is-touch .btn,
+body.is-touch .chip,
+body.is-touch .tab,
+body.is-touch .alert__btn,
+body.is-touch .kb__key { display: inline-flex; align-items: center; justify-content: center; }
+body.is-touch .btn svg,
+body.is-touch .chip svg,
+body.is-touch .tab svg,
+body.is-touch .mtop__btn svg,
+body.is-touch .mbot__item svg,
+body.is-touch .mdrawer__item svg,
+body.is-touch .srow svg,
+body.is-touch .menu__item svg { display: block; flex: none; }
 body.is-mobile #av,
 body.is-mobile .home,
 body.is-mobile .wgrid,

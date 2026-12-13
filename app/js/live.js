@@ -512,6 +512,16 @@
         playChannel: function (ch) { fullScreen(ch); }
     };
 
+    D.onChange(function (what) {
+        if ((what === "favs" || what === "groups") && built) {
+            var curId = cats[catIndex] && cats[catIndex].id;
+            cats = categories();
+            if (curId) for (var i = 0; i < cats.length; i++) if (cats[i].id === curId) { catIndex = i; break; }
+            buildChips();
+            paintChips();
+            if (visible && (curId === "fav" || String(curId || "").indexOf("grp:") === 0)) loadCategory();
+        }
+    });
     TV.epg.onUpdate(function () { view.refresh(); });
     setInterval(function () { view.refresh(); }, 60000);
     TV.views = TV.views || {};
@@ -633,5 +643,21 @@
         TV.toast(T("Picture frozen: switching to {quality}", { quality: next.q || T("Standard") }));
         playChannel(next, rect);
     };
-    TV.live = { play: function (ch, ctx) { fullScreen(ch, ctx); }, findNumber: findNumber, playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); }, pickCategory: pickCategory, guideMenu: guideMenu };
+    TV.live = {
+        play: function (ch, ctx) { fullScreen(ch, ctx); },
+        findNumber: findNumber,
+        playChannel: function (ch, rect, url, more) { playChannel(ch, rect, url, more); },
+        pickCategory: pickCategory,
+        guideMenu: guideMenu,
+        selectCat: function (idx) {
+            if (!built || idx < 0 || idx >= cats.length) return;
+            clearTimeout(chipTimer);
+            catIndex = idx;
+            zone = "chips";
+            paintChips();
+            if (cats[idx] && cats[idx].id === "pick") { view.ok(); return; }
+            loadCategory();
+            if (cards.items.length) { zone = "cards"; cards.setActive(true); paintChips(); }
+        }
+    };
 })(window);

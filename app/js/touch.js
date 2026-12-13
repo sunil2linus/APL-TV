@@ -104,17 +104,22 @@
         var row = closest(target, ".row");
         if (row && row._strip) {
             var homePage = closest(row, ".home");
+            var activated = false;
             return {
                 el: row._strip.strip,
                 strip: row._strip,
                 get: function () { return row._strip.scroll || 0; },
                 set: function (x) {
-                    if (homePage && homePage._vodActivateRow) homePage._vodActivateRow(row._strip);
+                    if (!activated && homePage && homePage._vodActivateRow) {
+                        activated = true;
+                        homePage._vodActivateRow(row._strip);
+                    }
                     return row._strip.setScrollPx(x);
                 }
             };
         }
-        var hl = closest(target, ".lv__cardin");
+        var lc = closest(target, ".lv__cards, .lv__cardin");
+        var hl = lc && (matches(lc, ".lv__cardin") ? lc : lc.querySelector(".lv__cardin"));
         if (hl && hl._hlist) {
             return {
                 el: hl,
@@ -124,9 +129,9 @@
         }
         var box = closest(target, ".detail__eps, .detail__cast, .detail__seasons, .vod__chips, .lv__chips");
         if (!box) return null;
-        var inner = matches(box, ".detail__seasons, .lv__chips") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip");
+        var inner = matches(box, ".detail__seasons") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip, .lv__chipstrip");
         if (!inner) return null;
-        var cachedMax = Math.max(0, (inner.scrollWidth || 0) - (box.clientWidth || 1728) + 120);
+        var cachedMax = Math.max(0, (inner.scrollWidth || 0) - (box.clientWidth || 720) + 120);
         return {
             el: inner,
             get: function () { return Math.max(0, readTranslate(inner, "x")); },
@@ -358,9 +363,11 @@
             return;
         }
         var x = t.clientX, y = t.clientY;
+        var inNative = !!closest(e.target, ".menu__list, .osd__poplist, .osd__listclip, .mdrawer");
+        if (!inNative && e.cancelable) e.preventDefault();
         if (!touchAxis) {
             var tdx = x - touchStartX, tdy = y - touchStartY;
-            if (Math.abs(tdx) < 10 && Math.abs(tdy) < 10) return;
+            if (Math.abs(tdx) < 6 && Math.abs(tdy) < 6) return;
             cancelLongPress();
             var scope = activeRoot();
             if (Math.abs(tdx) > Math.abs(tdy)) {
@@ -380,7 +387,6 @@
             if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
         }
         if (!activeScroller) return;
-        if (e.cancelable) e.preventDefault();
         var now = Date.now(), dt = Math.max(4, now - touchLastT);
         var delta = touchAxis === "x" ? (touchLastX - x) : (touchLastY - y);
         scrollerPos = activeScroller.set(scrollerPos + delta);
@@ -719,6 +725,11 @@
         var chip = closest(target, ".chip");
         if (chip && scope.contains(chip)) {
             ensureViewFocus();
+            var lvChips = closest(chip, ".lv__chips");
+            if (lvChips && TV.live && TV.live.selectCat) {
+                var lvIdx = indexOf(lvChips.querySelectorAll(".chip"), chip);
+                if (lvIdx >= 0) { TV.live.selectCat(lvIdx); return; }
+            }
             var chipBox = closest(chip, ".lv__chips, .vod__chips, .detail__seasons, .guide__cat") || chip.parentNode;
             if (chipBox) {
                 if (!chipBox.querySelector(".is-focused")) {
