@@ -144,19 +144,18 @@
     }
 
     function findVScroller(target, scope) {
-        // Native-scrollable popup / menu lists (.menu__list, .osd__poplist, .osd__listclip)
-        var nat = closest(target, ".menu__list, .osd__poplist, .osd__listclip");
-        if (nat) {
-            var natMax = Math.max(0, (nat.scrollHeight || 0) - (nat.clientHeight || 0));
-            return {
-                el: nat,
-                get: function () { return nat.scrollTop || 0; },
-                set: function (y) {
-                    y = Math.max(0, Math.min(natMax, y));
-                    nat.scrollTop = y;
-                    return y;
-                }
-            };
+        // Native-scrollable popup / menu lists (.menu__list, .osd__poplist, .mdrawer, .mlive__list): let browser scroll natively at 120fps
+        if (closest(target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list")) return null;
+        var vlClip = closest(target, ".osd__listclip");
+        if (vlClip) {
+            var vlIn = vlClip.firstChild;
+            if (vlIn && vlIn._vlist) {
+                return {
+                    el: vlIn,
+                    get: function () { return vlIn._vlist.scroll || 0; },
+                    set: function (y) { return vlIn._vlist.setScrollPx(y); }
+                };
+            }
         }
         var sel = ".sheet__list, .home, .detail__in, .vod__gridin, .search__in, .guide__rows, .sports, .match__scroll, .person__in";
         var el = closest(target, sel);
@@ -240,17 +239,28 @@
         if (!card || !scope.contains(card)) return false;
         ensureViewFocus();
         if (matches(card, ".crow, .lrow")) {
+            var vIn = card.parentNode;
+            if (vIn && vIn._vlist && typeof card._idx === "number") {
+                vIn._vlist.focus(card._idx);
+                return true;
+            }
             stepGridOrRect(scope, card);
             return true;
         }
         var grid = closest(card, ".vod__gridin");
         if (grid) {
             moveVerticallyToContainer(scope, grid);
+            if (grid._grid && typeof card._idx === "number") { grid._grid.focus(card._idx); return true; }
             stepGridOrRect(grid, card);
             return true;
         }
         var liveList = closest(card, ".lv__cardin");
         if (liveList) {
+            if (liveList._hlist && typeof card._idx === "number") {
+                if (TV.live && TV.live.focusCard) TV.live.focusCard(card._idx);
+                else liveList._hlist.focus(card._idx);
+                return true;
+            }
             moveVerticallyToContainer(scope, liveList);
             stepGridOrRect(liveList, card);
             return true;
@@ -258,6 +268,7 @@
         var stripRoot = closest(card, ".row, .detail__eps, .detail__caststrip");
         if (stripRoot) {
             moveVerticallyToContainer(scope, stripRoot);
+            if (stripRoot._strip && typeof card._idx === "number") { stripRoot._strip.focus(card._idx); return true; }
             stepToInList(stripRoot.querySelectorAll(".card, .lcard, .ep, .pcard"), card, K.LEFT, K.RIGHT);
             return true;
         }
@@ -363,7 +374,7 @@
             return;
         }
         var x = t.clientX, y = t.clientY;
-        var inNative = !!closest(e.target, ".menu__list, .osd__poplist, .osd__listclip, .mdrawer");
+        var inNative = !!closest(e.target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats");
         if (!inNative && e.cancelable) e.preventDefault();
         if (!touchAxis) {
             var tdx = x - touchStartX, tdy = y - touchStartY;
@@ -487,8 +498,13 @@
         }
         var crow = closest(target, ".crow");
         if (osdEl.classList.contains("has-list") && crow) {
-            var listEl = osdEl.querySelector(".osd__list");
-            if (listEl) stepGridOrRect(listEl, crow);
+            var vIn = crow.parentNode;
+            if (vIn && vIn._vlist && typeof crow._idx === "number") {
+                vIn._vlist.focus(crow._idx);
+            } else {
+                var listEl = osdEl.querySelector(".osd__list");
+                if (listEl) stepGridOrRect(listEl, crow);
+            }
             sendOk();
             return;
         }
@@ -646,21 +662,28 @@
             var vodGrid = closest(card, ".vod__gridin");
             if (vodGrid) {
                 if (!vodGrid.querySelector(".is-focused")) sendKey(K.DOWN);
-                stepGridOrRect(vodGrid, card);
+                if (vodGrid._grid && typeof card._idx === "number") vodGrid._grid.focus(card._idx);
+                else stepGridOrRect(vodGrid, card);
                 sendOk();
                 return;
             }
             var liveList = closest(card, ".lv__cardin");
             if (liveList) {
-                if (!liveList.querySelector(".is-focused")) sendKey(K.DOWN);
-                stepGridOrRect(liveList, card);
+                if (liveList._hlist && typeof card._idx === "number") {
+                    if (TV.live && TV.live.focusCard) TV.live.focusCard(card._idx);
+                    else liveList._hlist.focus(card._idx);
+                } else {
+                    if (!liveList.querySelector(".is-focused")) sendKey(K.DOWN);
+                    stepGridOrRect(liveList, card);
+                }
                 sendOk();
                 return;
             }
             var stripRoot = closest(card, ".row, .detail__eps, .detail__caststrip");
             if (stripRoot) {
                 moveVerticallyToContainer(scope, stripRoot);
-                stepToInList(stripRoot.querySelectorAll(".card, .lcard, .ep, .pcard"), card, K.LEFT, K.RIGHT);
+                if (stripRoot._strip && typeof card._idx === "number") stripRoot._strip.focus(card._idx);
+                else stepToInList(stripRoot.querySelectorAll(".card, .lcard, .ep, .pcard"), card, K.LEFT, K.RIGHT);
                 sendOk();
                 return;
             }
@@ -688,6 +711,11 @@
         // 8. Menu items / alert buttons
         var modalBtn = closest(target, ".menu__item, .alert__btn");
         if (modalBtn && scope.contains(modalBtn)) {
+            if (modalBtn._menuNav && typeof modalBtn._menuIdx === "number") {
+                modalBtn._menuNav.focus(modalBtn._menuIdx);
+                modalBtn._menuNav.ok();
+                return;
+            }
             stepToInList(scope.querySelectorAll(".menu__item, .alert__btn"), modalBtn, K.UP, K.DOWN);
             sendOk();
             return;

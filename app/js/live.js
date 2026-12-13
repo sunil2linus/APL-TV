@@ -16,6 +16,144 @@
     var FULL = [0, 0, 1920, 1080];
     var root, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
     var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
+    var mLive = null, mStage = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
+    function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
+
+    function buildMobileLive() {
+        mLive = el("div", "mlive");
+        mStage = el("div", "mlive__stage");
+        mStageInfo = el("div", "mlive__stagebar");
+        mStage.appendChild(mStageInfo);
+        mStage.addEventListener("click", function () {
+            var ch = playing || cards.current();
+            if (ch) fullScreen(ch);
+        });
+        var mRight = el("div", "mlive__right");
+        mCats = el("div", "mlive__cats");
+        mList = el("div", "mlive__list");
+        mList.addEventListener("scroll", function () {
+            if (mRendered < mItems.length && mList.scrollTop + mList.clientHeight >= mList.scrollHeight - 400) {
+                appendMobileRows(80);
+            }
+        });
+        mRight.appendChild(mCats);
+        mRight.appendChild(mList);
+        mLive.appendChild(mStage);
+        mLive.appendChild(mRight);
+        root.appendChild(mLive);
+    }
+
+    function updateMobileStage(ch) {
+        if (!mStageInfo) return;
+        if (!ch) { mStageInfo.innerHTML = "<div class='mlive__stitle'>" + esc(T("Live TV")) + "</div>"; return; }
+        var n = TV.epg.now(ch), cur = n && n.cur;
+        mStageInfo.innerHTML =
+            "<div class='mlive__stext'><div class='mlive__stitle'>" + esc(ch.name) + "</div>" +
+            (cur ? "<div class='mlive__ssub'>" + esc(cur[2]) + " · " + TV.hhmm(cur[0]) + " – " + TV.hhmm(cur[1]) + "</div>" : "") +
+            "</div><div class='mlive__fsbtn'>" + esc(T("Full Screen")) + "</div>";
+    }
+
+    function renderMobileCats() {
+        if (!mCats) return;
+        mCats.innerHTML = "";
+        cats.forEach(function (c, i) {
+            var b = el("div", "mlive__cat" + (i === catIndex ? " is-current" : ""));
+            var ic = c.id === "fav" ? TV.icon("star", 20) : c.id === "pick" ? TV.icon("list", 20) : "";
+            b.innerHTML = (ic ? ic : "") + "<span>" + esc(c.name) + (c.count ? " (" + c.count + ")" : "") + "</span>";
+            b.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                TV.live.selectCat(i);
+            });
+            mCats.appendChild(b);
+        });
+    }
+
+    function makeMobileRow(ch, idx) {
+        var isPlay = playing && playing.id === ch.id;
+        var isFav = D.isFav(ch.id);
+        var row = el("div", "mlive__row" + (isPlay ? " is-playing" : ""));
+        var logo = el("div", "mlive__logo");
+        TV.logoBox(logo, ch);
+        var body = el("div", "mlive__body");
+        var n = TV.epg.now(ch), cur = n && n.cur;
+        var progHtml = cur ? "<div class='mlive__prog'>" + esc(cur[2]) + "</div><div class='bar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div>" : "";
+        body.innerHTML = "<div class='mlive__name'><span class='mlive__num'>" + esc(String(ch.num)) + "</span>" + esc(ch.name) +
+            (ch.q && ch.q !== "SD" ? "<span class='mlive__q'>" + esc(ch.q) + "</span>" : "") + "</div>" + progHtml;
+        var favBtn = el("div", "mlive__fav" + (isFav ? " is-on" : ""), TV.icon(isFav ? "star" : "starLine", 26));
+        favBtn.setAttribute("role", "button");
+        favBtn.setAttribute("aria-label", isFav ? T("Remove from Favorites") : T("Add to Favorites"));
+        favBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var on = D.toggleFav(ch.id);
+            TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name }));
+        });
+        var moreBtn = el("div", "mlive__more", "⋯");
+        moreBtn.setAttribute("role", "button");
+        moreBtn.setAttribute("aria-label", "Options");
+        moreBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            cards.focus(idx, true);
+            channelMenu(ch);
+        });
+        row.appendChild(logo);
+        row.appendChild(body);
+        row.appendChild(favBtn);
+        row.appendChild(moreBtn);
+        row.addEventListener("click", function () {
+            cards.focus(idx, true);
+            if (playing && playing.id === ch.id) {
+                fullScreen(ch);
+            } else {
+                playChannel(ch, FULL);
+                updateMobileStage(ch);
+                var prev = mList.querySelector(".mlive__row.is-playing");
+                if (prev) prev.classList.remove("is-playing");
+                row.classList.add("is-playing");
+            }
+        });
+        var holdT = null, holdX = 0, holdY = 0;
+        row.addEventListener("touchstart", function (ev) {
+            if (!ev.touches || ev.touches.length !== 1) return;
+            holdX = ev.touches[0].clientX; holdY = ev.touches[0].clientY;
+            holdT = setTimeout(function () {
+                holdT = null;
+                cards.focus(idx, true);
+                channelMenu(ch);
+            }, 500);
+        }, { passive: true });
+        row.addEventListener("touchmove", function (ev) {
+            if (!holdT || !ev.touches || ev.touches.length !== 1) return;
+            if (Math.abs(ev.touches[0].clientX - holdX) > 10 || Math.abs(ev.touches[0].clientY - holdY) > 10) {
+                clearTimeout(holdT); holdT = null;
+            }
+        }, { passive: true });
+        row.addEventListener("touchend", function () { if (holdT) { clearTimeout(holdT); holdT = null; } }, { passive: true });
+        row.addEventListener("touchcancel", function () { if (holdT) { clearTimeout(holdT); holdT = null; } }, { passive: true });
+        return row;
+    }
+
+    function appendMobileRows(count) {
+        if (!mList) return;
+        var frag = document.createDocumentFragment();
+        var end = Math.min(mItems.length, mRendered + count);
+        for (var i = mRendered; i < end; i++) frag.appendChild(makeMobileRow(mItems[i], i));
+        mRendered = end;
+        mList.appendChild(frag);
+    }
+
+    function renderMobileList(items) {
+        if (!mList) return;
+        mItems = items || [];
+        mRendered = 0;
+        mList.innerHTML = "";
+        mList.scrollTop = 0;
+        var c = cats[catIndex];
+        if (!mItems.length) {
+            mList.innerHTML = "<div class='mlive__empty'>" + esc(c && c.id === "fav" ? T("No favorites yet: hold OK on a channel to add it.") : T("No channels here.")) + "</div>";
+            return;
+        }
+        appendMobileRows(80);
+    }
 
     function build() {
         root = TV.$("v-live");
@@ -39,6 +177,7 @@
         root.appendChild(hint);
         cards = new TV.HList({ clip: cardsBox, inner: inner, step: 336, viewW: 1728, render: renderCard, onFocus: onCardFocus,
             onWindow: function (a, b) { for (var i = a; i < b; i++) { var c = cards.items[i]; if (c) TV.prefetchLogo(c.logo); } } });
+        buildMobileLive();
         built = true;
     }
 
@@ -90,6 +229,7 @@
             chipStrip.appendChild(e);
             return e;
         });
+        renderMobileCats();
     }
     function paintChips() {
         var focusOn = zone === "chips" && TV.shell.focusOn() === "view";
@@ -121,6 +261,9 @@
         TV.epg.ensure(items.slice(Math.max(0, idx - 3), idx + 8));
         showInfo(cards.current());
         infoFor = cards.current();          // so the header follows when the guide arrives after (view.refresh)
+        renderMobileCats();
+        renderMobileList(items);
+        updateMobileStage(playing || cards.current());
         schedulePreview(cards.current());
     }
 
@@ -168,6 +311,7 @@
     /* ---------- the programme, at the top left ---------- */
     function showInfo(ch) {
         if (TV.mark) TV.mark("info");
+        updateMobileStage(ch);
         if (!ch) { hero.innerHTML = ""; nextBox.innerHTML = ""; return; }
         var n = TV.epg.now(ch), cur = n && n.cur, now = Date.now();
         var logo = el("div", "lv__logo");
@@ -519,7 +663,10 @@
             if (curId) for (var i = 0; i < cats.length; i++) if (cats[i].id === curId) { catIndex = i; break; }
             buildChips();
             paintChips();
-            if (visible && (curId === "fav" || String(curId || "").indexOf("grp:") === 0)) loadCategory();
+            if (visible) {
+                if (curId === "fav" || String(curId || "").indexOf("grp:") === 0) loadCategory();
+                else if (isMobileUi()) renderMobileList(cards.items);
+            }
         }
     });
     TV.epg.onUpdate(function () { view.refresh(); });
@@ -658,6 +805,13 @@
             if (cats[idx] && cats[idx].id === "pick") { view.ok(); return; }
             loadCategory();
             if (cards.items.length) { zone = "cards"; cards.setActive(true); paintChips(); }
+        },
+        focusCard: function (idx) {
+            if (!built || !cards) return;
+            zone = "cards";
+            cards.setActive(true);
+            cards.focus(idx);
+            paintChips();
         }
     };
 })(window);

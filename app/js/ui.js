@@ -62,7 +62,21 @@
         this.rows = {};
         this.marked = -1;
         this.viewH = opts.viewH || 900;
+        this.inner._vlist = this;
     }
+    VList.prototype.setScrollPx = function (y) {
+        var n = this.items.length, rowH = this.rowH;
+        if (!n) return 0;
+        var vh = (this.clip && this.clip.clientHeight) || this.viewH;
+        var max = Math.max(0, this.top + n * rowH - vh + rowH * 0.5);
+        y = TV.clamp(y, 0, max);
+        this.scroll = y;
+        var first = Math.max(0, Math.floor((y - this.top) / rowH) - 3), last = Math.min(n, Math.ceil((y + vh - this.top) / rowH) + 3);
+        for (var k in this.rows) { var i = +k; if (i < first || i >= last) { this.inner.removeChild(this.rows[k]); delete this.rows[k]; if (i === this.marked) this.marked = -1; } }
+        for (var j = first; j < last; j++) if (!this.rows[j]) this.makeRow(j);
+        this.inner.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
+        return y;
+    };
     VList.prototype.set = function (items, index) {
         this.items = items || [];
         this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
@@ -75,6 +89,7 @@
     VList.prototype.current = function () { return this.items[this.index]; };
     VList.prototype.makeRow = function (i) {
         var r = this.render(this.items[i], i);
+        r._idx = i;
         r.style.position = "absolute"; r.style.left = "0"; r.style.right = "0";
         r.style.top = (this.top + i * this.rowH) + "px";
         this.rows[i] = r;
@@ -199,6 +214,7 @@
         if (prune) for (var k in this.cards) { var i = +k; if (i < first || i >= last) { this.inner.removeChild(this.cards[k]); delete this.cards[k]; if (i === this.marked) this.marked = -1; } }
         for (var j = first; j < last; j++) if (!this.cards[j]) {
             var c = this.render(this.items[j], j);
+            c._idx = j;
             c.style.left = (j * this.step) + "px";
             this.cards[j] = c; this.inner.appendChild(c);
             if (j === this.index && this.active) { c.classList.add("is-focused"); this.marked = j; }
@@ -263,6 +279,7 @@
     Strip.prototype.grow = function (upTo) {
         for (var i = this.cards.length; i < Math.min(this.items.length, upTo); i++) {
             var c = this.make(this.items[i], i);
+            c._idx = i;
             this.cards.push(c); this.strip.appendChild(c);
         }
     };
@@ -454,6 +471,7 @@
             var c = this.cards[i];
             if (!c) {
                 c = this.make(this.items[i], i);
+                c._idx = i;
                 c.style.position = "absolute";
                 c.style.left = (i % this.cols) * this.cw + "px";
                 c.style.top = Math.floor(i / this.cols) * this.ch + "px";
@@ -749,6 +767,7 @@
         root.classList.add("is-open");
         TV.pushNav(nav);
         nav.setTiles(tiles, Math.max(0, items.map(function (x) { return !!x.focus; }).indexOf(true)));
+        tiles.forEach(function (t, idx) { t._menuNav = nav; t._menuIdx = idx; });
         return close;
     };
 
