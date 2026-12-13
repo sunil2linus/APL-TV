@@ -342,7 +342,8 @@
 /* ---------- 10. Aura TV touch targets ---------- */
 .top .tabs, .top .tab { pointer-events: auto; }
 .top.is-hidden .tabs, .in-rows .top .tabs, .has-video:not(.in-live):not(.in-guide) .top .tabs, .is-fullscreen .top .tabs { pointer-events: none; }
-.osd.is-on, .osd.is-on .osd__bar, .osd.is-on .osd__list, .osd.is-on .osd__pop, .osd.is-on .osd__nextcard, .osd.is-on .osd__seek, .osd.is-on .osd__track { pointer-events: auto; }
+.osd.is-on, .osd.is-on .osd__bar, .osd.is-on.has-list .osd__list, .osd.is-on .osd__pop.is-on, .osd.is-on .osd__nextcard.is-on, .osd.is-on .osd__seek, .osd.is-on .osd__track { pointer-events: auto; }
+.osd.is-on:not(.has-list) .osd__list, .osd.is-on .osd__pop:not(.is-on), .osd.is-on .osd__nextcard:not(.is-on) { pointer-events: none !important; }
 .is-fullscreen .detail { pointer-events: none !important; }
 .menu.is-open, .alert.is-open { pointer-events: auto; }
 body.is-touch .top, body.is-touch.in-rows .top { opacity: 1 !important; transform: none !important; }
@@ -384,7 +385,20 @@ body.is-touch .mlive__cats {
 #v-live .lv__next,
 #v-live .lv__hint { display: none !important; }
 .tvlive { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; }
-body.is-mobile .tvlive { display: none !important; }
+body.is-portrait .tvlive { display: none !important; }
+body.is-mobile-land .mlive { display: none !important; }
+body.is-mobile-land .tvlive__cats { left: 20px; top: 88px; bottom: 16px; width: 24%; padding: 8px; }
+body.is-mobile-land .tvlive__chans { left: calc(24% + 32px); top: 88px; bottom: 16px; width: 31%; padding: 8px; }
+body.is-mobile-land .tvlive__right { left: calc(55% + 44px); top: 88px; right: 20px; bottom: 16px; gap: 12px; }
+body.is-mobile-land .tvlive__video { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+body.is-mobile-land .tvlive__epg { padding: 14px 18px; }
+body.is-mobile-land .tvlive__cat { height: 58px; font-size: 21px; padding: 0 14px; }
+body.is-mobile-land .tvlive__ch { height: 80px; padding: 0 12px; gap: 10px; }
+body.is-mobile-land .tvlive__chname { font-size: 21px; }
+body.is-mobile-land .tvlive__chprog { font-size: 16px; }
+body.is-mobile-land .tvlive__epgch { font-size: 23px; }
+body.is-mobile-land .tvlive__epgtime { font-size: 19px; }
+body.is-mobile-land .tvlive__epgdesc, body.is-mobile-land .tvlive__epgntime { font-size: 17px; }
 .tvlive__cats {
     position: absolute; left: 44px; top: 122px; bottom: 28px; width: 410px;
     border-radius: 22px; background: rgba(14, 17, 26, 0.92); border: 1px solid rgba(255,255,255,0.10);

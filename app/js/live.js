@@ -19,7 +19,7 @@
     var mLive = null, mStage = null, mVideo = null, mWait = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
     var tvLive = null, tvCatBox = null, tvChanBox = null, tvVideo = null, tvEpg = null, catVList = null, chanVList = null;
     var movingCat = false, moveBackup = null;
-    function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
+    function isMobileUi() { return !!(document.body && document.body.classList.contains("is-portrait")); }
 
     function previewRect() {
         if (TV.osd && TV.osd.isOpen && TV.osd.isOpen()) return FULL;
@@ -48,6 +48,11 @@
         r.innerHTML = (ic ? "<span class='tvlive__catic'>" + ic + "</span>" : "") +
             "<span class='tvlive__catname'>" + (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name) + "</span>" +
             (c.count ? "<span class='tvlive__catn'>" + esc(String(c.count)) + "</span>" : "");
+        r.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if (movingCat) { saveCatMove(); return; }
+            TV.live.selectCat(i + 1);
+        });
         return r;
     }
 
@@ -103,7 +108,7 @@
         TV.toast("Cancelled");
     }
 
-    function renderTvChanRow(ch) {
+    function renderTvChanRow(ch, idx) {
         if (!ch) return el("div", "tvlive__ch");
         var r = el("div", "tvlive__ch" + (playing && playing.id === ch.id ? " is-playing" : ""));
         r._chId = ch.id;
@@ -120,6 +125,16 @@
         r.appendChild(logo);
         r.appendChild(body);
         if (D.isFav(ch.id)) r.appendChild(el("div", "tvlive__fav", TV.icon("star", 24)));
+        r.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            clearTimeout(previewTimer);
+            zone = "cards";
+            if (cards) cards.focus(idx, true);
+            if (chanVList) chanVList.focus(idx, true);
+            paintChips();
+            if (playing && playing.id === ch.id) fullScreen(ch);
+            else { playChannel(ch, previewRect()); updateTvEpg(ch); }
+        });
         return r;
     }
 
@@ -153,6 +168,11 @@
         var tvRight = el("div", "tvlive__right");
         tvVideo = el("div", "tvlive__video");
         tvVideo.appendChild(wait);
+        tvVideo.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            var ch = playing || (cards && cards.current());
+            if (ch) fullScreen(ch);
+        });
         tvEpg = el("div", "tvlive__epg");
         tvRight.appendChild(tvVideo);
         tvRight.appendChild(tvEpg);
