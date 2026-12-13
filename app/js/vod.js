@@ -153,7 +153,7 @@
             grid.setActive(zone === "grid" && TV.shell.focusOn() === "view");
             
             if (!items.length) {
-                gridClip.querySelector(".vod__gridin").innerHTML = "<div class='empty' style='top:200px;width:1728px'><div class='empty__text'>" +
+                gridClip.querySelector(".vod__gridin").innerHTML = "<div class='empty' style='top:120px;left:0;right:0;width:100%'><div class='empty__text'>" +
                     esc(emptyText(id)) + "</div></div>";
             }
             paintChips();
@@ -186,8 +186,14 @@
             dirty = false;
             if (!D.catalog() || !D.sources().length) {
                 chipStrip.innerHTML = ""; grid.set([], 0);
-                gridClip.querySelector(".vod__gridin").innerHTML = "<div class='empty' style='top:160px;width:1728px'><div class='empty__title'>" + esc(T("No playlist yet")) +
+                var gIn = gridClip.querySelector(".vod__gridin");
+                gIn.innerHTML = "<div class='empty' style='top:120px;left:0;right:0;width:100%'><div class='empty__title'>" + esc(T("No playlist yet")) +
                     "</div><div class='empty__text'>" + esc(T("Add one in Settings.")) + "</div></div>";
+                if (TV.settings && TV.settings.openAddPlaylist) {
+                    var ab = el("div", "btn btn--primary", esc(T("Add a Playlist")));
+                    ab.addEventListener("click", function () { TV.settings.openAddPlaylist(); });
+                    gIn.querySelector(".empty").appendChild(ab);
+                }
                 return;
             }
             buildChips();

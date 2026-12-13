@@ -157,6 +157,7 @@
         var el = closest(target, sel);
         if (!el && scope) el = scope.querySelector(sel);
         if (!el) return null;
+        if (el._guideScroll) return el._guideScroll;
         if (el._grid) {
             return {
                 el: el,
@@ -785,6 +786,8 @@
         mTop.className = "mtop";
         var menuBtn = document.createElement("div");
         menuBtn.className = "mtop__btn";
+        menuBtn.setAttribute("role", "button");
+        menuBtn.setAttribute("aria-label", TV.t ? TV.t("Menu") : "Menu");
         menuBtn.innerHTML = ICON_MENU;
         menuBtn.addEventListener("click", function (ev) { ev.stopPropagation(); if (drawerOpen) closeDrawer(); else openDrawer(); });
         mTitle = document.createElement("div");
@@ -792,6 +795,8 @@
         mTitle.textContent = "Aura TV";
         var searchBtn = document.createElement("div");
         searchBtn.className = "mtop__btn";
+        searchBtn.setAttribute("role", "button");
+        searchBtn.setAttribute("aria-label", TV.t ? TV.t("Search") : "Search");
         searchBtn.innerHTML = (TV.icon && TV.icon("search", 32)) || "Q";
         searchBtn.addEventListener("click", function (ev) {
             ev.stopPropagation();
@@ -806,9 +811,12 @@
         mBot.className = "mbot";
         BOT_PRIMARY.forEach(function (item) {
             var b = document.createElement("div");
+            var lbl = TV.t ? TV.t(item.label) : item.label;
             b.className = "mbot__item";
+            b.setAttribute("role", "button");
+            b.setAttribute("aria-label", lbl);
             b.setAttribute("data-tab-id", item.id);
-            b.innerHTML = item.icon + "<span>" + item.label + "</span>";
+            b.innerHTML = item.icon + "<span>" + (TV.esc ? TV.esc(lbl) : lbl) + "</span>";
             b.addEventListener("click", function (ev) {
                 ev.stopPropagation();
                 closeDrawer();
@@ -911,11 +919,12 @@
                 if (grids[g]._grid && grids[g]._grid.relayout) grids[g]._grid.relayout();
             }
         }
+        if (!isPort && drawerOpen) {
+            closeDrawer();
+        }
         if (isMob) {
             ensureMobileChrome();
             syncMobileNav();
-        } else if (drawerOpen) {
-            closeDrawer();
         }
     }
 

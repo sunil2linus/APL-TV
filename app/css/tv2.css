@@ -394,7 +394,7 @@ body.is-portrait .mtop {
     pointer-events: auto;
 }
 body.is-portrait .mtop__btn {
-    width: 62px; height: 62px; border-radius: 31px; display: flex; align-items: center; justify-content: center;
+    width: 74px; height: 74px; border-radius: 37px; display: flex; align-items: center; justify-content: center;
     background: rgba(255,255,255,0.14); color: #fff; flex: none;
 }
 body.is-portrait .mtop__title {
@@ -530,6 +530,10 @@ body.is-portrait .wgrid .vod__grid { top: 300px !important; }
 body.is-portrait .lv__hero { left: 24px; right: 24px; width: auto; top: 108px; }
 body.is-portrait .lv__desc { width: 100%; font-size: 22px; }
 body.is-portrait .lv__chipstrip, body.is-portrait .lv__cardin, body.is-portrait .lv__next { left: 24px; right: 24px; }
+body.is-portrait .guide__top { left: 24px; right: 24px; top: 104px; width: auto; height: 180px; }
+body.is-portrait .guide__body { left: 24px; right: 24px; top: 300px; bottom: 0; width: auto; }
+body.is-portrait .grow__ch { width: 240px; }
+body.is-portrait .steps__btns { flex-wrap: wrap; gap: 14px; }
 body.is-portrait .menu__panel, body.is-portrait .alert__box { width: 92%; max-width: 660px; min-width: 0; padding: 28px 22px; border-radius: 30px; }
 body.is-portrait .menu__title, body.is-portrait .alert__title { font-size: 30px; }
 body.is-portrait .menu__item { height: 74px; padding: 0 22px; font-size: 25px; gap: 20px; }
@@ -537,20 +541,35 @@ body.is-portrait .alert__text { font-size: 23px; }
 body.is-portrait .alert__btn { width: 100%; max-width: 580px; height: 70px; font-size: 24px; }
 
 /* Mobile Landscape reflows (virtual height 780px: large readable UI, zero clipping) */
-body.is-mobile-land .top { padding: 18px 36px 0; }
-body.is-mobile-land .tab { font-size: 23px; padding: 0 20px; height: 54px; }
-body.is-mobile-land .hero { height: 440px; padding: 104px 48px 0; }
-body.is-mobile-land .hero__logo { max-width: 540px; max-height: 110px; margin-bottom: 14px; }
-body.is-mobile-land .hero__title { font-size: 54px; margin-bottom: 12px; }
-body.is-mobile-land .hero__desc { width: 780px; font-size: 23px; -webkit-line-clamp: 2; margin-bottom: 20px; }
+body.is-mobile-land .top { padding: 14px 36px 0; }
+body.is-mobile-land .tab { font-size: 23px; padding: 0 22px; height: 62px; }
+body.is-mobile-land .hero { height: auto; min-height: 380px; padding: 96px 48px 28px; }
+body.is-mobile-land .hero__logo { max-width: 500px; max-height: 96px; margin-bottom: 12px; }
+body.is-mobile-land .hero__title { font-size: 48px; margin-bottom: 10px; }
+body.is-mobile-land .hero__desc { width: 780px; font-size: 22px; -webkit-line-clamp: 2; margin-bottom: 18px; }
 body.is-mobile-land .hero__dots { right: 48px; bottom: 20px; }
 body.is-mobile-land .row__title { padding-left: 48px; font-size: 28px; height: 48px; }
 body.is-mobile-land .row__strip { left: 48px; gap: 26px; }
-body.is-mobile-land .wfocus { height: 240px !important; padding: 92px 260px 0 48px !important; }
-body.is-mobile-land .detail__main { height: 720px; padding: 104px 48px 0; }
-body.is-mobile-land .detail__title { font-size: 56px; }
-body.is-mobile-land .detail__desc { width: 820px; font-size: 24px; -webkit-line-clamp: 3; margin-bottom: 24px; }
-body.is-mobile-land .detail__section { padding: 0 48px; margin-top: -120px; }
+body.is-mobile-land .wfocus { height: 220px !important; padding: 86px 260px 0 48px !important; }
+body.is-mobile-land .detail__main { height: auto; min-height: 0; padding: 86px 48px 18px; }
+body.is-mobile-land .detail__main > :first-child { margin-top: 0; }
+body.is-mobile-land .detail__logo { max-width: 440px; max-height: 92px; margin-bottom: 12px; }
+body.is-mobile-land .detail__title { font-size: 46px; margin-bottom: 10px; }
+body.is-mobile-land .detail__meta { font-size: 22px; margin-bottom: 10px; }
+body.is-mobile-land .detail__desc { width: 820px; font-size: 22px; -webkit-line-clamp: 2; margin-bottom: 16px; }
+body.is-mobile-land .detail__btns { margin-bottom: 14px; gap: 16px; }
+body.is-mobile-land .detail__people { font-size: 19px; -webkit-line-clamp: 1; }
+body.is-mobile-land .detail__section { padding: 8px 48px 240px; margin-top: 0; }
+body.is-mobile-land .lv__hero { left: 48px; right: 48px; width: auto; top: 92px; }
+body.is-mobile-land .lv__desc { width: 780px; font-size: 21px; -webkit-line-clamp: 2; }
+body.is-mobile-land .lv__chips { top: 344px; height: 72px; }
+body.is-mobile-land .lv__chipstrip { left: 48px; }
+body.is-mobile-land .lv__cards { top: 424px; height: 280px; }
+body.is-mobile-land .lv__cardin { left: 48px; height: 280px; }
+body.is-mobile-land .lv__next { left: 48px; right: 48px; top: 716px; }
+body.is-mobile-land .lv__hint { display: none; }
+body.is-mobile-land .guide__top { left: 48px; right: 48px; top: 96px; width: auto; height: 150px; }
+body.is-mobile-land .guide__body { left: 48px; right: 48px; top: 260px; bottom: 0; width: auto; }
 body.is-mobile-land .sheet__title { top: 104px; font-size: 38px; }
 body.is-mobile-land .sheet__hero { left: 48px; top: 176px; width: 400px; }
 body.is-mobile-land .sheet__icon { width: 220px; height: 220px; border-radius: 52px; }

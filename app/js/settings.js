@@ -1172,11 +1172,42 @@
             "<div class='step'><b>1</b><span>" + esc(T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
             "<div class='step'><b>2</b><span>" + esc(T("Open the camera and point it at the code. Tap the link that appears.")) + "</span></div>" +
             "<div class='step'><b>3</b><span>" + esc(step3) + "</span></div>";
+        var btnRow = el("div", "steps__btns");
+        var tiles = [], handlers = [];
+        if (keyMode === "tmdb" || keyMode === "debrid") {
+            var localBtn = el("div", "btn btn--primary", esc("Enter on This Device"));
+            btnRow.appendChild(localBtn);
+            tiles.push(localBtn);
+            handlers.push(function () {
+                stopPhone();
+                if (keyMode === "tmdb") {
+                    var v = global.prompt ? global.prompt("Paste your TMDB API Key (v3 key or v4 Read Access Token):", TV.meta && TV.meta.key ? TV.meta.key() : "") : "";
+                    v = String(v || "").replace(/\s+/g, "");
+                    if (!v) return;
+                    TV.toast("Checking API key…");
+                    TV.meta.test(v).then(function (ok) {
+                        if (!ok) { TV.toast(T("TMDB did not accept this key.")); return; }
+                        TV.meta.setKey(v);
+                        TV.toast(T("TMDB key saved"));
+                        pop();
+                    });
+                } else if (keyMode === "debrid") {
+                    var rd = global.prompt ? global.prompt("Paste Real-Debrid API Key (leave blank to skip):", "") : "";
+                    var tb = global.prompt ? global.prompt("Paste TorBox API Key (leave blank to skip):", "") : "";
+                    if ((rd && rd.trim()) || (tb && tb.trim())) {
+                        saveDebridKeysFromPhone(rd, tb).then(function () { pop(); });
+                    }
+                }
+            });
+        }
         var back = el("div", "btn", esc((addonFor || keyMode) ? T("Back") : T("Use the Remote Instead")));
-        steps.appendChild(back);
+        btnRow.appendChild(back);
+        tiles.push(back);
+        handlers.push(function () { stopPhone(); if (addonFor || keyMode) pop(); else replaceTop(formPage({ type: "xtream" })); });
+        steps.appendChild(btnRow);
         root.appendChild(qr); root.appendChild(steps);
-        nav = new TV.Nav({ onSelect: function () { stopPhone(); if (addonFor || keyMode) pop(); else replaceTop(formPage({ type: "xtream" })); } });
-        nav.setTiles([back]);
+        nav = new TV.Nav({ onSelect: function (i) { if (handlers[i]) handlers[i](); } });
+        nav.setTiles(tiles, 0);
         if (TV.shell.focusOn() !== "view") nav.blur();
         TV.helper.session().then(function (s) {
             var baseLink = s.urls && s.urls[0];

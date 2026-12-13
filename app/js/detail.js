@@ -625,10 +625,17 @@
     function playUrl(it) {
         if (TV.teluguPlayUrl && TV.teluguPlayUrl(it, playlistVersions(it))) return it._sUrl;   // fork: a better Telugu stream (js/telugu.js)
         if (it._sUrl && (TV.stremio.prefers(it._sUrl) || !playlistVersions(it).length)) return it._sUrl;
-        if (it._sUrl && it._streams && it._streams.length && TV.pref("preferredQuality") !== "1080p") {
-            var bestSt = 0;
-            it._streams.forEach(function (x) { var q = textQualScore(x.label || ""); if (q > bestSt) bestSt = q; });
-            if (bestSt > bestPlaylistScore(it)) return it._sUrl;
+        if (it._sUrl && it._streams && it._streams.length) {
+            var prefQ = TV.pref("preferredQuality") || "highest";
+            var plScore = bestPlaylistScore(it);
+            if (prefQ === "1080p") {
+                var has1080Addon = it._streams.some(function (x) { var q = textQualScore(x.label || ""); return q >= 1080 && q < 2160; });
+                if (plScore >= 2160 && has1080Addon) return it._sUrl;
+            } else if (prefQ !== "auto") {
+                var bestSt = 0;
+                it._streams.forEach(function (x) { var q = textQualScore(x.label || ""); if (q > bestSt) bestSt = q; });
+                if (bestSt > plScore) return it._sUrl;
+            }
         }
         return D.vodUrl(it);
     }

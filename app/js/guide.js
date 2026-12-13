@@ -63,10 +63,11 @@
         return out;
     }
 
-    function drawRows() {
+    function drawRows(keepScroll) {
         rowsEl.innerHTML = "";
         cells = {};
-        var first = Math.max(0, row - 4), last = Math.min(chans.length, first + 11);
+        var first = keepScroll ? Math.max(0, Math.floor(scrollY / ROW_H) - 2) : Math.max(0, row - 4);
+        var last = Math.min(chans.length, first + 14);
         var spacer = el("div"); spacer.style.height = (first * ROW_H) + "px";
         rowsEl.appendChild(spacer);
         var now = Date.now();
@@ -97,10 +98,32 @@
             r.appendChild(pr);
             rowsEl.appendChild(r);
         }
-        var y = row * ROW_H;
-        if (y - scrollY > 580 - ROW_H * 1.6) scrollY = y - 580 + ROW_H * 1.6;
-        if (y - scrollY < 0) scrollY = y;
-        rowsEl.style.transform = "translateY(" + (-scrollY) + "px)";
+        rowsEl._firstRow = first;
+        rowsEl._lastRow = last;
+        if (!keepScroll) {
+            var y = row * ROW_H;
+            if (y - scrollY > 580 - ROW_H * 1.6) scrollY = y - 580 + ROW_H * 1.6;
+            if (y - scrollY < 0) scrollY = y;
+        }
+        rowsEl.style.transform = "translate3d(0, " + (-scrollY).toFixed(1) + "px, 0)";
+        rowsEl._guideScroll = {
+            el: rowsEl,
+            get: function () { return scrollY; },
+            set: function (y) {
+                var vh = (rowsEl.parentNode && rowsEl.parentNode.clientHeight) || 580;
+                var max = Math.max(0, chans.length * ROW_H - vh + ROW_H);
+                y = TV.clamp(y, 0, max);
+                scrollY = y;
+                var topIdx = Math.floor(y / ROW_H);
+                if (topIdx < (rowsEl._firstRow || 0) + 1 || topIdx + 8 > (rowsEl._lastRow || 0)) {
+                    row = TV.clamp(topIdx, 0, Math.max(0, chans.length - 1));
+                    drawRows(true);
+                } else {
+                    rowsEl.style.transform = "translate3d(0, " + (-scrollY).toFixed(1) + "px, 0)";
+                }
+                return y;
+            }
+        };
         TV.epg.ensure(chans.slice(first, last));
         markFocus();
     }
