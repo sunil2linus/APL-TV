@@ -198,6 +198,9 @@ public class MainActivity extends Activity {
     private void applyFullscreen() {
         try {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (windowBrightness >= 0f && windowBrightness <= 1f) {
+                lp.screenBrightness = windowBrightness;
+            }
             if (Build.VERSION.SDK_INT >= 30) {
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
                 getWindow().setAttributes(lp);
@@ -231,6 +234,7 @@ public class MainActivity extends Activity {
 
     private static final String PAGE = "file:///android_asset/app/index.html";
     private FrameLayout stage;
+    private volatile float windowBrightness = -1f;
     /* The page: the WebView and its settings (made again when Android stopped the old one, pageGone) */
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private WebView makePage() {
@@ -671,14 +675,33 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public float getBrightness() {
             try {
-                float b = getWindow().getAttributes().screenBrightness;
+                float b = windowBrightness;
                 if (b >= 0f && b <= 1f) return b;
-                int sys = android.provider.Settings.System.getInt(getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 178);
-                return Math.max(0.05f, Math.min(1f, sys / 255f));
+                b = getWindow().getAttributes().screenBrightness;
+                if (b >= 0f && b <= 1f) {
+                    windowBrightness = b;
+                    return b;
+                }
+                int sys = android.provider.Settings.System.getInt(getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 128);
+                float maxSys = 255f;
+                try {
+                    int resId = getResources().getIdentifier("config_screenBrightnessSettingMaximum", "integer", "android");
+                    if (resId != 0) {
+                        int m = getResources().getInteger(resId);
+                        if (m > 0) maxSys = (float) m;
+                    }
+                } catch (Throwable ignored) {}
+                if (sys > maxSys) {
+                    if (sys <= 1023) maxSys = 1023f;
+                    else if (sys <= 2047) maxSys = 2047f;
+                    else maxSys = 4095f;
+                }
+                return Math.max(0.01f, Math.min(1f, sys / maxSys));
             } catch (Throwable ignored) { return 0.7f; }
         }
         @JavascriptInterface public void setBrightness(float level) {
-            final float clamped = Math.max(0.02f, Math.min(1f, level));
+            final float clamped = Math.max(0.01f, Math.min(1f, level));
+            windowBrightness = clamped;
             runOnUiThread(() -> {
                 try {
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
@@ -691,22 +714,24 @@ public class MainActivity extends Activity {
             try {
                 android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
                 if (am == null) return 0.5f;
+                int min = Build.VERSION.SDK_INT >= 28 ? am.getStreamMinVolume(android.media.AudioManager.STREAM_MUSIC) : 0;
                 int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
                 int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
-                return max > 0 ? (float) cur / (float) max : 0.5f;
+                int span = max - min;
+                return span > 0 ? Math.max(0f, Math.min(1f, (float) (cur - min) / (float) span)) : 0.5f;
             } catch (Throwable ignored) { return 0.5f; }
         }
         @JavascriptInterface public void setVolume(float level) {
             final float clamped = Math.max(0f, Math.min(1f, level));
-            runOnUiThread(() -> {
-                try {
-                    android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
-                    if (am == null) return;
-                    int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
-                    int idx = Math.round(clamped * max);
-                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.max(0, Math.min(max, idx)), 0);
-                } catch (Throwable ignored) {}
-            });
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return;
+                int min = Build.VERSION.SDK_INT >= 28 ? am.getStreamMinVolume(android.media.AudioManager.STREAM_MUSIC) : 0;
+                int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+                int span = max - min;
+                int idx = min + Math.round(clamped * span);
+                am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.max(min, Math.min(max, idx)), 0);
+            } catch (Throwable ignored) {}
         }
         @JavascriptInterface public String debridStatus() { return Debrid.statusJson(MainActivity.this); }
         @JavascriptInterface public void setDebridKeys(String rdKey, String tbKey) { Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
