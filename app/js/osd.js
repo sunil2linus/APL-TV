@@ -1153,7 +1153,7 @@
     function save(ended) {
         if (!vod || vod.noResume) return;
         var pos = TV.player.position(), dur = TV.player.duration();
-        if (!dur || pos < 5) return;
+        if (!dur || dur < 45 || pos < 5) return;
         var done = ended || (D.finished ? D.finished(pos, dur, !vod.ep) : pos > dur * 0.85), base = { item: vod.item.id, ep: vod.ep ? vod.ep.id : null };
         var sUrl = vod._playedUrl || "";
         if (done) D.setResume(vod.resumeKey, { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true, streamUrl: sUrl });

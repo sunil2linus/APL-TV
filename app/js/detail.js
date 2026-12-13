@@ -566,7 +566,7 @@
                         item = v;
                     }
                     var r = D.resumeOf(v.id);
-                    play(v, r && r.pos >= 10 && !r.done ? r.pos : 0);
+                    play(v, r && r.pos >= 10 && !r.done ? r.pos : 0, true);
                 } });
             });
         });
@@ -578,7 +578,7 @@
                     // fork: selecting a version immediately starts playing it (no need to go back and press Play)
                     TV.stremio.choose(url, x);
                     var r = D.resumeOf(it.id);
-                    play(it, r && r.pos >= 10 && !r.done ? r.pos : 0);
+                    play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, true);
                 } });
             });
         }
@@ -668,9 +668,10 @@
                      onAlt: alts ? function (a) { tryNum++; TV.toast("Trying next link (" + tryNum + "/" + total + ")…"); } : null,
                      onClose: function () { if (isOpen) draw(); } });
     }
-    function play(it, start) {
+    function play(it, start, forcePick) {
         // Fast-path Continue Watching / Resume: replay the exact working link saved from last session immediately
-        if (start > 0 && it && it.kind === "movie") {
+        // (skipped when user explicitly chose a new version from the Versions menu)
+        if (!forcePick && start > 0 && it && it.kind === "movie") {
             var prev = D.resumeOf(it.id);
             if (prev && prev.streamUrl) {
                 var title = (meta && meta.title) || it.title || it.name;
