@@ -234,12 +234,13 @@
         this.index = 0; this.scroll = 0; this.active = false;
         this.gap = opts.gap || 36;
         this.left = opts.left === undefined ? 96 : opts.left;
+        this.customLeft = opts.left !== undefined;
         this.width = opts.width || 1920;
         if (opts.title) this.root.appendChild(el("div", "row__title", esc(opts.title) + (opts.sub ? " <small>" + esc(opts.sub) + "</small>" : "")));
         this.clipEl = el("div", "row__clip");
         this.clipEl.style.setProperty("--row-h", (opts.height || 300) + "px");
         this.strip = el("div", "row__strip");
-        this.strip.style.left = this.left + "px";
+        if (this.customLeft) this.strip.style.left = this.left + "px";
         this.clipEl.appendChild(this.strip);
         this.root.appendChild(this.clipEl);
         this.root._strip = this;
@@ -267,8 +268,18 @@
         if (!this._step && this.cards.length > 1 && this.cards[1].offsetLeft > this.cards[0].offsetLeft) this._step = this.cards[1].offsetLeft - this.cards[0].offsetLeft;
         return this._step || (this.cardW() + this.gap);
     };
+    Strip.prototype.viewW = function () {
+        var dw = (document.documentElement && document.documentElement.clientWidth) || this.width;
+        return document.body && document.body.classList.contains("is-mobile") ? dw : this.width;
+    };
+    Strip.prototype.leftPad = function () {
+        if (this.customLeft) return this.left;
+        if (document.body && document.body.classList.contains("is-portrait")) return 24;
+        if (document.body && document.body.classList.contains("is-mobile-land")) return 48;
+        return this.left;
+    };
     Strip.prototype.lazy = function () {
-        var w = this.cardW() + this.gap, first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(this.width / w) + 3;
+        var w = this.step(), vw = this.viewW(), first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(vw / w) + 3;
         var keepLo = first - 10, keepHi = last + 10;
         for (var i = 0; i < this.cards.length; i++) {
             var c = this.cards[i];
@@ -289,7 +300,7 @@
         /* Where the card is: the step from one card to the next measured once per row (on TVs without flex gap,
            Tizen 6.0, it is not width + gap), then counted. Reading the card's place at every press made the
            screen lay out the whole page again first: 50 to 140 ms on the M8 at each ▲ ▼ in Sports. */
-        var w = this.step(), x = i * w, right = this.width - this.left - 140;
+        var w = this.step(), x = i * w, vw = this.viewW(), pad = this.leftPad(), right = vw - pad - (vw < 900 ? 40 : 140);
         if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
         this.index = i;
         if (this.cards[i - 1]) TV.lift(this.cards[i - 1]);
@@ -317,10 +328,10 @@
     };
     Strip.prototype.setScrollPx = function (x) {
         if (!this.items.length) return 0;
-        var w = this.step();
-        var max = Math.max(0, this.items.length * w - (this.width - this.left - 96));
+        var w = this.step(), vw = this.viewW(), pad = this.leftPad();
+        var max = Math.max(0, this.items.length * w - (vw - pad * 2));
         x = TV.clamp(x, 0, max);
-        var need = Math.ceil((x + this.width) / w) + 5;
+        var need = Math.ceil((x + vw) / w) + 5;
         if (need > this.cards.length) this.grow(need);
         this.scroll = x;
         this.strip.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
@@ -343,14 +354,43 @@
         this.inner = el("div", "vod__gridin");
         this.inner.style.display = "block";
         this.clip.appendChild(this.inner);
-        this.cols = opts.cols || 7;
-        this.cw = opts.cw || 256; this.ch = opts.ch || 440;
+        this.baseCols = opts.cols || 7;
+        this.baseCw = opts.cw || 256; this.baseCh = opts.ch || 440;
+        this.baseViewH = opts.viewH || 840;
         this.make = opts.make;
         this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
-        this.viewH = opts.viewH || 840;
+        this.syncMetrics();
         this.inner._grid = this;
     }
+    Grid.prototype.syncMetrics = function () {
+        var b = document.body;
+        if (b && b.classList.contains("is-portrait")) {
+            var vw = (this.clip && this.clip.clientWidth) || ((document.documentElement && document.documentElement.clientWidth) || 720) - 48;
+            this.cols = 3;
+            this.cw = Math.floor(vw / 3);
+            this.ch = 392;
+            this.viewH = (this.clip && this.clip.clientHeight) || 1200;
+        } else if (b && b.classList.contains("is-mobile-land")) {
+            var lw = (this.clip && this.clip.clientWidth) || ((document.documentElement && document.documentElement.clientWidth) || 1560) - 96;
+            this.cols = Math.max(5, Math.min(7, Math.floor(lw / 232)));
+            this.cw = Math.floor(lw / this.cols);
+            this.ch = 392;
+            this.viewH = (this.clip && this.clip.clientHeight) || 560;
+        } else {
+            this.cols = this.baseCols;
+            this.cw = this.baseCw;
+            this.ch = this.baseCh;
+            this.viewH = this.baseViewH;
+        }
+    };
+    Grid.prototype.relayout = function () {
+        this.syncMetrics();
+        if (!this.items.length) return;
+        this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
+        this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
+        this.draw();
+    };
     Grid.prototype.setScrollPx = function (y) {
         if (!this.items.length) return 0;
         var rows = Math.ceil(this.items.length / this.cols);
@@ -363,6 +403,7 @@
         return y;
     };
     Grid.prototype.set = function (items, index) {
+        this.syncMetrics();
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
         this.scroll = 0; this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;     // as VList and HList do (#4)
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";

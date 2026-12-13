@@ -317,8 +317,7 @@
         if (!activeScroller) return;
         if (e.cancelable) e.preventDefault();
         var now = Date.now(), dt = Math.max(4, now - touchLastT);
-        var scale = 1920 / ((document.documentElement && document.documentElement.clientWidth) || 1920);
-        var delta = touchAxis === "x" ? (touchLastX - x) * scale : (touchLastY - y) * scale;
+        var delta = touchAxis === "x" ? (touchLastX - x) : (touchLastY - y);
         scrollerPos = activeScroller.set(scrollerPos + delta);
         velocity = velocity * 0.4 + (delta / dt) * 0.6;
         touchLastX = x;
@@ -808,25 +807,39 @@
         if (!html || !body) return;
         var isMob = !!mobile;
         var isPort = isMob && sh > sw;
+        var isMobLand = isMob && !isPort;
+        var orientChanged = body.classList.contains("is-portrait") !== isPort || body.classList.contains("is-mobile-land") !== isMobLand;
         html.classList.toggle("is-mobile", isMob);
         body.classList.toggle("is-mobile", isMob);
         html.classList.toggle("is-portrait", isPort);
         body.classList.toggle("is-portrait", isPort);
+        html.classList.toggle("is-mobile-land", isMobLand);
+        body.classList.toggle("is-mobile-land", isMobLand);
         if (isMob) body.classList.add("is-touch");
         var meta = document.querySelector("meta[name='viewport']");
         var w = 1920, h = 1080;
         if (isMob && sw > 0 && sh > 0) {
             if (isPort) {
-                w = 1080;
-                h = Math.max(1280, Math.round(1080 * sh / sw));
+                w = 720;
+                h = Math.max(1080, Math.round(720 * sh / sw));
             } else {
-                w = Math.max(1280, Math.round(1080 * sw / sh));
-                h = 1080;
+                h = 780;
+                w = Math.max(1200, Math.round(780 * sw / sh));
             }
         }
         if (meta) {
             var content = "width=" + w + ", height=" + h + ", user-scalable=no";
             if (meta.getAttribute("content") !== content) meta.setAttribute("content", content);
+        }
+        if (orientChanged && document.querySelectorAll) {
+            var rows = document.querySelectorAll(".row");
+            for (var r = 0; r < rows.length; r++) {
+                if (rows[r]._strip) { rows[r]._strip._cw = 0; rows[r]._strip._step = 0; }
+            }
+            var grids = document.querySelectorAll(".vod__gridin");
+            for (var g = 0; g < grids.length; g++) {
+                if (grids[g]._grid && grids[g]._grid.relayout) grids[g]._grid.relayout();
+            }
         }
         if (isMob) {
             ensureMobileChrome();
