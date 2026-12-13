@@ -142,13 +142,19 @@
         this.onWindow = opts.onWindow || null;
         this.inner._hlist = this;
     }
+    HList.prototype.liveViewW = function () {
+        if (document.body && document.body.classList.contains("is-mobile") && document.documentElement && document.documentElement.clientWidth) {
+            return Math.max(320, document.documentElement.clientWidth - (document.body.classList.contains("is-portrait") ? 48 : 96));
+        }
+        return this.viewW;
+    };
     HList.prototype.setScrollPx = function (x) {
-        var n = this.items.length, step = this.step;
+        var n = this.items.length, step = this.step, vw = this.liveViewW();
         if (!n) return 0;
-        var max = Math.max(0, n * step - this.viewW + step * 0.4);
+        var max = Math.max(0, n * step - vw + step * 0.4);
         x = TV.clamp(x, 0, max);
         this.scroll = x;
-        var first = Math.max(0, Math.floor(x / step) - 1), last = Math.min(n, Math.ceil((x + this.viewW) / step) + 2);
+        var first = Math.max(0, Math.floor(x / step) - 1), last = Math.min(n, Math.ceil((x + vw) / step) + 2);
         this.fill(first, last, true);
         this.inner.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
         if (this.onWindow) this.onWindow(Math.max(0, first - 4), Math.min(n, last + 6));

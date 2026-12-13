@@ -31,6 +31,15 @@
         else if (s.key) s.key(K.ENTER);
     }
 
+    function sendLongOk() {
+        var s = TV.topNav();
+        if (!s || !s.longOk) return false;
+        TV.keyAt = Date.now();
+        if (TV.sound && TV.sound.select) TV.sound.select();
+        s.longOk();
+        return true;
+    }
+
     function matches(el, sel) {
         var fn = el && (el.matches || el.msMatchesSelector || el.webkitMatchesSelector);
         return fn ? fn.call(el, sel) : false;
@@ -165,6 +174,7 @@
             set: function (y) {
                 y = Math.max(0, Math.min(vMax, y));
                 el.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
+                if (typeof el._touchScrollY === "number") el._touchScrollY = y;
                 if (el._vodOnTouchScrollY) el._vodOnTouchScrollY(y);
                 return y;
             }
@@ -211,6 +221,42 @@
     var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
     var touchAxis = "", touchTracking = false, touchDragged = false, lastDragAt = 0;
     var activeScroller = null, scrollerPos = 0, velocity = 0, inertiaRaf = 0;
+    var longPressTimer = null, longPressFired = false, longPressTarget = null;
+
+    function cancelLongPress() {
+        if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+        longPressTarget = null;
+    }
+
+    function focusHoldTarget(target) {
+        var scope = activeRoot();
+        var card = closest(target, ".card, .lcard, .ep, .pcard, .crow, .lrow");
+        if (!card || !scope.contains(card)) return false;
+        ensureViewFocus();
+        if (matches(card, ".crow, .lrow")) {
+            stepGridOrRect(scope, card);
+            return true;
+        }
+        var grid = closest(card, ".vod__gridin");
+        if (grid) {
+            moveVerticallyToContainer(scope, grid);
+            stepGridOrRect(grid, card);
+            return true;
+        }
+        var liveList = closest(card, ".lv__cardin");
+        if (liveList) {
+            moveVerticallyToContainer(scope, liveList);
+            stepGridOrRect(liveList, card);
+            return true;
+        }
+        var stripRoot = closest(card, ".row, .detail__eps, .detail__caststrip");
+        if (stripRoot) {
+            moveVerticallyToContainer(scope, stripRoot);
+            stepToInList(stripRoot.querySelectorAll(".card, .lcard, .ep, .pcard"), card, K.LEFT, K.RIGHT);
+            return true;
+        }
+        return false;
+    }
 
     function stopInertia() {
         if (inertiaRaf) {
@@ -280,6 +326,23 @@
         activeScroller = null;
         velocity = 0;
         touchTracking = true;
+        cancelLongPress();
+        longPressFired = false;
+        var holdEl = closest(e.target, ".card, .lcard, .ep, .pcard, .crow, .lrow");
+        if (holdEl) {
+            longPressTarget = holdEl;
+            longPressTimer = setTimeout(function () {
+                longPressTimer = null;
+                if (!touchTracking || touchDragged || !longPressTarget) return;
+                var tgt = longPressTarget;
+                longPressTarget = null;
+                if (focusHoldTarget(tgt) && sendLongOk()) {
+                    longPressFired = true;
+                    touchTracking = false;
+                    lastDragAt = Date.now();
+                }
+            }, 500);
+        }
     }, false);
 
     document.addEventListener("touchmove", function (e) {
@@ -296,7 +359,8 @@
         var x = t.clientX, y = t.clientY;
         if (!touchAxis) {
             var tdx = x - touchStartX, tdy = y - touchStartY;
-            if (Math.abs(tdx) < 12 && Math.abs(tdy) < 12) return;
+            if (Math.abs(tdx) < 10 && Math.abs(tdy) < 10) return;
+            cancelLongPress();
             var scope = activeRoot();
             if (Math.abs(tdx) > Math.abs(tdy)) {
                 activeScroller = findHScroller(e.target);
@@ -326,7 +390,8 @@
         lastDragAt = now;
     }, { passive: false });
 
-    document.addEventListener("touchend", function () {
+    function endTouch(cancelled) {
+        cancelLongPress();
         if (!touchTracking) return;
         touchTracking = false;
         if (seekTrack) {
@@ -334,18 +399,23 @@
             seekTrack = null;
             seekRatio = -1;
             lastDragAt = Date.now();
-            commitSeek(r);
+            if (!cancelled) commitSeek(r);
             return;
         }
         if (touchDragged && activeScroller) {
             lastDragAt = Date.now();
-            var sc = activeScroller, pos = scrollerPos, vel = velocity;
+            var sc = activeScroller, pos = scrollerPos, vel = cancelled ? 0 : velocity;
             activeScroller = null;
             startInertia(sc, pos, vel);
         } else if (activeScroller && activeScroller.el) {
             activeScroller.el.classList.remove("is-touch-drag");
             activeScroller = null;
         }
+    }
+    document.addEventListener("touchend", function () { endTouch(false); }, false);
+    document.addEventListener("touchcancel", function () { endTouch(true); }, false);
+    document.addEventListener("contextmenu", function (e) {
+        if (document.body && document.body.classList.contains("is-touch")) e.preventDefault();
     }, false);
 
     /* ---------- Direct tap & focus helpers ---------- */
