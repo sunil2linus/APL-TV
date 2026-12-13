@@ -19,6 +19,8 @@
     var mLive = null, mStage = null, mVideo = null, mWait = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
     var tvLive = null, tvCatBox = null, tvChanBox = null, tvVideo = null, tvEpg = null, catVList = null, chanVList = null;
     var movingCat = false, moveBackup = null;
+    var catHoldTimer = null, catHoldX = 0, catHoldY = 0, catHoldIdx = -1;
+    var catDragActive = false, catDragLastY = 0, catDragAccum = 0, catDragMoved = false, catHoldJustStarted = false, catHoldConsumedAt = 0;
     function isMobileUi() { return !!(document.body && document.body.classList.contains("is-portrait")); }
 
     function previewRect() {
@@ -60,13 +62,19 @@
         for (var i = 1; i < cats.length; i++) if (cats[i] && cats[i].kind) return i;
         return cats.length;
     }
-    function startCatMove() {
+    function clearCatHold() {
+        if (catHoldTimer) { clearTimeout(catHoldTimer); catHoldTimer = null; }
+        catHoldIdx = -1;
+    }
+    function startCatMove(fromTouch) {
         var c = cats[catIndex];
         if (!c || !c.kind) return;
         movingCat = true;
         moveBackup = { cats: cats.slice(), idx: catIndex };
+        if (tvCatBox) tvCatBox.classList.add("is-moving-cat");
         if (catVList) { catVList.refresh(); catVList.setActive(true); }
-        TV.toast("Move with ▲ ▼ · OK to save · Back to cancel");
+        TV.sound.tick();
+        TV.toast(fromTouch ? "Drag ▲ ▼ to move · Tap anywhere to set" : "Move with ▲ ▼ · OK to save · Back to cancel");
     }
     function stepCatMove(delta) {
         var minI = firstMovableCat(), maxI = cats.length - 1;
@@ -84,8 +92,13 @@
         renderMobileCats();
     }
     function saveCatMove() {
+        clearCatHold();
+        catDragActive = false;
+        catDragMoved = false;
+        catHoldJustStarted = false;
         movingCat = false;
         moveBackup = null;
+        if (tvCatBox) tvCatBox.classList.remove("is-moving-cat");
         var ord = TV.pref("catOrder") || {}, newOrd = {};
         ["live", "movies", "series"].forEach(function (k) { newOrd[k] = ord[k] || []; });
         newOrd.live = cats.filter(function (c) { return c && c.kind; }).map(function (c) { return c.kind + ":" + (c.raw || c.name); });
@@ -100,8 +113,13 @@
         TV.toast("Category order saved");
     }
     function cancelCatMove() {
+        clearCatHold();
+        catDragActive = false;
+        catDragMoved = false;
+        catHoldJustStarted = false;
         if (!movingCat) return;
         movingCat = false;
+        if (tvCatBox) tvCatBox.classList.remove("is-moving-cat");
         if (moveBackup) { cats = moveBackup.cats; catIndex = moveBackup.idx; moveBackup = null; }
         buildChips();
         paintChips();
@@ -180,6 +198,105 @@
         tvLive.appendChild(tvChanBox);
         tvLive.appendChild(tvRight);
         root.appendChild(tvLive);
+
+        // Mobile landscape touch category reordering: press & hold -> drag up/down -> tap anywhere to set position
+        function findTvCatRow(node) {
+            while (node && node !== tvCatBox && node.nodeType === 1) {
+                if (node.classList && node.classList.contains("tvlive__cat")) return node;
+                node = node.parentNode;
+            }
+            return null;
+        }
+        tvCatBox.addEventListener("touchstart", function (ev) {
+            clearCatHold();
+            if (!ev.touches || ev.touches.length !== 1) { catDragActive = false; return; }
+            var t = ev.touches[0];
+            if (movingCat) {
+                catDragActive = true;
+                catDragLastY = t.clientY;
+                catDragAccum = 0;
+                catDragMoved = false;
+                return;
+            }
+            var row = findTvCatRow(ev.target);
+            if (!row || typeof row._idx !== "number") return;
+            var targetIdx = row._idx + 1;
+            var cat = cats[targetIdx];
+            if (!cat || !cat.kind) return;
+            catHoldX = t.clientX;
+            catHoldY = t.clientY;
+            catHoldIdx = targetIdx;
+            catHoldTimer = setTimeout(function () {
+                catHoldTimer = null;
+                if (!visible || movingCat) return;
+                var c2 = cats[catHoldIdx];
+                if (!c2 || !c2.kind) return;
+                zone = "chips";
+                catIndex = catHoldIdx;
+                if (catVList) catVList.focus(catIndex - 1, true);
+                startCatMove(true);
+                catDragActive = true;
+                catDragLastY = catHoldY;
+                catDragAccum = 0;
+                catDragMoved = false;
+                catHoldJustStarted = true;
+                catHoldConsumedAt = Date.now();
+            }, 450);
+        }, { passive: true });
+        tvCatBox.addEventListener("touchmove", function (ev) {
+            if (!ev.touches || ev.touches.length !== 1) return;
+            var t = ev.touches[0];
+            if (catHoldTimer) {
+                if (Math.abs(t.clientX - catHoldX) > 10 || Math.abs(t.clientY - catHoldY) > 10) {
+                    clearCatHold();
+                } else {
+                    catHoldY = t.clientY;
+                }
+            }
+            if (movingCat && catDragActive) {
+                if (ev.cancelable) ev.preventDefault();
+                ev.stopPropagation();
+                var dy = t.clientY - catDragLastY;
+                catDragLastY = t.clientY;
+                catDragAccum += dy;
+                var stepPx = (catVList && catVList.rowH) ? Math.round(catVList.rowH * 0.72) : 50;
+                if (Math.abs(catDragAccum) >= 10) catDragMoved = true;
+                while (catDragAccum <= -stepPx) {
+                    catDragAccum += stepPx;
+                    catDragMoved = true;
+                    stepCatMove(-1);
+                }
+                while (catDragAccum >= stepPx) {
+                    catDragAccum -= stepPx;
+                    catDragMoved = true;
+                    stepCatMove(1);
+                }
+            }
+        }, { passive: false });
+        function endCatTouch() {
+            clearCatHold();
+            if (movingCat && catDragActive) {
+                catDragActive = false;
+                if (catHoldJustStarted || catDragMoved) {
+                    catHoldConsumedAt = Date.now();
+                    catHoldJustStarted = false;
+                    catDragMoved = false;
+                }
+            }
+        }
+        tvCatBox.addEventListener("touchend", endCatTouch, { passive: true });
+        tvCatBox.addEventListener("touchcancel", endCatTouch, { passive: true });
+        document.addEventListener("click", function (ev) {
+            if (!movingCat) return;
+            if (Date.now() - catHoldConsumedAt < 250) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                return;
+            }
+            ev.preventDefault();
+            ev.stopPropagation();
+            saveCatMove();
+        }, true);
         catVList = new TV.VList({
             clip: tvCatBox, rowH: 70, viewH: 910, render: renderTvCatRow,
             onFocus: function (i) {
@@ -853,6 +970,7 @@
         },
         hide: function () {
             visible = false;
+            if (movingCat) cancelCatMove();
             clearTimeout(previewTimer);
             document.body.classList.remove("in-live");
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playing = null; }

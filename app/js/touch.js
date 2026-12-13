@@ -148,6 +148,7 @@
         if (closest(target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list")) return null;
         var vlClip = closest(target, ".osd__listclip, .tvlive__cats, .tvlive__chans");
         if (vlClip) {
+            if (vlClip.classList.contains("is-moving-cat")) return null;
             var vlIn = vlClip.firstChild;
             if (vlIn && vlIn._vlist) {
                 return {
@@ -398,6 +399,10 @@
         seekTrack = null;
         seekRatio = -1;
         if (!e.touches || e.touches.length !== 1) {
+            touchTracking = false;
+            return;
+        }
+        if (closest(e.target, ".tvlive__cats.is-moving-cat")) {
             touchTracking = false;
             return;
         }

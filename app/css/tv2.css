@@ -436,6 +436,8 @@ body.is-mobile-land .tvlive__epgdesc, body.is-mobile-land .tvlive__epgntime { fo
 .tvlive__cat.is-moving.is-focused {
     background: #0a84ff; color: #fff; box-shadow: 0 0 0 3px #4cc2ff, 0 12px 28px rgba(10,132,255,0.5); transform: scale(1.02); z-index: 3;
 }
+.tvlive__cats { -webkit-user-select: none; user-select: none; }
+.tvlive__cats.is-moving-cat { border-color: rgba(76, 194, 255, 0.75); box-shadow: 0 0 0 2px rgba(76, 194, 255, 0.35); }
 .tvlive__catic { flex: none; display: flex; align-items: center; }
 .tvlive__catname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; }
 .tvlive__catn { flex: none; font-size: 19px; font-weight: 600; opacity: 0.65; }
