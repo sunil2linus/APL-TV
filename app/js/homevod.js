@@ -703,21 +703,35 @@
         return !l || l === lang;
     }
 
+    function yearOf(x) {
+        if (!x) return 0;
+        var y = parseInt(x.year, 10) || 0;
+        if (!y && x.released) y = parseInt(String(x.released).slice(0, 4), 10) || 0;
+        if (!y) {
+            var m = String(x.name || x.title || "").match(/\b(19[5-9]\d|20[0-4]\d)\b/);
+            if (m) y = parseInt(m[1], 10) || 0;
+        }
+        return y;
+    }
+
     function iptvRow(kind, lang) {
         var cat = D.catalog && D.catalog(), out = [], seen = {}, re = CAT_RE[lang];
         if (!re || !cat || !cat[kind]) return out;
+        var minYear = new Date().getFullYear() - 2;
         cat[kind].cats.forEach(function (c) {
             var n = c.raw || c.name || "";
             if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "te" ? DUB.test(n) : /\bdub/i.test(n)))) return;
             D.itemsIn(kind, c.id).forEach(function (x) {
-                if (!seen[x.id] && !CAM.test(x.name || x.title || "")) {
-                    seen[x.id] = 1;
-                    if (lang !== "en" && !SOUND_LANG[x.id]) SOUND_LANG[x.id] = lang;
-                    out.push(x);
-                }
+                if (seen[x.id] || CAM.test(x.name || x.title || "")) return;
+                var yr = yearOf(x);
+                // Reject classic/catalog re-uploads (e.g. 2001/2008/2018 movies with fresh IPTV added timestamps) from Latest rows
+                if (yr > 0 && yr < minYear) return;
+                seen[x.id] = 1;
+                if (lang !== "en" && !SOUND_LANG[x.id]) SOUND_LANG[x.id] = lang;
+                out.push(x);
             });
         });
-        out.sort(function (a, b) { return (b.added || 0) - (a.added || 0) || (b.year || 0) - (a.year || 0); });
+        out.sort(function (a, b) { return (yearOf(b) || 0) - (yearOf(a) || 0) || (b.added || 0) - (a.added || 0); });
         if (kind === "movies") {
             out = out.slice(0, 120).filter(function (x) {
                 return lang === "te" ? !hollywood(x) : madeIn(x, lang);
@@ -732,8 +746,17 @@
     function dateOf(x) {
         var d = x.released ? Date.parse(x.released) : 0;
         if (d) return d;
+        var yr = yearOf(x), curYr = new Date().getFullYear();
+        if (yr > 0) {
+            if (yr < curYr - 1) return Date.UTC(yr, 6, 1);
+            if (x.added > 1e9) {
+                var addedMs = x.added * (x.added > 1e12 ? 1 : 1000);
+                return Math.max(Date.UTC(yr, 0, 1), Math.min(Date.now(), Date.UTC(yr, 11, 31), addedMs));
+            }
+            return Date.UTC(yr, 6, 1);
+        }
         if (x.added > 1e9) return Math.min(Date.now(), x.added * (x.added > 1e12 ? 1 : 1000));
-        return x.year ? Date.UTC(x.year, 6, 1) : 0;
+        return 0;
     }
     function byDateDesc(items) {
         return items.map(function (x, i) { return { x: x, d: dateOf(x), i: i }; })
