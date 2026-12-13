@@ -574,6 +574,41 @@
         return D.addVirtual ? D.addVirtual(x) : x;
     }
 
+    var NON_EN_IPTV = /\b(hindi|hin|bollywood|telugu|tel|tollywood|tamil|tam|kollywood|malayalam|mal|kannada|kan|punjabi|bengali|bangla|marathi|gujarati|urdu|korean|kor|japanese|jpn|chinese|mandarin|spanish|espa[n\u00f1]ol|latino|french|fran[c\u00e7]ais|german|deutsch|italian|italiano|portuguese|russian|turkish|arabic|thai|indonesian|vietnamese|polish|dutch|dubbed|dubs?|vostfr|vf|vfq)\b/i;
+    function iptvTextOf(x) {
+        var c = (D.catOf && D.catOf(x)) || {};
+        return String(x.name || x.title || "") + " " + String(c.raw || c.name || "") + " " + String(c.tag || "");
+    }
+    function isWrongLangIptv(x, targetLang) {
+        if (!x || x.virtual || !targetLang) return false;
+        var txt = iptvTextOf(x);
+        if (targetLang === "en") {
+            if (NON_EN_IPTV.test(txt)) return true;
+            var ks = Object.keys(CAT_RE);
+            for (var i = 0; i < ks.length; i++) {
+                if (CAT_RE[ks[i]].test(txt)) return true;
+            }
+            return false;
+        }
+        var ownRe = CAT_RE[targetLang];
+        if (ownRe && ownRe.test(txt)) return false;
+        var keys = Object.keys(CAT_RE);
+        for (var j = 0; j < keys.length; j++) {
+            if (keys[j] !== targetLang && CAT_RE[keys[j]].test(txt)) return true;
+        }
+        return false;
+    }
+    function pickLangHit(x, targetLang) {
+        if (!x || CAM.test(x.name || x.title || "")) return null;
+        if (!isWrongLangIptv(x, targetLang)) return x;
+        var vs = x.versions || [];
+        for (var i = 0; i < vs.length; i++) {
+            var v = vs[i];
+            if (v && !CAM.test(v.name || v.title || "") && !isWrongLangIptv(v, targetLang)) return v;
+        }
+        return null;
+    }
+
     var pending = 0;
     function itemsOf(f, max, first) {
         var refs = lists[f.key] || [];
@@ -581,7 +616,11 @@
         if (!refs.length) return Promise.resolve([]);
         return D.findTitles(f.kind, refs, true).then(null, function () { return []; }).then(function (hits) {
             var mine = {}, used = {}, out = [];
-            hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
+            hits.forEach(function (x) {
+                if (!x._ref || mine[x._ref.id]) return;
+                var picked = pickLangHit(x, x._ref.l || f.lang || "");
+                if (picked) mine[x._ref.id] = picked;
+            });
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
                 var x = mine[r.id], l = r.l || f.lang || "", te = l === "te";
