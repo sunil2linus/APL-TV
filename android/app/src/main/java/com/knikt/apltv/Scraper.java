@@ -65,10 +65,10 @@ final class Scraper {
         exec.allowCoreThreadTimeOut(true);
         return exec;
     }
-    private static final int CONNECT_TIMEOUT_MS = 3500;
-    private static final int READ_TIMEOUT_MS = 4000;
-    private static final long DEADLINE_MS = 4500L;
-    private static final long FAST_EXIT_MIN_MS = 1200L;
+    private static final int CONNECT_TIMEOUT_MS = 2500;
+    private static final int READ_TIMEOUT_MS = 3000;
+    private static final long DEADLINE_MS = 3200L;
+    private static final long FAST_EXIT_MIN_MS = 900L;
     private static final long CACHE_TTL_MS = 10L * 60L * 1000L;
     private static final long EMPTY_CACHE_TTL_MS = 2L * 60L * 1000L;
     private static final int CACHE_MAX = 64;
@@ -86,7 +86,7 @@ final class Scraper {
         final long ttl;
         CacheEntry(String json, long at, long ttl) { this.json = json; this.at = at; this.ttl = ttl; }
     }
-    private static final int MAX_HITS = 60;
+    private static final int MAX_HITS = 25;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
     private static final String ZERO_HASH = "0000000000000000000000000000000000000000";

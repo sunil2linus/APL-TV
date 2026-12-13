@@ -68,8 +68,10 @@
         draw();
         TV.pushNav(screen);
         var t0 = Date.now();
-        // Stremio: a movie's streams join its Versions (a title of the playlist is found in Stremio by its IMDb id, from TMDB)
-        stremioFor(it, null, my);
+        // Stremio: start scraping immediately on frame 0 if meta is already cached from Home
+        var cachedMeta = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
+        if (cachedMeta) { meta = cachedMeta; if (it.kind === "series") tmdbTv = cachedMeta.tmdbId; }
+        stremioFor(it, cachedMeta, my);
         // TMDB at once: usually already known from the covers, so the page is complete in its first frame
         TV.meta.lookup(it, (it._ref && it._ref.id) || it.tmdb).then(function (m) {
             if (my !== token || !m || meta) return;

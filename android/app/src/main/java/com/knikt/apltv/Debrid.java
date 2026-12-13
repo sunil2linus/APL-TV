@@ -42,9 +42,11 @@ final class Debrid {
 
     private static final String UA = "APL TV (Android)";
     private static final int VALIDATE_TIMEOUT_MS = 8000;
+    private static final int TB_CACHE_CONNECT_MS = 2500;
+    private static final int TB_CACHE_READ_MS = 3000;
     private static final int RESOLVE_CONNECT_TIMEOUT_MS = 10000;
     private static final int RESOLVE_READ_TIMEOUT_MS = 15000;
-    private static final int TB_BATCH_SIZE = 60;
+    private static final int TB_BATCH_SIZE = 25;
     private static final int RD_META_ATTEMPTS = 3;
     private static final long RD_META_INTERVAL_MS = 250L;
     private static final int RD_POLL_ATTEMPTS = 4;
@@ -242,8 +244,8 @@ final class Debrid {
                         key,
                         null,
                         null,
-                        VALIDATE_TIMEOUT_MS,
-                        VALIDATE_TIMEOUT_MS
+                        TB_CACHE_CONNECT_MS,
+                        TB_CACHE_READ_MS
                 );
                 if (res.code != 200 || res.body.isEmpty()) continue;
 
