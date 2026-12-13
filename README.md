@@ -170,14 +170,20 @@ ares-install --device tv apl-tv-vX.Y.Z-lg-webos.ipk
 
 LG's Developer Mode lasts a set number of hours: press **Extend Session Time** in the Developer Mode app from time to time, otherwise LG turns off the apps you installed (your playlists stay). Each release also has `apl-tv.manifest.json`, the manifest the webOS Homebrew Channel uses.
 
-### Android TV, Google TV and Fire TV
+### Android TV, Google TV, Fire TV, Projectors, Phones & Tablets (Aura TV)
 
-**No root.** Install the `.apk` like any app from outside the store:
+**Package:** `com.sunil2linus.auratv` (ARM64 + ARM32, Android 8.0+) — single unified APK that auto-detects TV (16:9) vs Mobile (edge-to-edge portrait & landscape).
 
-- **On the TV, with the Downloader app:** type the code **9141513**. It always gives the latest version (`https://github.com/Knikt/APL-TV/releases/latest/download/apl-tv-android.apk`). Android asks once to allow apps from Downloader.
-- **From a PC:** turn on the TV's developer options, then `adb connect <TV address>` and `adb install apl-tv-vX.Y.Z-android.apk`.
+- **Download latest APK:** [Aura TV Latest Release](https://github.com/sunil2linus/APL-TV/releases/tag/aura-tv-latest) (`https://github.com/sunil2linus/APL-TV/releases/download/aura-tv-latest/aura-tv-android.apk`)
+- **From a PC:** `adb connect <device-ip>` and `adb install -r aura-tv-android.apk`
 
-A newer `.apk` installs over the old one and keeps your playlists. Every `.apk` of APL TV is signed with the same key.
+#### Quick Setup (Using Your Phone's Camera — Same Wi-Fi)
+1. **Home Screen Languages:** On first launch, keep **English → Telugu → Hindi** or tap **Customize** to pick your languages, order, and genres.
+2. **TMDB Key (required for Home posters & ratings):** Create a free key at `themoviedb.org` → **Settings → API**, then in Aura TV tap **Add TMDB Key** and scan the QR code.
+3. **Real-Debrid / TorBox Key (for 4K/1080p on-device scraping — no Stremio needed):** Tap **Add Debrid Key**, scan the QR code, and paste your Real-Debrid and/or TorBox API key.
+4. **IPTV Playlist (optional — for Live TV & IPTV VOD):** Tap **Add Playlist**, scan the QR code, and enter your Xtream or M3U details.
+
+A newer `.apk` installs over the old one and keeps all playlists, keys, and watch history. Small JS/CSS updates can also be pulled anytime from **Settings → Check for Updates**.
 
 ### From the source
 

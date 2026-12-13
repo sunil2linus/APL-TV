@@ -29,7 +29,7 @@
 
     TV.vodView = function (cfg) {
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
+        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
         var info = null, infoOf = null;
         function build() {
             root = TV.$("v-" + cfg.id);
@@ -349,16 +349,36 @@
             return c;
         }
         function empty(text) {
-            heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null;
+            heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null; emptyNav = null;
             var e = el("div", "empty");
-            e.style.top = "300px";
+            e.style.top = "260px";
             e.innerHTML = "<div class='empty__title'>" + esc(cfg.title || "Home") + "</div><div class='empty__text'>" + esc(text) + "</div>";
+            var actions = [];
+            if (TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
+            if (TV.settings && TV.settings.openDebrid) actions.push({ label: "Add Debrid Key", primary: false, run: TV.settings.openDebrid });
+            if (TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
+            if (TV.settings && TV.settings.openHomeConfig) actions.push({ label: "Customize Home", primary: false, run: TV.settings.openHomeConfig });
+            if (actions.length) {
+                var row = el("div", "hero__btns");
+                row.style.cssText = "justify-content:center;flex-wrap:wrap;margin-top:34px;gap:18px;";
+                var tiles = [];
+                actions.forEach(function (act) {
+                    var b = el("div", "btn" + (act.primary ? " btn--primary" : ""), esc(act.label));
+                    b.addEventListener("click", function () { act.run(); });
+                    row.appendChild(b);
+                    tiles.push(b);
+                });
+                e.appendChild(row);
+                emptyNav = new TV.Nav({ onSelect: function (i) { if (actions[i]) actions[i].run(); } });
+                emptyNav.setTiles(tiles, 0);
+                if (!TV.shell || !TV.shell.focusOn || TV.shell.focusOn() !== "view") emptyNav.blur();
+            }
             page.appendChild(e);
         }
         function draw(d) {
             var rows = d.rows || [];
             page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
-            rowsEl.innerHTML = ""; strips = []; page._stripTops = null;
+            rowsEl.innerHTML = ""; strips = []; page._stripTops = null; emptyNav = null;
             var all = [];
             rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
             if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { empty(d.empty || T("Loading…")); return; }
@@ -453,6 +473,7 @@
             if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
             strips.forEach(function (s, i) { s.setActive(active && i === zone); });
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
+            if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
             if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
         }
@@ -758,7 +779,12 @@
             key: function (code) {
                 var K = TV.KEY;
                 lastKey = Date.now();
-                if (!strips.length && !heroNav) return false;
+                if (!strips.length && !heroNav) {
+                    if (!emptyNav) return false;
+                    if (code === K.UP) return false;
+                    if (code === K.LEFT || code === K.RIGHT) { emptyNav.move(code === K.LEFT ? "left" : "right"); return true; }
+                    return false;
+                }
                 if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
                 if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }
                 if (code === K.LEFT || code === K.RIGHT) {
@@ -769,7 +795,7 @@
                 }
                 return false;
             },
-            ok: function () { if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
+            ok: function () { if (!strips.length && !heroNav && emptyNav) { emptyNav.ok(); return; } if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
             canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag; },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();

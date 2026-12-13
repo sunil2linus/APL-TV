@@ -835,8 +835,11 @@
     function score(x) {
         var t = textOf(x), tAudio = t.replace(/\b(eng(?:lish)?[\s._-]*subs?|e-?subs?|multi[\s._-]*subs?|msubs?|hc[\s._-]*eng)\b/ig, " "), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
         if (L.strong.test(tAudio)) n += 30; else if (L.weak.test(tAudio)) n += TV.lang === "en" ? 5 : 15;
-        // fork: prefer 4K / DV / HDR and higher-bitrate streams on Shield TV (no >15 GB size penalty)
-        n += { "2160p": 24, "1440p": 18, "1080p": 15, "720p": 8, "576p": 3, "480p": 2, "360p": 0 }[q] || 4;
+        var pq = TV.pref ? (TV.pref("preferredQuality") || "highest") : "highest";
+        var qMap = pq === "1080p"
+            ? { "2160p": 14, "1440p": 16, "1080p": 26, "720p": 12, "576p": 3, "480p": 2, "360p": 0 }
+            : { "2160p": 24, "1440p": 18, "1080p": 15, "720p": 8, "576p": 3, "480p": 2, "360p": 0 };
+        n += qMap[q] || 4;
         if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) n += 4; else if (/\bhdr(10\+?)?\b/i.test(t)) n += 2;
         if (x.s.url && (TV.ANDROID || !(x.s.behaviorHints || {}).proxyHeaders)) n += 20;    // plays at once (a debrid service's cached link…)
         if (/⚡|\[TB ⚡\]|\bcached\b/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n += 8;    // verified instant cached stream over unverified

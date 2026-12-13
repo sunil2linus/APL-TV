@@ -205,6 +205,19 @@
                 });
             }
         });
+        rows.push({
+            label: "Preferred Quality",
+            value: { highest: "Highest (4K / HDR)", "1080p": "Prefer 1080p", auto: T("Automatic") }[TV.pref("preferredQuality")] || "Highest (4K / HDR)",
+            acc: "chevron",
+            desc: "Choose whether automatic Play prefers 4K / HDR streams, 1080p (faster start & less bandwidth), or automatic selection. Manual choices in Versions always take priority.",
+            run: function () {
+                choose("Preferred Quality", "preferredQuality", [
+                    ["highest", "Highest Quality (4K / HDR)"],
+                    ["1080p", "Prefer 1080p (Faster)"],
+                    ["auto", T("Automatic")]
+                ]);
+            }
+        });
         // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
@@ -1395,6 +1408,27 @@
         pages = [mainPage()];
         TV.shell.go("settings", true);
         push(homeConfigPage());
+    };
+    TV.settings.openTmdb = function () {
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        TV.shell.go("settings", true);
+        push(phonePage(null, "tmdb"));
+    };
+    TV.settings.openDebrid = function () {
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        TV.shell.go("settings", true);
+        push(phonePage(null, "debrid"));
+    };
+    TV.settings.openAddPlaylist = function () {
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        TV.shell.go("settings", true);
+        push(addPage());
     };
     TV.setup = {
         phone: function () { view.openPage("phone"); TV.shell.go("settings", true); },
