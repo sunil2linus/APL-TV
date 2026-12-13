@@ -337,6 +337,7 @@
                 var wantMpv = !opts.live && TV.pref("vodPlayer") === "mpv";
                 try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
             }
             // A server that only lets some players in (core.js remembered which): the same name for its streams
             var ua = TV.uaFor ? TV.uaFor(url) : "";
@@ -402,7 +403,7 @@
             if (opts.live) { try { av.setTimeoutForBuffering(15); } catch (e) {} }
             av.prepareAsync(function () {
                 if (!cur || cur.token !== my) return;
-                if (opts.start && !opts.live) { try { av.seekTo(Math.floor(opts.start * 1000)); } catch (e) {} }
+                if (opts.start && !opts.live && !TV.ANDROID) { try { av.seekTo(Math.floor(opts.start * 1000)); } catch (e) {} }
                 emit("onReady");                                   // audio tracks and subtitles are known now
                 try { av.play(); emit("onPlaying"); } catch (e) { fail("play: " + e.message); }
             }, function (err) {

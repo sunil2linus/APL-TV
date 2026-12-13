@@ -973,16 +973,25 @@
             });
         }, function () { return []; });
     }
+    var resolvedDebrid = {};
+    var RESOLVED_DEBRID_TTL = 15 * 60 * 1000;
     function isDebridUri(u) { return /^debrid:\/\//i.test(String(u || "")); }
     function resolveLink(link) {
         if (isDebridUri(link)) {
+            var hit = resolvedDebrid[link];
+            if (hit && (Date.now() - hit.at) < RESOLVED_DEBRID_TTL) {
+                return Promise.resolve(hit.url);
+            }
             if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.resolveDebridAsync) {
                 return Promise.reject(new Error("Debrid resolution failed"));
             }
             return auraCall(function (reqId) {
                 global.APLAndroid.resolveDebridAsync(reqId, link);
             }, 30000).then(function (res) {
-                if (res && res.url && !res.error) return res.url;
+                if (res && res.url && !res.error) {
+                    resolvedDebrid[link] = { url: res.url, at: Date.now() };
+                    return res.url;
+                }
                 throw new Error((res && res.error) || "Debrid resolution failed");
             });
         }

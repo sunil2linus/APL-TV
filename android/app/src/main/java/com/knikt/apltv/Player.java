@@ -63,6 +63,7 @@ final class Player {
     private boolean lastIsHeadphones = false;
     private volatile String afrMode = "off";
     private boolean afrApplied = false;
+    private volatile long initialStartMs = 0L;
     private static final String UA = "APL TV (Android)";
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
@@ -375,7 +376,8 @@ final class Player {
                 if (view != null) view.setPlayer(null);
             }
             ensure();
-            url = u; prepared = false; wantPlay = false; durationMs = 0; positionMs = 0; lastSummary = "";
+            url = u; prepared = false; wantPlay = true; durationMs = 0; positionMs = 0; lastSummary = "";
+            initialStartMs = 0L;
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
             videoOverride = -1; video.clear(); videoJson = "{}"; statsJson = "{}";
             selector.setParameters(selector.buildUponParameters().setForceHighestSupportedBitrate(false).clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false));
@@ -391,8 +393,10 @@ final class Player {
             String l = url.toLowerCase();
             if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
             else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
-            exo.setMediaItem(b.build());
-            exo.setPlayWhenReady(false);
+            long startAt = initialStartMs;
+            if (startAt > 0L) exo.setMediaItem(b.build(), startAt);
+            else exo.setMediaItem(b.build());
+            exo.setPlayWhenReady(wantPlay);
             exo.prepare();
         });
     }
@@ -438,6 +442,10 @@ final class Player {
     }
     private DefaultHttpDataSource.Factory http;
     void property(String key, String value) {
+        if ("AURA_START_MS".equals(key)) {
+            try { initialStartMs = Math.max(0L, Long.parseLong(value != null ? value.trim() : "0")); } catch (Throwable ignored) { initialStartMs = 0L; }
+            return;
+        }
         // a server that only lets some players in (the app remembered which): its streams under the same name
         if ("USER_AGENT".equals(key)) { String ua = value == null || value.isEmpty() ? UA : value; ui.post(() -> { if (http != null) http.setUserAgent(ua); }); return; }
         // "the best quality from the start" (Samsung's ADAPTIVE_INFO STARTBITRATE=HIGHEST)

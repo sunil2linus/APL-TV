@@ -162,6 +162,7 @@
     var busyHosts = {};
     function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(String(u || "")); return m ? m[1].toLowerCase() : ""; }
     function wanted(url, opts) {
+        if (TV.ANDROID) return false;   // Media3 ExoPlayer and libmpv already read MKV track languages/labels natively (saves 1-2s per start)
         if (opts && opts.live) return false;
         if (busyHosts[hostOf(url)]) { TV.log("mkv: track names not read (this server refused it before, the player alone asks)"); return false; }
         if (!/^https?:\/\/[^?#]+\.mkv([?#]|$)/i.test(String(url || ""))) {

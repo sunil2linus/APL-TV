@@ -68,6 +68,7 @@ final class MpvPlayer {
     private String pendingLoadUrl = null;
     private volatile String afrMode = "off";
     private boolean afrApplied = false;
+    private volatile long initialStartMs = 0L;
 
     private volatile boolean subtitlesEnabled = false;
     private String lastSubText = "";
@@ -504,7 +505,13 @@ final class MpvPlayer {
             lib.setPropertyDouble("audio-delay", audioDelaySec);
         }
         lib.setPropertyString("vid", "auto");
-        lib.setPropertyBoolean("pause", true);
+        long startAt = initialStartMs;
+        if (startAt > 0L) {
+            lib.setPropertyString("start", String.format(Locale.US, "%.3f", startAt / 1000.0));
+        } else {
+            lib.setPropertyString("start", "none");
+        }
+        lib.setPropertyBoolean("pause", !wantPlay);
         stoppedByUser = false;
         pendingStarts++;
         lib.command(new String[]{"loadfile", targetUrl, "replace"});
@@ -513,7 +520,8 @@ final class MpvPlayer {
     void open(String u) {
         url = u;
         prepared = false;
-        wantPlay = false;
+        wantPlay = true;
+        initialStartMs = 0L;
         durationMs = 0.0;
         positionMs = 0.0;
         lastSummary = "";
@@ -676,6 +684,10 @@ final class MpvPlayer {
     }
 
     void property(String key, String value) {
+        if ("AURA_START_MS".equals(key)) {
+            try { initialStartMs = Math.max(0L, Long.parseLong(value != null ? value.trim() : "0")); } catch (Throwable ignored) { initialStartMs = 0L; }
+            return;
+        }
         if ("USER_AGENT".equals(key)) {
             final String ua = (value == null || value.isEmpty()) ? UA : value;
             userAgent = ua;
