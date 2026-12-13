@@ -1025,7 +1025,8 @@
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
-        var usingAlt = null, playedFrames = 0;
+        var usingAlt = null, playedFrames = 0, placeholderTries = 0, triedPlaceholder = {};
+        o._activeUrl = o.url;
         var popts = {
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length),
@@ -1037,34 +1038,47 @@
             onPlaying: function () {
                 stateBox.classList.remove("is-on"); errBox.classList.remove("is-on");
                 if (!tracksDone) setTimeout(applyTrackPrefs, 600);
-                tell("start");
-                var curUrl = (usingAlt && usingAlt.url) || o.url;
-                o._playedUrl = (/^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) && TV.stremio && TV.stremio._lastLink) ? TV.stremio._lastLink : curUrl;
-                // Detect short (<45s) Debrid "torrent is being downloaded" placeholder clip on full movies/episodes
+                var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
+                o._activeUrl = curUrl;
+                var isAddonOrDebrid = /^(stremio:|debrid:\/\/)/i.test(String(curUrl || ""));
+                o._playedUrl = (isAddonOrDebrid && TV.stremio && TV.stremio._lastLink) ? TV.stremio._lastLink : curUrl;
+                // Detect short (<45s) Debrid/Stremio "torrent is being downloaded" placeholder clip on full movies/episodes
                 var dur = TV.player.duration ? TV.player.duration() : 0;
-                if (dur > 0 && dur < 45 && !o.noResume && !o._placeholderHit && o.item && (o.item.kind === "movie" || o.item.kind === "series")) {
-                    o._placeholderHit = true;
-                    if (TV.stremio && TV.stremio.markFailed && o._playedUrl) TV.stremio.markFailed(o._playedUrl);
-                    TV.log("osd: short (" + Math.round(dur) + "s) Debrid downloading placeholder detected, failing over");
-                    if (o.alts && o.alts.length && vod === o) {
-                        var nx = o.alts.shift();
-                        usingAlt = nx;
-                        playedFrames = 0;
-                        o._placeholderHit = false;
-                        if (!o.alts.length) popts.quickFail = false;
-                        TV.toast("Not cached on Debrid · trying next link…");
-                        TV.player.play(nx.url, popts);
-                        return;
+                if (isAddonOrDebrid && dur > 0 && dur < 45 && !o.noResume && o.item && (o.item.kind === "movie" || o.item.kind === "series")) {
+                    o._isPlaceholder = true;
+                    var badLink = o._playedUrl || curUrl;
+                    if (TV.stremio && TV.stremio.markFailed && badLink) TV.stremio.markFailed(badLink);
+                    var alreadyTried = !!triedPlaceholder[badLink];
+                    triedPlaceholder[badLink] = 1;
+                    placeholderTries++;
+                    TV.log("osd: short (" + Math.round(dur) + "s) Debrid downloading placeholder detected (try " + placeholderTries + ")");
+                    if (!alreadyTried && placeholderTries <= 5) {
+                        if (o.alts && o.alts.length && vod === o) {
+                            var nx = o.alts.shift();
+                            usingAlt = nx;
+                            o._activeUrl = nx.url;
+                            o._isPlaceholder = false;
+                            playedFrames = 0;
+                            if (!o.alts.length) popts.quickFail = false;
+                            TV.toast("Not cached on Debrid · trying next link…");
+                            TV.player.play(nx.url, popts);
+                            return;
+                        }
+                        if (/^stremio:/i.test(String(curUrl || "")) && TV.stremio && TV.stremio.forget) {
+                            TV.stremio.forget(curUrl);
+                            o._isPlaceholder = false;
+                            playedFrames = 0;
+                            TV.toast("Not cached on Debrid · trying next link…");
+                            TV.player.play(curUrl, popts);
+                            return;
+                        }
                     }
-                    if (/^stremio:/i.test(String(o.url || "")) && TV.stremio && TV.stremio.forget) {
-                        TV.stremio.forget(o.url);
-                        playedFrames = 0;
-                        o._placeholderHit = false;
-                        TV.toast("Not cached on Debrid · trying next link…");
-                        TV.player.play(o.url, popts);
-                        return;
-                    }
+                    TV.player.stop();
+                    error(T("This video cannot be played."), "Not cached on Debrid", T("Try another version of it, if there is one."));
+                    return;
                 }
+                o._isPlaceholder = false;
+                tell("start");
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; }
             },
             onTime: function () {
@@ -1081,6 +1095,7 @@
                 if (playedFrames < 3 && o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
                     usingAlt = a;
+                    o._activeUrl = a.url;
                     playedFrames = 0;
                     if (!o.alts.length) popts.quickFail = false;
                     if (o.onAlt) o.onAlt(a);
@@ -1144,20 +1159,28 @@
         if (event !== "start" && !vod.ended && pos < 5) { if (event === "progress") return; pos = vod.start || 0; }
         vod.told = event === "stop" ? "stop" : "start";
         // finished: its whole length, so the server counts it as watched with its own settings
-        TV.media.report(vod.url, event, vod.ended && dur ? dur : pos).then(function (ok) {
+        TV.media.report(vod._activeUrl || vod.url, event, vod.ended && dur ? dur : pos).then(function (ok) {
             // the server has where you stopped: marked unwatched there later, it goes here too (js/data.js)
             if (ok && event === "stop" && D.serverHas) D.serverHas([key]);
         });
     }
     /* Where you are, every 10 s. Finished (past 94 %): marked watched; an episode's series then waits on the next one */
     function save(ended) {
-        if (!vod || vod.noResume) return;
+        if (!vod || vod.noResume || vod._isPlaceholder) return;
         var pos = TV.player.position(), dur = TV.player.duration();
-        if (!dur || dur < 45 || pos < 5) return;
+        var activeUrl = String(vod._activeUrl || vod.url || "");
+        var isAddon = /^(stremio:|debrid:\/\/)/i.test(activeUrl);
+        var prevR = D.resumeOf ? D.resumeOf(vod.resumeKey) : null;
+        if (!dur || pos < 5 || (isAddon && dur < 45) || (prevR && prevR.dur >= 300 && dur < 45)) return;
         var done = ended || (D.finished ? D.finished(pos, dur, !vod.ep) : pos > dur * 0.85), base = { item: vod.item.id, ep: vod.ep ? vod.ep.id : null };
-        var sUrl = vod._playedUrl || "";
-        if (done) D.setResume(vod.resumeKey, { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true, streamUrl: sUrl });
-        else D.setResume(vod.resumeKey, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", streamUrl: sUrl });
+        // Never persist raw HTTP/Xtream URLs containing user/password credentials in history; only keep logical debrid/stremio/media URIs
+        var rawStream = String(vod._playedUrl || "");
+        var safeStream = /^(debrid:\/\/|stremio:|media:)/i.test(rawStream) ? rawStream : "";
+        var rec = done
+            ? { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true }
+            : { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "" };
+        if (safeStream && !done) rec.streamUrl = safeStream;
+        D.setResume(vod.resumeKey, rec);
         if (vod.ep) {
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
             else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
@@ -1347,13 +1370,13 @@
     function finish(keepPlayer) {
         var last = ch;
         if (tsh) tsLive();                                // the picture under Live TV is live again
+        if (mode === "vod") { save(false); tell("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
         try {
             if (mode === "vod" && vod) {
                 var r = D.resumeOf(vod.resumeKey);
                 if (!vod.noResume) TV.save("lastWatch", r && !r.done && r.pos > 60 ? { kind: "vod", item: vod.item.id, key: vod.resumeKey, at: Date.now() } : null);
             } else if (mode === "live" && ch) TV.save("lastWatch", { kind: "live", id: ch.id, at: Date.now() });
         } catch (e) {}
-        if (mode === "vod") { save(false); tell("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
         stopExt(); clearTimeout(subTimer); putSub("");     // no subtitle line left on screen after the video
         closeOsd();
         if (TV.pushShelf) TV.pushShelf();

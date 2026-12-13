@@ -65,6 +65,19 @@
         saveSources(sources().filter(function (s) { return s.id !== id; }));
         TV.idb.del("cat:" + id); TV.idb.del("catm:" + id); TV.idb.del("cats:" + id); TV.idb.del("epg:" + id);
         delete cats[id];
+        // Purge saved resume entries & lastWatch tied to the removed source so no stale URLs/history remain
+        try {
+            var res = TV.load("resume", {}) || {}, pfx = id + "|", changed = false;
+            Object.keys(res).forEach(function (k) {
+                var r = res[k];
+                if (k.indexOf(pfx) === 0 || (r && String(r.item || "").indexOf(pfx) === 0)) {
+                    delete res[k]; changed = true;
+                }
+            });
+            if (changed) TV.save("resume", res);
+            var lw = TV.load("lastWatch", null);
+            if (lw && (String(lw.item || "").indexOf(pfx) === 0 || String(lw.id || "").indexOf(pfx) === 0)) TV.save("lastWatch", null);
+        } catch (e) {}
         rebuild();
     }
     function updateSource(id, patch) {

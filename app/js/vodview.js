@@ -461,7 +461,13 @@
             if (it.diag) { openDiag(); return; }
             if (it.seeAll) { openGrid(it); return; }
             if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
-            if (it.item) { if (it.item.kind === "movie") TV.detail.play(it.item, it.resume.pos); else TV.detail.open(it.item, { resume: true }); return; }
+            if (it.item) {
+                var liveR = (D.resumeOf && D.resumeOf(it.item.id)) || it.resume;
+                var startPos = liveR && !liveR.done ? (liveR.pos || 0) : 0;
+                if (it.item.kind === "movie") TV.detail.play(it.item, startPos);
+                else TV.detail.open(it.item, { resume: true });
+                return;
+            }
             TV.detail.open(it);
         }
 

@@ -685,7 +685,10 @@ final class MpvPlayer {
 
     void property(String key, String value) {
         if ("AURA_START_MS".equals(key)) {
-            try { initialStartMs = Math.max(0L, Long.parseLong(value != null ? value.trim() : "0")); } catch (Throwable ignored) { initialStartMs = 0L; }
+            long ms = 0L;
+            try { ms = Math.max(0L, Long.parseLong(value != null ? value.trim() : "0")); } catch (Throwable ignored) {}
+            final long startMs = ms;
+            postMpv(() -> initialStartMs = startMs);
             return;
         }
         if ("USER_AGENT".equals(key)) {

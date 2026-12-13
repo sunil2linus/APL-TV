@@ -26,11 +26,17 @@
         root.appendChild(inner);
     }
 
+    var bgToken = 0;
     function setBg(url) {
         url = TV.sized(url, "w1280");
         if (!url) return;
+        var myBg = ++bgToken, myTok = token;
         var im = new Image();
-        im.onload = function () { bgEl.style.backgroundImage = TV.cssUrl(url); var c = bgEl.querySelector("canvas"); if (c) bgEl.removeChild(c); };
+        im.onload = function () {
+            if (myBg !== bgToken || myTok !== token) return;
+            bgEl.style.backgroundImage = TV.cssUrl(url);
+            var c = bgEl.querySelector("canvas"); if (c) bgEl.removeChild(c);
+        };
         im.src = url;
     }
     /* No backdrop (#49: a portal's series without TMDB, the page was all black): its poster behind, drawn small and
@@ -62,6 +68,7 @@
         isOpen = true;
         root.classList.add("is-open");
         bgEl.style.backgroundImage = "";
+        bgToken++;
         setBg(it.backdrop || "");
         var oldC = bgEl.querySelector("canvas"); if (oldC) bgEl.removeChild(oldC);
         if (!it.backdrop && it.poster) posterBg(it.poster, my);
@@ -70,7 +77,12 @@
         var t0 = Date.now();
         // Stremio: start scraping immediately on frame 0 if meta or cached TMDB->IMDb mapping is already known
         var cachedMeta = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
-        if (cachedMeta) { meta = cachedMeta; if (it.kind === "series") tmdbTv = cachedMeta.tmdbId; }
+        if (cachedMeta) {
+            meta = cachedMeta;
+            if (it.kind === "series") tmdbTv = cachedMeta.tmdbId;
+            if (cachedMeta.backdrop && !it.backdrop) setBg(cachedMeta.backdrop);
+            loadExtras(my);
+        }
         stremioFor(it, cachedMeta, my);
         if (!cachedMeta && (it.tmdb || (it._ref && it._ref.id)) && TV.stremio && TV.stremio.imdbOf && TV.stremio.account && TV.stremio.account()) {
             var earlyTid = (it._ref && it._ref.id) || it.tmdb;
@@ -138,6 +150,7 @@
     }
 
     function close() {
+        playSeq++;
         if (history.length) { var prev = history.pop(); token++; open(prev, { back: true }); return; }
         token++;
         lastClosed = item;
@@ -463,7 +476,7 @@
             items.push({ label: T("S{s} E{e}", { s: ep.season, e: ep.episode }) + (ep._name || ep.title ? " · " + (ep._name || ep.title) : ""), check: !pref, focus: !pref, run: function () {
                 setSeriesPrefers(it, false); TV.stremio.forget(sUrl);
                 draw();
-                playEp(ep, 0);
+                playEp(ep, 0, D.vodUrl(it, ep));
             } });
         }
         if (!st.length && !others.length && !fromPl) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
@@ -476,7 +489,7 @@
                     TV.stremio.choose(sUrl, x);
                     if (fromPl) setSeriesPrefers(it, true);
                     draw();
-                    playEp(ep, 0);
+                    playEp(ep, 0, sUrl);
                 } });
             });
         }
@@ -517,17 +530,24 @@
         }
         var vs = it.versions || [], own = isStremio(it) ? it : vs.filter(isStremio)[0];
         var url = own ? own.url : m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "";
-        if (!url || it._sUrl === url) return;
-        it._sUrl = url; it._streams = null; it._others = null;
-        // as each addon answers: the slowest one does not hold the others back
+        if (!url || (it._sUrl === url && (it._streams !== null || it._sPending))) return;
+        it._sUrl = url; it._streams = null; it._others = null; it._sPending = true;
+        // Always persist results onto `it` even if the user backed out mid-flight, so reopening never gets stuck on Loading
         function got(r) {
-            if (my !== token) return;
-            it._streams = r.playable; it._others = r.others || [];
-            if (it._onStreamsPart) it._onStreamsPart(r.playable || []);
-            drawSoon();
+            it._streams = (r && r.playable) || [];
+            it._others = (r && r.others) || [];
+            if (it._onStreamsPart) it._onStreamsPart(it._streams);
+            if (my === token) drawSoon();
         }
-        it._sPromise = TV.stremio.versions(url, got).then(got,
-            function (e) { TV.log("stremio versions: " + e.message); it._streams = []; it._others = []; });
+        it._sPromise = TV.stremio.versions(url, got).then(function (r) {
+            it._sPending = false;
+            got(r);
+        }, function (e) {
+            it._sPending = false;
+            TV.log("stremio versions: " + e.message);
+            it._streams = []; it._others = [];
+            if (my === token) drawSoon();
+        });
     }
     function isStremioSrc(it) { var s = D.sourceOf(it); return !!s && s.type === "stremio"; }
     function srcName(v) { var s = D.sourceOf(v); return (s && s.name) || T("Playlist"); }
@@ -566,7 +586,7 @@
                         item = v;
                     }
                     var r = D.resumeOf(v.id);
-                    play(v, r && r.pos >= 10 && !r.done ? r.pos : 0, true);
+                    play(v, r && r.pos >= 10 && !r.done ? r.pos : 0, D.vodUrl(v));
                 } });
             });
         });
@@ -578,7 +598,7 @@
                     // fork: selecting a version immediately starts playing it (no need to go back and press Play)
                     TV.stremio.choose(url, x);
                     var r = D.resumeOf(it.id);
-                    play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, true);
+                    play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
                 } });
             });
         }
@@ -660,18 +680,24 @@
         }
         return alts.length ? alts : null;
     }
-    function launchMovie(it, start) {
+    function launchMovie(it, start, explicitUrl) {
         var title = (meta && meta.title) || it.title || it.name;
-        var url = playUrl(it), alts = it.kind === "movie" ? buildMovieAlts(it, url) : null;
+        var url = explicitUrl || playUrl(it), alts = it.kind === "movie" ? buildMovieAlts(it, url) : null;
         var total = 1 + (alts ? alts.length : 0), tryNum = 1;
         TV.osd.vod({ url: url, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start || 0, alts: alts,
                      onAlt: alts ? function (a) { tryNum++; TV.toast("Trying next link (" + tryNum + "/" + total + ")…"); } : null,
                      onClose: function () { if (isOpen) draw(); } });
     }
-    function play(it, start, forcePick) {
+    var playSeq = 0;
+    function play(it, start, explicitUrl) {
+        var myPlay = ++playSeq, myTok = token, wasOpen = isOpen;
+        // Explicit version picked from Versions menu: honor exact source immediately, never re-rank or reuse old streamUrl
+        if (explicitUrl) {
+            launchMovie(it, start, explicitUrl);
+            return;
+        }
         // Fast-path Continue Watching / Resume: replay the exact working link saved from last session immediately
-        // (skipped when user explicitly chose a new version from the Versions menu)
-        if (!forcePick && start > 0 && it && it.kind === "movie") {
+        if (start > 0 && it && it.kind === "movie") {
             var prev = D.resumeOf(it.id);
             if (prev && prev.streamUrl) {
                 var title = (meta && meta.title) || it.title || it.name;
@@ -688,7 +714,7 @@
             }
         }
         // If user presses Play before scrapers/Stremio finish loading (e.g. immediately on Detail or from Home Hero),
-        // wait briefly (up to 6 s) so a 4K scraper/Debrid stream is chosen over a 1080p IPTV copy.
+        // wait briefly (up to 5 s) so a 4K scraper/Debrid stream is chosen over a 1080p IPTV copy.
         var canScrape = it && it.kind === "movie" && TV.stremio && TV.stremio.account && TV.stremio.account();
         if (canScrape && !it._streams) {
             TV.toast("Finding highest quality stream…");
@@ -699,6 +725,7 @@
                 clearTimeout(timer);
                 clearTimeout(earlyTimer);
                 it._onStreamsPart = null;
+                if (myPlay !== playSeq || (wasOpen && (!isOpen || myTok !== token))) return;
                 launchMovie(it, start);
             };
             var timer = setTimeout(go, 5000);

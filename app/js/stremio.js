@@ -1033,7 +1033,8 @@
                 var fAt = failedDebrid[x.link];
                 return !fAt || (nowFail - fAt) > FAILED_DEBRID_TTL;
             });
-            var candidates = (fresh.length ? fresh : ordered).slice(0, 5), idx = 0, lastErr = null;
+            if (!fresh.length) return Promise.reject(new Error("All available links were uncached or unavailable."));
+            var candidates = fresh.slice(0, 5), idx = 0, lastErr = null;
             function tryNext() {
                 if (idx >= candidates.length) return Promise.reject(lastErr || new Error("No playable stream found after " + candidates.length + " links."));
                 var x = candidates[idx++];
@@ -1054,7 +1055,11 @@
         });
     }
 
-    function markFailed(link) { if (link) failedDebrid[link] = Date.now(); }
+    function markFailed(link) {
+        if (!link) return;
+        failedDebrid[link] = Date.now();
+        delete resolvedDebrid[link];
+    }
     TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, _lastLink: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,

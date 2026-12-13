@@ -443,7 +443,10 @@ final class Player {
     private DefaultHttpDataSource.Factory http;
     void property(String key, String value) {
         if ("AURA_START_MS".equals(key)) {
-            try { initialStartMs = Math.max(0L, Long.parseLong(value != null ? value.trim() : "0")); } catch (Throwable ignored) { initialStartMs = 0L; }
+            long ms = 0L;
+            try { ms = Math.max(0L, Long.parseLong(value != null ? value.trim() : "0")); } catch (Throwable ignored) {}
+            final long startMs = ms;
+            ui.post(() -> initialStartMs = startMs);
             return;
         }
         // a server that only lets some players in (the app remembered which): its streams under the same name

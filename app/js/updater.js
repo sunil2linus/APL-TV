@@ -32,15 +32,18 @@
     function save(bundle) {
         var text = JSON.stringify(bundle);
         try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
-        // Not enough room: the old downloaded version goes first, then once more
-        try { global.localStorage.removeItem(U.KEY); global.localStorage.setItem(U.KEY, text); return; } catch (e2) {}
-        // fork: still full: drop rebuildable VOD caches (world_cache_*, telugu_cache_*, aura_cache_*) and retry so OTA never gets stuck
+        // Never delete the working previous bundle before evicting rebuildable caches first
         try {
             var ks = [];
-            for (var i = 0; i < global.localStorage.length; i++) { var k = global.localStorage.key(i); if (/^(world|telugu|aura)_cache_/.test(k)) ks.push(k); }
-            ks.forEach(function (k) { global.localStorage.removeItem(k); });
+            for (var i = 0; i < global.localStorage.length; i++) {
+                var k = global.localStorage.key(i);
+                if (k && (/^(world|telugu|aura)_cache_/.test(k) || k === "telugu_olang_v2" || k === "apltv.themeHits" || k === "apltv.stremioHas")) ks.push(k);
+            }
+            ks.forEach(function (k) { try { global.localStorage.removeItem(k); } catch (e0) {} });
             global.localStorage.setItem(U.KEY, text);
-        } catch (e3) { throw new Error(T("not enough space on the screen")); }
+            return;
+        } catch (e2) {}
+        throw new Error(T("not enough space on the screen"));
     }
 
     /* On manual check, resolve latest commit SHA via GitHub API to bypass raw.githubusercontent.com's 5-min Fastly cache */

@@ -43,6 +43,8 @@
         tabEls = TABS.map(function (t) {
             var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : esc(t.label));
             e.setAttribute("data-tab-id", t.id);
+            e.setAttribute("role", "tab");
+            e.setAttribute("aria-label", t.label || t.id);
             nav.appendChild(e);
             return e;
         });
@@ -269,7 +271,7 @@
         TV.save("lastWatch", null);                          // asked once
         var cat = D.catalog();
         if (w.kind === "vod") {
-            var it = cat && (cat.movies.byId[w.item] || cat.series.byId[w.item]), r = it && D.resumeOf(w.key);
+            var it = (cat && (cat.movies.byId[w.item] || cat.series.byId[w.item])) || (D.virtualOf && D.virtualOf(w.item)), r = it && D.resumeOf(w.key);
             if (!it || !r || r.done || r.pos < 60) return;
             var label = (it.title || it.name) + (r.epLabel ? " · " + r.epLabel : "");
             TV.alert({ title: T("Pick up where you left off?"), message: label + "\n" + T("Stopped at {t}", { t: TV.runtime(Math.max(1, Math.floor(r.pos / 60))) }) + (r.dur ? " · " + T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""),
@@ -295,7 +297,7 @@
         TV.heap("start");
         try { if (TV.DEV && navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(function (e) { TV.log("storage " + Math.round(e.usage / 1048576) + " MB used of " + Math.round(e.quota / 1048576) + " MB"); }); } catch (e) {}
         D.start(function (m) { bootMsg.textContent = m; }).then(function () {
-            var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length);
+            var hasData = D.sources().length && D.catalog() && (D.catalog().live.chans.length || D.catalog().movies.items.length || D.catalog().series.items.length);
             var tab = TV.pref("startTab") || "home";
             if (tab === "settings" || tab === "search" || !TV.views[tab] || !TABS.some(function (t) { return t.id === tab; })) tab = "home";
             go(hasData ? tab : "home", true);
