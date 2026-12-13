@@ -358,6 +358,8 @@ body.is-touch .wfocus .wfocus__plot { height: 108px !important; }
 .row__strip { will-change: auto; }
 .row.is-active .row__strip, .row__strip.is-touch-drag { will-change: transform; }
 .card, .ep, .pcard { contain: layout style; }
+/* Keep clean borderless poster focus even in Light Mode / Animations Off */
+.reduce-motion .card.is-focused .card__art { box-shadow: 0 20px 40px rgba(0,0,0,0.55) !important; }
 
 /* ---------- 11. Aura TV Mobile Adaptive Layout (Landscape + Portrait) ---------- */
 html.is-mobile, body.is-mobile { width: 100%; height: 100%; cursor: default; }
