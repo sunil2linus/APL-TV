@@ -1498,7 +1498,12 @@
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     var c = vlist.current();
-                    if (c && ch && c.id === ch.id) closeList(); else if (c) { zapTo(c); vlist.refresh(); }
+                    if (c && ch && c.id === ch.id) closeList();
+                    else if (c) {
+                        zapTo(c);
+                        if (document.body && document.body.classList.contains("is-touch")) { closeList(); show(2500); }
+                        else vlist.refresh();
+                    }
                     return;
                 }
                 openList();
@@ -1548,6 +1553,8 @@
 
     TV.osd = {
         live: live, vod: vodPlay, isOpen: function () { return open; }, buffering: buffering, error: error, number: number,
+        openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
+        closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs };

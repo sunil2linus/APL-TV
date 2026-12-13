@@ -66,43 +66,60 @@
     function drawRows(keepScroll) {
         rowsEl.innerHTML = "";
         cells = {};
+        var vh = (rowsEl.parentNode && rowsEl.parentNode.clientHeight) || 580;
+        var needRows = Math.max(14, Math.ceil(vh / ROW_H) + 6);
         var first = keepScroll ? Math.max(0, Math.floor(scrollY / ROW_H) - 2) : Math.max(0, row - 4);
-        var last = Math.min(chans.length, first + 14);
+        var last = Math.min(chans.length, first + needRows);
         var spacer = el("div"); spacer.style.height = (first * ROW_H) + "px";
         rowsEl.appendChild(spacer);
         var now = Date.now();
         for (var i = first; i < last; i++) {
-            var ch = chans[i], r = el("div", "grow");
-            var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : ""));
-            var logo = el("div", "grow__logo");
-            TV.logoBox(logo, ch);
-            chEl.appendChild(el("div", "grow__num", String(ch.num)));
-            chEl.appendChild(logo);
-            chEl.appendChild(el("div", "grow__name", esc(ch.name)));
-            r.appendChild(chEl);
-            var pr = el("div", "grow__progs");
-            cells[i] = [];
-            // the provider keeps this channel: its past programmes say so (a small replay mark), from how far back
-            var ac = TV.catchup ? TV.catchup.archOf(ch) : ch, since = ac.arch && TV.catchup && TV.catchup.can(ch, now - 60000) ? now - Math.min(30, ac.arch) * 86400000 : 0;
-            progsOf(ch).forEach(function (p) {
-                var x = Math.max(0, xOf(p[0])), w = Math.min(GRID_W, xOf(p[1])) - x - 6;
-                if (w < 8) return;
-                var c = el("div", "gcell" + (p[4] ? " is-empty" : "") + (p[0] <= now && p[1] > now ? " is-now" : "") + (p[1] <= now ? " is-past" : "") +
-                               (since && !p[4] && p[1] <= now && p[0] > since ? " has-replay" : ""));
-                c.style.left = x + "px"; c.style.width = w + "px";
-                c.innerHTML = "<div class='gcell__t'>" + esc(p[2] || (p[4] ? "" : "")) + "</div>" + (w > 150 && !p[4] ? "<div class='gcell__h'>" + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</div>" : "");
-                c._p = p;
-                pr.appendChild(c);
-                cells[i].push(c);
-            });
-            r.appendChild(pr);
-            rowsEl.appendChild(r);
+            (function (idx) {
+                var ch = chans[idx], r = el("div", "grow");
+                var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : ""));
+                var logo = el("div", "grow__logo");
+                TV.logoBox(logo, ch);
+                chEl.appendChild(el("div", "grow__num", String(ch.num)));
+                chEl.appendChild(logo);
+                chEl.appendChild(el("div", "grow__name", esc(ch.name)));
+                chEl.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    row = idx; zone = "grid"; focusTime = Date.now();
+                    markFocus();
+                    view.ok();
+                });
+                r.appendChild(chEl);
+                var pr = el("div", "grow__progs");
+                cells[idx] = [];
+                var ac = TV.catchup ? TV.catchup.archOf(ch) : ch, since = ac.arch && TV.catchup && TV.catchup.can(ch, now - 60000) ? now - Math.min(30, ac.arch) * 86400000 : 0;
+                progsOf(ch).forEach(function (p) {
+                    var x = Math.max(0, xOf(p[0])), w = Math.min(GRID_W, xOf(p[1])) - x - 6;
+                    if (w < 8) return;
+                    var isNow = p[0] <= now && p[1] > now, isPast = p[1] <= now;
+                    var hasRep = !!(since && !p[4] && isPast && p[0] > since);
+                    var c = el("div", "gcell" + (p[4] ? " is-empty" : "") + (isNow ? " is-now" : "") + (isPast ? " is-past" : "") + (hasRep ? " has-replay" : ""));
+                    c.style.left = x + "px"; c.style.width = w + "px";
+                    c.innerHTML = "<div class='gcell__t'>" + esc(p[2] || (p[4] ? "" : "")) + "</div>" + (w > 150 && !p[4] ? "<div class='gcell__h'>" + TV.hhmm(p[0]) + " – " + TV.hhmm(p[1]) + "</div>" : "");
+                    c._p = p;
+                    c._chId = ch.id;
+                    c.addEventListener("click", function (ev) {
+                        ev.stopPropagation();
+                        row = idx; zone = "grid"; focusTime = p[0] + 1000;
+                        markFocus();
+                        if (isNow || hasRep) view.ok();
+                    });
+                    pr.appendChild(c);
+                    cells[idx].push(c);
+                });
+                r.appendChild(pr);
+                rowsEl.appendChild(r);
+            })(i);
         }
         rowsEl._firstRow = first;
         rowsEl._lastRow = last;
         if (!keepScroll) {
             var y = row * ROW_H;
-            if (y - scrollY > 580 - ROW_H * 1.6) scrollY = y - 580 + ROW_H * 1.6;
+            if (y - scrollY > vh - ROW_H * 1.6) scrollY = y - vh + ROW_H * 1.6;
             if (y - scrollY < 0) scrollY = y;
         }
         rowsEl.style.transform = "translate3d(0, " + (-scrollY).toFixed(1) + "px, 0)";
@@ -110,16 +127,18 @@
             el: rowsEl,
             get: function () { return scrollY; },
             set: function (y) {
-                var vh = (rowsEl.parentNode && rowsEl.parentNode.clientHeight) || 580;
-                var max = Math.max(0, chans.length * ROW_H - vh + ROW_H);
+                var curVh = (rowsEl.parentNode && rowsEl.parentNode.clientHeight) || 580;
+                var max = Math.max(0, chans.length * ROW_H - curVh);
                 y = TV.clamp(y, 0, max);
                 scrollY = y;
-                var topIdx = Math.floor(y / ROW_H);
-                if (topIdx < (rowsEl._firstRow || 0) + 1 || topIdx + 8 > (rowsEl._lastRow || 0)) {
-                    row = TV.clamp(topIdx, 0, Math.max(0, chans.length - 1));
+                var topIdx = TV.clamp(Math.floor(y / ROW_H), 0, Math.max(0, chans.length - 1));
+                var visCount = Math.max(6, Math.ceil(curVh / ROW_H));
+                if (topIdx < (rowsEl._firstRow || 0) + 1 || topIdx + visCount + 1 > (rowsEl._lastRow || 0)) {
+                    row = topIdx;
                     drawRows(true);
                 } else {
                     rowsEl.style.transform = "translate3d(0, " + (-scrollY).toFixed(1) + "px, 0)";
+                    if (row < topIdx || row >= topIdx + visCount) { row = topIdx; markFocus(); }
                 }
                 return y;
             }

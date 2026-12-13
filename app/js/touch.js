@@ -598,10 +598,10 @@
             return;
         }
 
-        // 2. OSD overlay
+        // 2. OSD overlay (guard: only clicks originating inside #osd so opening Full Screen never triggers openList)
         var osdEl = TV.$("osd");
         if (TV.osd && TV.osd.isOpen && TV.osd.isOpen() && osdEl) {
-            handleOsdClick(e, target, osdEl);
+            if (osdEl.contains(target)) handleOsdClick(e, target, osdEl);
             return;
         }
 
@@ -957,6 +957,7 @@
             for (var g = 0; g < grids.length; g++) {
                 if (grids[g]._grid && grids[g]._grid.relayout) grids[g]._grid.relayout();
             }
+            if (TV.live && TV.live.syncRect) setTimeout(TV.live.syncRect, 80);
         }
         if (!isPort && drawerOpen) {
             closeDrawer();
@@ -967,14 +968,13 @@
         }
     }
 
-    // Left-edge swipe right in portrait opens the collapsible side drawer
+    // Left-edge swipe right: opens portrait side drawer when browsing, or Live TV channel picker in fullscreen
     var edgeStartX = -1, edgeStartY = -1;
     document.addEventListener("touchstart", function (ev) {
-        if (!document.body || !document.body.classList.contains("is-portrait") || document.body.classList.contains("is-fullscreen") || drawerOpen) {
-            edgeStartX = -1;
-            return;
-        }
-        if (ev.touches && ev.touches.length === 1 && ev.touches[0].clientX <= 48) {
+        if (!document.body || !ev.touches || ev.touches.length !== 1) { edgeStartX = -1; return; }
+        var inFsLive = document.body.classList.contains("is-fullscreen") && TV.$("osd") && TV.$("osd").classList.contains("is-on") && !TV.$("osd").classList.contains("osd--vod");
+        var inPortBrowse = document.body.classList.contains("is-portrait") && !document.body.classList.contains("is-fullscreen") && !drawerOpen;
+        if ((inPortBrowse || inFsLive) && ev.touches[0].clientX <= 64) {
             edgeStartX = ev.touches[0].clientX;
             edgeStartY = ev.touches[0].clientY;
         } else {
@@ -985,9 +985,41 @@
         if (edgeStartX < 0 || !ev.touches || ev.touches.length !== 1) return;
         var dx = ev.touches[0].clientX - edgeStartX;
         var dy = Math.abs(ev.touches[0].clientY - edgeStartY);
-        if (dx > 64 && dx > dy * 1.4) {
+        if (dx > 56 && dx > dy * 1.4) {
             edgeStartX = -1;
-            openDrawer();
+            if (document.body && document.body.classList.contains("is-fullscreen")) {
+                if (TV.osd && TV.osd.openList) TV.osd.openList();
+            } else {
+                openDrawer();
+            }
+        }
+    }, { passive: true });
+
+    // Double-tap left/right in fullscreen VOD to seek -10s / +10s
+    var lastVodTapAt = 0, lastVodTapSide = 0;
+    document.addEventListener("touchend", function (ev) {
+        if (touchDragged || !document.body || !document.body.classList.contains("is-fullscreen")) return;
+        var osdEl = TV.$("osd");
+        if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("osd--vod")) return;
+        if (closest(ev.target, ".osd__bar, .osd__pop, .osd__nextcard")) return;
+        var t = ev.changedTouches && ev.changedTouches[0];
+        if (!t) return;
+        var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;
+        var side = t.clientX < vw * 0.33 ? -1 : t.clientX > vw * 0.67 ? 1 : 0;
+        var now = Date.now();
+        if (side !== 0 && side === lastVodTapSide && now - lastVodTapAt < 320) {
+            lastVodTapAt = 0; lastVodTapSide = 0;
+            lastDragAt = now;
+            if (TV.player && TV.player.position && TV.player.duration) {
+                var pos = TV.player.position() + side * 10;
+                var dur = TV.player.duration();
+                if (dur > 0) pos = Math.max(0, Math.min(dur - 2, pos));
+                if (TV.osd && TV.osd.seekTo) TV.osd.seekTo(pos);
+                else if (TV.player.seekTo) TV.player.seekTo(pos);
+                TV.toast(side < 0 ? "-10s" : "+10s");
+            }
+        } else {
+            lastVodTapAt = now; lastVodTapSide = side;
         }
     }, { passive: true });
 

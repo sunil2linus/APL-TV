@@ -408,11 +408,22 @@
         }
     };
     Grid.prototype.relayout = function () {
+        var oldCols = this.cols || 1, oldCh = this.ch || 440, oldScroll = this.scroll || 0;
+        var visIdx = Math.min(Math.max(0, this.items.length - 1), Math.floor(oldScroll / oldCh) * oldCols);
         this.syncMetrics();
         if (!this.items.length) return;
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
-        this.draw();
+        if (oldScroll > 0) {
+            var rows = Math.ceil(this.items.length / this.cols);
+            var max = Math.max(0, rows * this.ch - this.viewH + 120);
+            this.scroll = TV.clamp(Math.floor(visIdx / this.cols) * this.ch, 0, max);
+            var seeFirst = Math.max(0, Math.floor(this.scroll / this.ch) - 1), seeLast = Math.ceil((this.scroll + this.viewH) / this.ch) + 2;
+            this.fill(seeFirst, seeLast, true);
+            this.inner.style.transform = "translate3d(0, " + (-this.scroll).toFixed(1) + "px, 0)";
+        } else {
+            this.draw();
+        }
     };
     Grid.prototype.setScrollPx = function (y) {
         if (!this.items.length) return 0;

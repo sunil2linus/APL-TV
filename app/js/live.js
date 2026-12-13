@@ -19,12 +19,31 @@
     var mLive = null, mStage = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
     function isMobileUi() { return !!(document.body && document.body.classList.contains("is-mobile")); }
 
+    function previewRect() {
+        if (!isMobileUi() || !mStage || (TV.osd && TV.osd.isOpen && TV.osd.isOpen())) return FULL;
+        var r = mStage.getBoundingClientRect ? mStage.getBoundingClientRect() : null;
+        var vw = (document.documentElement && document.documentElement.clientWidth) || 0;
+        var vh = (document.documentElement && document.documentElement.clientHeight) || 0;
+        if (!r || !vw || !vh || r.width < 40 || r.height < 40) return FULL;
+        return [
+            Math.max(0, Math.round(r.left * 1920 / vw)),
+            Math.max(0, Math.round(r.top * 1080 / vh)),
+            Math.min(1920, Math.round(r.width * 1920 / vw)),
+            Math.min(1080, Math.round(r.height * 1080 / vh))
+        ];
+    }
+    function syncMobileVideoRect() {
+        if (!visible || !playing || (TV.osd && TV.osd.isOpen && TV.osd.isOpen())) return;
+        if (TV.player && TV.player.setRect) TV.player.setRect(previewRect());
+    }
+
     function buildMobileLive() {
         mLive = el("div", "mlive");
         mStage = el("div", "mlive__stage");
         mStageInfo = el("div", "mlive__stagebar");
         mStage.appendChild(mStageInfo);
-        mStage.addEventListener("click", function () {
+        mStage.addEventListener("click", function (ev) {
+            ev.stopPropagation();
             var ch = playing || cards.current();
             if (ch) fullScreen(ch);
         });
@@ -72,11 +91,14 @@
         var isPlay = playing && playing.id === ch.id;
         var isFav = D.isFav(ch.id);
         var row = el("div", "mlive__row" + (isPlay ? " is-playing" : ""));
+        row._chId = ch.id;
+        row._ch = ch;
         var logo = el("div", "mlive__logo");
         TV.logoBox(logo, ch);
         var body = el("div", "mlive__body");
         var n = TV.epg.now(ch), cur = n && n.cur;
-        var progHtml = cur ? "<div class='mlive__prog'>" + esc(cur[2]) + "</div><div class='bar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div>" : "";
+        var progHtml = "<div class='mlive__prog'>" + (cur ? esc(cur[2]) : "") + "</div>" +
+            "<div class='bar'" + (cur ? "" : " style='display:none'") + "><i style='width:" + (cur ? Math.round(TV.epg.progress(cur) * 100) : 0) + "%'></i></div>";
         body.innerHTML = "<div class='mlive__name'><span class='mlive__num'>" + esc(String(ch.num)) + "</span>" + esc(ch.name) +
             (ch.q && ch.q !== "SD" ? "<span class='mlive__q'>" + esc(ch.q) + "</span>" : "") + "</div>" + progHtml;
         var favBtn = el("div", "mlive__fav" + (isFav ? " is-on" : ""), TV.icon(isFav ? "star" : "starLine", 26));
@@ -85,6 +107,9 @@
         favBtn.addEventListener("click", function (ev) {
             ev.stopPropagation();
             var on = D.toggleFav(ch.id);
+            favBtn.classList.toggle("is-on", on);
+            favBtn.innerHTML = TV.icon(on ? "star" : "starLine", 26);
+            favBtn.setAttribute("aria-label", on ? T("Remove from Favorites") : T("Add to Favorites"));
             TV.toast(on ? T("“{name}” added to Favorites", { name: ch.name }) : T("“{name}” removed from Favorites", { name: ch.name }));
         });
         var moreBtn = el("div", "mlive__more", "⋯");
@@ -99,16 +124,15 @@
         row.appendChild(body);
         row.appendChild(favBtn);
         row.appendChild(moreBtn);
-        row.addEventListener("click", function () {
+        row.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            clearTimeout(previewTimer);
             cards.focus(idx, true);
             if (playing && playing.id === ch.id) {
                 fullScreen(ch);
             } else {
-                playChannel(ch, FULL);
+                playChannel(ch, previewRect());
                 updateMobileStage(ch);
-                var prev = mList.querySelector(".mlive__row.is-playing");
-                if (prev) prev.classList.remove("is-playing");
-                row.classList.add("is-playing");
             }
         });
         var holdT = null, holdX = 0, holdY = 0;
@@ -335,18 +359,52 @@
         });
     }
 
+    function syncMobileRowsInPlace() {
+        if (!mList) return;
+        var rows = mList.querySelectorAll(".mlive__row");
+        for (var i = 0; i < rows.length; i++) {
+            var r = rows[i], ch = r._ch;
+            if (!ch) continue;
+            r.classList.toggle("is-playing", !!(playing && playing.id === ch.id));
+            var fb = r.querySelector(".mlive__fav");
+            if (fb) {
+                var fav = D.isFav(ch.id);
+                if (fb.classList.contains("is-on") !== fav) {
+                    fb.classList.toggle("is-on", fav);
+                    fb.innerHTML = TV.icon(fav ? "star" : "starLine", 26);
+                }
+            }
+            var n = TV.epg.now(ch), cur = n && n.cur;
+            var pEl = r.querySelector(".mlive__prog");
+            var bEl = r.querySelector(".bar");
+            if (pEl) pEl.textContent = cur ? cur[2] : "";
+            if (bEl) {
+                bEl.style.display = cur ? "" : "none";
+                var bi = bEl.querySelector("i");
+                if (bi && cur) bi.style.width = Math.round(TV.epg.progress(cur) * 100) + "%";
+            }
+        }
+    }
+
     /* ---------- the picture behind ---------- */
     function schedulePreview(ch) {
         clearTimeout(previewTimer);
         if (!ch || !visible || !TV.pref("autoPreview") || (playing && playing.id === ch.id)) return;
-        previewTimer = setTimeout(function () { if (visible) playChannel(ch, FULL); }, 800);
+        previewTimer = setTimeout(function () { if (visible) playChannel(ch, previewRect()); }, 800);
     }
     function markPlaying() {
-        if (!cards) return;
-        for (var k in cards.cards) { var it = cards.items[k]; cards.cards[k].classList.toggle("is-playing", !!(playing && it && it.id === playing.id)); }
+        if (cards) {
+            for (var k in cards.cards) { var it = cards.items[k]; cards.cards[k].classList.toggle("is-playing", !!(playing && it && it.id === playing.id)); }
+        }
+        if (mList) {
+            var rows = mList.querySelectorAll(".mlive__row");
+            for (var i = 0; i < rows.length; i++) rows[i].classList.toggle("is-playing", !!(playing && rows[i]._chId === playing.id));
+        }
+        updateMobileStage(playing || (cards && cards.current()));
     }
     /* url: another address for the channel (timeshift: the helper's copy of it); more: callbacks of the caller too */
     function playChannel(ch, rect, url, more) {
+        clearTimeout(previewTimer);
         if (!built) build();
         playing = ch;
         markPlaying();
@@ -399,6 +457,7 @@
     }
 
     function fullScreen(ch, ctx) {
+        clearTimeout(previewTimer);
         if (!built) build();
         // the same channel opened again after it was stopped (from Home, the Guide…): it starts again
         if (!playing || playing.id !== ch.id || TV.player.state() === "NONE") playChannel(ch, FULL);
@@ -408,7 +467,8 @@
             // Back from full screen: the interface comes back over the same picture
             if (last) { playing = last; select(last.id); markPlaying(); }
             if (!visible) { TV.player.stop(); playing = null; }
-        }, function onZap(c) { playing = c; });
+            else setTimeout(syncMobileVideoRect, 60);
+        }, function onZap(c) { playing = c; markPlaying(); });
     }
     function select(id) {
         for (var i = 0; i < cards.items.length; i++) if (cards.items[i].id === id) { cards.focus(i, true); showInfo(cards.items[i]); return; }
@@ -637,6 +697,7 @@
                 if (!visible || TV.osd.isOpen() || TV.multiview.isOpen()) return;
                 if (TV.mark) TV.mark("refresh");
                 for (var k in cards.cards) if (cards.cards[k]._update) cards.cards[k]._update();
+                if (isMobileUi()) syncMobileRowsInPlace();
                 if (infoFor === cards.current()) showInfo(cards.current());
             }, 500);
         },
@@ -665,7 +726,7 @@
             paintChips();
             if (visible) {
                 if (curId === "fav" || String(curId || "").indexOf("grp:") === 0) loadCategory();
-                else if (isMobileUi()) renderMobileList(cards.items);
+                else if (isMobileUi()) syncMobileRowsInPlace();
             }
         }
     });
@@ -812,6 +873,8 @@
             cards.setActive(true);
             cards.focus(idx);
             paintChips();
-        }
+        },
+        syncRect: syncMobileVideoRect,
+        refreshMobile: syncMobileRowsInPlace
     };
 })(window);

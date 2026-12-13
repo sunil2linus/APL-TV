@@ -1179,23 +1179,19 @@
             btnRow.appendChild(localBtn);
             tiles.push(localBtn);
             handlers.push(function () {
-                stopPhone();
                 if (keyMode === "tmdb") {
                     var v = global.prompt ? global.prompt("Paste your TMDB API Key (v3 key or v4 Read Access Token):", TV.meta && TV.meta.key ? TV.meta.key() : "") : "";
                     v = String(v || "").replace(/\s+/g, "");
                     if (!v) return;
                     TV.toast("Checking API key…");
-                    TV.meta.test(v).then(function (ok) {
-                        if (!ok) { TV.toast(T("TMDB did not accept this key.")); return; }
-                        TV.meta.setKey(v);
-                        TV.toast(T("TMDB key saved"));
-                        pop();
+                    takeTmdbKey(v).then(function () {
+                        if (TV.meta && TV.meta.key && TV.meta.key() === v) { stopPhone(); pop(); }
                     });
                 } else if (keyMode === "debrid") {
                     var rd = global.prompt ? global.prompt("Paste Real-Debrid API Key (leave blank to skip):", "") : "";
                     var tb = global.prompt ? global.prompt("Paste TorBox API Key (leave blank to skip):", "") : "";
                     if ((rd && rd.trim()) || (tb && tb.trim())) {
-                        saveDebridKeysFromPhone(rd, tb).then(function () { pop(); });
+                        takeDebridKeys(rd, tb).then(function () { stopPhone(); pop(); });
                     }
                 }
             });

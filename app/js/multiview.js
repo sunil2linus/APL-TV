@@ -16,6 +16,27 @@
     var picker = null;
 
     function rects() {
+        if (document.body && document.body.classList.contains("is-mobile")) {
+            var vw = (document.documentElement && document.documentElement.clientWidth) || 720;
+            var vh = (document.documentElement && document.documentElement.clientHeight) || 1280;
+            if (document.body.classList.contains("is-portrait")) {
+                var top = 96, avail = Math.max(360, vh - top - 112);
+                if (layout === 2) {
+                    var th = Math.min(Math.floor(avail / 2), Math.round(vw * 9 / 16));
+                    var y0 = top + Math.max(0, Math.floor((avail - th * 2) / 2));
+                    return [[0, y0, vw, th], [0, y0 + th, vw, th]];
+                }
+                var hw = Math.floor(vw / 2), hh = Math.floor(avail / 2);
+                return [[0, top, hw, hh], [hw, top, hw, hh], [0, top + hh, hw, hh], [hw, top + hh, hw, hh]];
+            }
+            var lhw = Math.floor(vw / 2), lhh = Math.floor(vh / 2);
+            if (layout === 2) {
+                var lh = Math.min(vh, Math.round(lhw * 9 / 16));
+                var ly = Math.max(0, Math.floor((vh - lh) / 2));
+                return [[0, ly, lhw, lh], [lhw, ly, lhw, lh]];
+            }
+            return [[0, 0, lhw, lhh], [lhw, 0, lhw, lhh], [0, lhh, lhw, lhh], [lhw, lhh, lhw, lhh]];
+        }
         if (layout === 2) return [[0, 270, 960, 540], [960, 270, 960, 540]];
         return [[0, 0, 960, 540], [960, 0, 960, 540], [0, 540, 960, 540], [960, 540, 960, 540]];
     }

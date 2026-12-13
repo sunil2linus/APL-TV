@@ -385,7 +385,7 @@ body.is-mobile .mlive {
     display: flex; flex-direction: column; overflow: hidden; background: rgba(6,7,11,0.45);
 }
 body.is-mobile .mlive__stage {
-    position: relative; flex: none; height: 340px; width: 100%;
+    position: relative; flex: none; height: 405px; width: 100%;
     background: linear-gradient(180deg, rgba(6,7,11,0.18) 0%, rgba(6,7,11,0.06) 55%, rgba(6,7,11,0.86) 100%);
     display: flex; align-items: flex-end; border-bottom: 1px solid rgba(255,255,255,0.10);
 }
@@ -636,7 +636,9 @@ body.is-portrait .kb__row { width: 100%; padding-left: 0 !important; }
 body.is-portrait .kb .kb__key { flex: 1; width: auto; min-width: 0; margin: 0 4px 8px 0; height: 58px; font-size: 21px; }
 body.is-portrait .kb .kb__key--alt { flex: 1.4; font-size: 18px; }
 body.is-portrait .kb .kb__key--act { flex: 2.0; width: auto; font-size: 18px; margin-right: 0; }
-body.is-portrait .search__results { left: 0; right: 0; top: 472px; }
+body.is-portrait .search__results { left: 0; right: 0; top: 472px; bottom: 0; }
+body.is-portrait .is-results .search__results { top: 192px; }
+body.is-portrait .is-results .search__field { transform: none; opacity: 1; }
 body.is-portrait .vod__chips { top: 100px; }
 body.is-portrait .vod__chipstrip { left: 24px; }
 body.is-portrait .vod__grid { left: 24px; right: 24px; top: 172px; bottom: 0; }
@@ -648,10 +650,20 @@ body.is-portrait .wgrid .vod__grid { top: 300px !important; }
 body.is-portrait .lv__hero { left: 24px; right: 24px; width: auto; top: 108px; }
 body.is-portrait .lv__desc { width: 100%; font-size: 22px; }
 body.is-portrait .lv__chipstrip, body.is-portrait .lv__cardin, body.is-portrait .lv__next { left: 24px; right: 24px; }
-body.is-portrait .guide__top { left: 24px; right: 24px; top: 104px; width: auto; height: 180px; }
-body.is-portrait .guide__body { left: 24px; right: 24px; top: 300px; bottom: 0; width: auto; }
-body.is-portrait .grow__ch { width: 240px; }
+body.is-portrait .guide__top { left: 24px; right: 24px; top: 102px; width: auto; height: 152px; }
+body.is-portrait .guide__title { font-size: 32px; -webkit-line-clamp: 1; margin-bottom: 6px; }
+body.is-portrait .guide__meta { font-size: 20px; margin-bottom: 6px; }
+body.is-portrait .guide__desc { font-size: 20px; -webkit-line-clamp: 2; }
+body.is-portrait .guide__grid { left: 24px; right: 24px; top: 262px; bottom: 0; width: auto; height: auto; }
+body.is-portrait .guide__body { top: 48px; }
+body.is-portrait .grow__ch { width: 210px; }
+body.is-portrait .grow__progs, body.is-portrait .guide__ruler { left: 222px; }
 body.is-portrait .steps__btns { flex-wrap: wrap; gap: 14px; }
+/* Portrait Sports setup & Match & OSD clamping */
+body.is-portrait .sfav__in { left: 24px; right: 24px; top: 104px; bottom: 132px; }
+body.is-portrait .match__body--where { width: 100% !important; }
+body.is-portrait .osd__list { left: 16px; right: 16px; width: auto; top: auto; bottom: 16px; height: 56%; border-radius: 28px; }
+body.is-portrait .osd__pop { left: 16px !important; right: 16px !important; width: auto !important; max-width: none !important; }
 body.is-portrait .menu__panel, body.is-portrait .alert__box { width: 92%; max-width: 660px; min-width: 0; padding: 28px 22px; border-radius: 30px; }
 body.is-portrait .menu__title, body.is-portrait .alert__title { font-size: 30px; }
 body.is-portrait .menu__item { height: 74px; padding: 0 22px; font-size: 25px; gap: 20px; }
@@ -686,8 +698,16 @@ body.is-mobile-land .lv__cards { top: 424px; height: 280px; }
 body.is-mobile-land .lv__cardin { left: 48px; height: 280px; }
 body.is-mobile-land .lv__next { left: 48px; right: 48px; top: 716px; }
 body.is-mobile-land .lv__hint { display: none; }
-body.is-mobile-land .guide__top { left: 48px; right: 48px; top: 96px; width: auto; height: 150px; }
-body.is-mobile-land .guide__body { left: 48px; right: 48px; top: 260px; bottom: 0; width: auto; }
+body.is-mobile-land .guide__top { left: 48px; right: 48px; top: 88px; width: auto; height: 122px; }
+body.is-mobile-land .guide__title { font-size: 32px; -webkit-line-clamp: 1; margin-bottom: 4px; }
+body.is-mobile-land .guide__meta { font-size: 20px; margin-bottom: 4px; }
+body.is-mobile-land .guide__desc { display: none; }
+body.is-mobile-land .guide__grid { left: 48px; right: 48px; top: 216px; bottom: 0; width: auto; height: auto; }
+body.is-mobile-land .guide__body { top: 44px; }
+body.is-mobile-land .search__results { top: 452px; bottom: 0; }
+body.is-mobile-land .is-results .search__results { top: 186px; }
+body.is-mobile-land .is-results .search__field { transform: none; opacity: 1; }
+body.is-mobile-land .match__body--where { width: 100% !important; }
 body.is-mobile-land .sheet__title { top: 104px; font-size: 38px; }
 body.is-mobile-land .sheet__hero { left: 48px; top: 176px; width: 400px; }
 body.is-mobile-land .sheet__icon { width: 220px; height: 220px; border-radius: 52px; }
