@@ -539,12 +539,22 @@
             return out;
         }
         var GRID_BATCH = 42;
+        function gridCols(g) {
+            if (document.body && document.body.classList.contains("is-portrait")) return 3;
+            if (g && g.cards && g.cards.length > 1) {
+                var t0 = g.cards[0].offsetTop;
+                for (var c = 1; c < Math.min(g.cards.length, 10); c++) {
+                    if (g.cards[c].offsetTop > t0 + 10) return c;
+                }
+            }
+            return 7;
+        }
         function refill(g, keepId) {
             g.items = filtered(g);
             g.cards = []; g.inner.innerHTML = ""; g.step = 0;
-            var j = 0;
+            var j = 0, cols = gridCols(g);
             if (keepId) g.items.forEach(function (x, k) { if (x.id === keepId) j = k; });
-            addCards(g, Math.max(GRID_BATCH, (Math.floor(j / 7) + 4) * 7));
+            addCards(g, Math.max(GRID_BATCH, (Math.floor(j / cols) + 4) * cols));
             g.i = 0;
             if (g.cards.length) focusGrid(j); else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
@@ -553,7 +563,7 @@
             g.pills = pillsOf(g);
             g.el = el("div", "wgrid");
             g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
-            g.el.appendChild(el("div", "", "<div style='position:absolute;left:96px;top:40px;font-size:30px;font-weight:700;color:rgba(255,255,255,0.7)'>" + esc(row.title) +
+            g.el.appendChild(el("div", "", "<div class='wgrid__head' style='position:absolute;left:96px;top:40px;font-size:30px;font-weight:700;color:rgba(255,255,255,0.7)'>" + esc(row.title) +
                 " <span class='wgrid__n' style='font-size:22px;font-weight:500;color:rgba(255,255,255,0.5);margin-left:14px'></span></div>"));
             g.pillsEl = el("div", "wgrid__pills");
             g.pillsEl.style.cssText = "position:absolute;right:96px;top:34px;";
@@ -565,17 +575,25 @@
             var box = el("div", "vod__grid");
             box.style.top = "350px";
             g.inner = el("div", "vod__gridin");
+            g.inner._wgridOpen = function (idx) {
+                if (grid !== g || idx < 0 || idx >= g.items.length) return;
+                g.inPills = false;
+                focusGrid(idx);
+                if (TV.sound && TV.sound.select) TV.sound.select();
+                var it = g.items[idx];
+                if (it) TV.detail.open(it);
+            };
             g.inner._vodOnTouchScrollY = function (y) {
                 if (grid !== g) return;
-                var step = g.step || 440;
+                var cols = gridCols(g), step = g.step || 440;
                 var line = Math.max(0, Math.floor(y / step));
-                var want = (line + 6) * 7;
+                var want = (line + 6) * cols;
                 if (want > g.cards.length && g.cards.length < g.items.length) addCards(g, want + GRID_BATCH);
-                for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 5) * 7); k++) {
+                for (var k = Math.max(0, (line - 2) * cols); k < Math.min(g.cards.length, (line + 5) * cols); k++) {
                     var c = g.cards[k];
                     if (c && c._art && !c._loaded) { c._loaded = true; c._art(); }
                 }
-                if (!g.done && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
+                if (!g.done && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
             };
             box.appendChild(g.inner); g.el.appendChild(box);
             root.appendChild(g.el);
@@ -591,6 +609,7 @@
                 var frag = document.createDocumentFragment();
                 for (var k = g.cards.length; k < cap; k++) {
                     var c = TV.card.poster(g.items[k]);
+                    c._wgridIdx = k;
                     g.cards.push(c);
                     frag.appendChild(c);
                 }
@@ -601,23 +620,24 @@
         function focusGrid(i) {
             var g = grid;
             if (!g || !g.items.length) return;
+            var cols = gridCols(g);
             i = TV.clamp(i, 0, g.items.length - 1);
-            if (i >= g.cards.length - 14 && g.cards.length < g.items.length) {
-                addCards(g, Math.max(i + 21, g.cards.length + GRID_BATCH));
+            if (i >= g.cards.length - cols * 2 && g.cards.length < g.items.length) {
+                addCards(g, Math.max(i + cols * 3, g.cards.length + GRID_BATCH));
             }
             if (!g.cards.length) return;
             i = TV.clamp(i, 0, g.cards.length - 1);
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
             g.i = i;
             if (!g.inPills) g.cards[i].classList.add("is-focused");
-            if (!g.step && g.cards.length > 7) g.step = g.cards[7].offsetTop - g.cards[0].offsetTop;
-            var line = Math.floor(i / 7), step = g.step || 440;
+            if (!g.step && g.cards.length > cols) g.step = g.cards[cols].offsetTop - g.cards[0].offsetTop;
+            var line = Math.floor(i / cols), step = g.step || 440;
             g.inner.style.transform = "translate3d(0, " + (-line * step) + "px, 0)";   // the focused line at the top, under its description
             var it = g.items[i];
             if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
-            for (var k = Math.max(0, (line - 2) * 7); k < Math.min(g.cards.length, (line + 4) * 7); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
+            for (var k = Math.max(0, (line - 2) * cols); k < Math.min(g.cards.length, (line + 4) * cols); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
             // near the end: the next page of the row's lists
-            if (!g.done && g.cards.length >= g.items.length && line >= Math.floor((g.cards.length - 1) / 7) - 2) more(g);
+            if (!g.done && g.cards.length >= g.items.length && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
         }
         function more(g) {
             if (g.asking) return;
@@ -678,12 +698,13 @@
                     if (code === K.UP) TV.sound.edge();
                     return;
                 }
-                var d = code === K.LEFT ? -1 : code === K.RIGHT ? 1 : code === K.UP ? -7 : code === K.DOWN ? 7 : 0;
+                var cols = gridCols(g);
+                var d = code === K.LEFT ? -1 : code === K.RIGHT ? 1 : code === K.UP ? -cols : code === K.DOWN ? cols : 0;
                 if (!d) return;
-                if (code === K.UP && g.i < 7) { g.inPills = true; TV.sound.tick(); if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused"); drawPills(g); return; }
+                if (code === K.UP && g.i < cols) { g.inPills = true; TV.sound.tick(); if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused"); drawPills(g); return; }
                 var n = g.i + d;
-                if (code === K.DOWN && n >= g.items.length && Math.floor(g.i / 7) < Math.floor((g.items.length - 1) / 7)) n = g.items.length - 1;
-                if (n < 0 || n >= g.items.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / 7) !== Math.floor(g.i / 7))) { TV.sound.edge(); return; }
+                if (code === K.DOWN && n >= g.items.length && Math.floor(g.i / cols) < Math.floor((g.items.length - 1) / cols)) n = g.items.length - 1;
+                if (n < 0 || n >= g.items.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / cols) !== Math.floor(g.i / cols))) { TV.sound.edge(); return; }
                 TV.sound.tick();
                 focusGrid(n);
             },
@@ -708,6 +729,9 @@
             return c;
         }
         function triggerRecheck() {
+            var now = Date.now(), last = TV.load("vodLastRecheck", 0);
+            if (last <= now && now - last < 60000) { TV.toast("Please wait a minute before checking again"); return; }
+            TV.save("vodLastRecheck", now);
             if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             if (cfg.refresh) cfg.refresh(changed);
             dirty = true;
@@ -715,37 +739,37 @@
             closeDiag();
             render();
         }
+        function fmtRemain(ms) {
+            var s = Math.max(1, Math.ceil(ms / 1000));
+            return s >= 60 ? Math.floor(s / 60) + "m " + (s % 60) + "s" : s + "s";
+        }
         function drawDiag() {
-            if (!diag) return;
+            if (!diag || !diag.body) return;
             var S2 = TV.stremio, st = S2 && S2.hasStats ? S2.hasStats() : null, h = [];
-            h.push("<div style='display:flex;align-items:center;justify-content:space-between;margin-bottom:24px'>" +
-                "<div style='font-size:44px;font-weight:700'>VOD Diagnostics</div>" +
-                "<div class='wdiag__close' role='button' style='width:56px;height:56px;border-radius:28px;background:rgba(255,255,255,0.14);color:#fff;font-size:28px;display:flex;align-items:center;justify-content:center;cursor:pointer'>✕</div></div>");
             if (!S2 || !S2.account()) h.push("<div style='font-size:26px;margin-bottom:18px'>No Stremio account linked: only your playlist's copies show.</div>");
-            if (TV.isWifi && !TV.isWifi()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Background checks paused on mobile data (resumes on Wi-Fi).</div>");
+            if (TV.isWifi && !TV.isWifi()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused on mobile data (resumes on Wi-Fi).</div>");
+            else if (TV.player && TV.player.isBuffering && TV.player.isBuffering()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused while video is buffering.</div>");
+            var holds = TV.vodBudget && TV.vodBudget.activeHolds ? TV.vodBudget.activeHolds() : [];
+            if (holds.length) {
+                h.push("<div style='font-size:23px;color:#ff9f0a;margin-bottom:14px'>Cooling down: " +
+                    holds.map(function (x) { return esc(x.host) + " (" + fmtRemain(x.ms) + ")"; }).join(" · ") + "</div>");
+            }
             if (st) {
-                h.push("<div style='font-size:26px;line-height:1.6'>Checks at your addons: <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting</div>");
-                h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:22px'>Known: <b>" + st.yes + "</b> play in Full HD / 4K · <b>" + st.no + "</b> no good stream · <b>" +
-                    st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer (retried once queue empties)</div>");
+                h.push("<div style='font-size:26px;line-height:1.6'>Checks at your addons: <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting" +
+                    (st.timeouts ? " · <b>" + st.timeouts + "</b> timed out" : "") + "</div>");
+                h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:22px'>Known: <b>" + st.yes + "</b> playable · <b>" + st.no + "</b> no good stream · <b>" +
+                    st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer</div>");
             }
-            h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / titles TMDB listed</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
+            h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / unique TMDB titles</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
             lastRows.forEach(function (r) { if (r.listed !== undefined) h.push("<div>" + esc(r.title) + ": <b>" + (r.all || r.items || []).length + "</b> / " + r.listed + "</div>"); });
-            h.push("</div><div style='margin-top:30px;display:flex;align-items:center;flex-wrap:wrap;gap:18px'>" +
-                "<div class='wdiag__recheck' role='button' style='display:inline-block;padding:14px 34px;border-radius:40px;background:#fff;color:#000;font-size:26px;font-weight:700;cursor:pointer'>OK: check everything again</div>" +
-                "<div class='wdiag__close' role='button' style='display:inline-block;padding:14px 30px;border-radius:40px;background:rgba(255,255,255,0.14);color:#fff;font-size:24px;font-weight:600;cursor:pointer'>Back: close</div></div>");
-            diag.el.innerHTML = h.join("");
-            var reBtn = diag.el.querySelector(".wdiag__recheck");
-            if (reBtn) reBtn.addEventListener("click", function (ev) { ev.stopPropagation(); triggerRecheck(); });
-            var clBtns = diag.el.querySelectorAll(".wdiag__close");
-            for (var ci = 0; ci < clBtns.length; ci++) {
-                clBtns[ci].addEventListener("click", function (ev) { ev.stopPropagation(); closeDiag(); });
-            }
+            h.push("</div>");
+            diag.body.innerHTML = h.join("");
         }
         var diagRefreshing = false;
         function refreshDiagRows() {
             if (!diag || diagRefreshing || !cfg.data) return;
             diagRefreshing = true;
-            cfg.data().then(function (d) {
+            cfg.data(true).then(function (d) {
                 diagRefreshing = false;
                 if (!diag) return;
                 if (d && d.rows) lastRows = d.rows;
@@ -754,9 +778,35 @@
         }
         function openDiag() {
             diag = { el: el("div", "wdiag") };
-            diag.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;box-sizing:border-box;padding:70px 96px;z-index:21;background:#06070b;color:#fff;overflow:hidden;";
-            // Prevent tapping empty space from falling through to touch.js default sendOk() (which would wipe cache)
+            diag.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;box-sizing:border-box;padding:70px 96px;z-index:35;background:#06070b;color:#fff;overflow-y:auto;";
             diag.el.addEventListener("click", function (ev) { ev.stopPropagation(); });
+            var top = el("div", "wdiag__top");
+            top.style.cssText = "display:flex;align-items:center;justify-content:space-between;margin-bottom:24px;";
+            var title = el("div", "", "VOD Diagnostics");
+            title.style.cssText = "font-size:44px;font-weight:700;";
+            var xBtn = el("div", "wdiag__close", "✕");
+            xBtn.setAttribute("role", "button");
+            xBtn.setAttribute("aria-label", "Close");
+            xBtn.style.cssText = "width:56px;height:56px;border-radius:28px;background:rgba(255,255,255,0.14);color:#fff;font-size:28px;display:flex;align-items:center;justify-content:center;cursor:pointer;";
+            xBtn.addEventListener("click", function (ev) { ev.stopPropagation(); closeDiag(); });
+            top.appendChild(title);
+            top.appendChild(xBtn);
+            diag.body = el("div", "wdiag__body");
+            var actions = el("div", "wdiag__actions");
+            actions.style.cssText = "margin-top:30px;display:flex;align-items:center;flex-wrap:wrap;gap:18px;";
+            var reBtn = el("div", "wdiag__recheck", "Check everything again");
+            reBtn.setAttribute("role", "button");
+            reBtn.style.cssText = "display:inline-block;padding:14px 34px;border-radius:40px;background:#fff;color:#000;font-size:26px;font-weight:700;cursor:pointer;";
+            reBtn.addEventListener("click", function (ev) { ev.stopPropagation(); triggerRecheck(); });
+            var clBtn = el("div", "wdiag__close", "Close");
+            clBtn.setAttribute("role", "button");
+            clBtn.style.cssText = "display:inline-block;padding:14px 30px;border-radius:40px;background:rgba(255,255,255,0.14);color:#fff;font-size:24px;font-weight:600;cursor:pointer;";
+            clBtn.addEventListener("click", function (ev) { ev.stopPropagation(); closeDiag(); });
+            actions.appendChild(reBtn);
+            actions.appendChild(clBtn);
+            diag.el.appendChild(top);
+            diag.el.appendChild(diag.body);
+            diag.el.appendChild(actions);
             root.appendChild(diag.el);
             drawDiag();
             refreshDiagRows();
@@ -781,7 +831,7 @@
         };
 
         /* ---------- redrawn when the data changes ---------- */
-        var changed = TV.debounce(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 600);
+        var changed = TV.vodTimer(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 220);
         // ignore data.js's own Home-tab list rebuilds ("genre", "trend", "top", "virtual") triggered every 5 s by stremio.js onHas:
         // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
         var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
@@ -804,7 +854,12 @@
         /* New titles found (or gone): redraw promptly when on the Hero, or only after a calm 15 s pause while browsing rows
            so posters finish loading and the focused card never flickers during background probing */
         var lastKey = 0, lastBrowsingRender = 0;
-        var settle = TV.debounce(function () {
+        var initialPaint = true;
+        var firstResults = TV.vodTimer(function () {
+            if (dirty && visible && (zone < 0 || Date.now() - lastKey > 8000) && TV.topNav() === TV.shell.screen) render();
+            else settle();
+        }, 160);
+        var settle = TV.vodTimer(function () {
             if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
             var browsing = zone >= 0 && TV.shell.focusOn() === "view";
             if (browsing && Date.now() - lastKey < 8000) { settle(); return; }
@@ -812,10 +867,15 @@
             if (browsing && st && (st.running || st.queue) && strips.length && Date.now() - lastBrowsingRender < 15000) { settle(); return; }
             lastBrowsingRender = Date.now();
             render();
-        }, 4000);
+        }, 2200);
         return {
             changed: changed,
-            probed: function () { dirty = true; settle(); gridSoon(); },
+            probed: function () {
+                dirty = true;
+                if (initialPaint) { initialPaint = false; firstResults(); }
+                else settle();
+                gridSoon();
+            },
             show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },

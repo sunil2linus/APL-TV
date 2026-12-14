@@ -108,11 +108,28 @@
         try { return JSON.parse(r.text); } catch (x) { throw new Error("bad JSON"); }
     }
     /* An addon's answer, through the helper when the screen refuses to read it directly */
-    function getJSON(url, timeout) {
+    function getJSON(url, timeout, playback, job) {
+        if (TV.vodBudget && TV.vodBudget.wait(url, playback)) return Promise.reject(new Error("Provider cooling down"));
         return TV.http(url, { headers: { "Accept": "application/json" }, timeout: timeout || 20000 }).then(function (r) {
+            if (TV.vodBudget) TV.vodBudget.note(url, r, playback);
+            if (job && job.expired) throw new Error("Check expired");
             if (r.status === 0 && TV.helper && TV.helper.sget) return TV.helper.sget(url, { accept: "application/json" }, timeout || 20000).then(function (t) { return { status: 200, text: t }; });
             return r;
-        }).then(parse);
+        }).then(parse).then(function (j) {
+            if (TV.vodBudget && j && Array.isArray(j.streams) && j.streams.some(function (s) {
+                return s && !s.url && !s.infoHash && isRateLimitText(textOf({ s: s }));
+            })) {
+                TV.vodBudget.note(url, { status: 429 }, playback);
+                j.limited = true;
+            }
+            return j;
+        }, function (e) {
+            if (TV.vodBudget && !TV.vodBudget.wait(url, playback)) {
+                if (e && e.status) TV.vodBudget.note(url, e, playback);
+                else if (isRateLimitText(e && e.message)) TV.vodBudget.note(url, { status: 429 }, playback);
+            }
+            throw e;
+        });
     }
     /* Stremio's own API (your account): a JSON POST, its answer in "result" */
     function api(method, body) {
@@ -270,27 +287,29 @@
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
-    var addonCooldown = {}, COOLDOWN_MS = 15 * 60000, SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
+    var SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
     function isSharedProxyAddon(ad) {
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
         return /elfhosted\.com|aiostreams|torrentsdb|mediafusion|comet|stremthru|jackettio/i.test(u + " " + n);
     }
     function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
-    function paceShared(ad, fn) {
+    function paceShared(ad, fn, job) {
         var run = sharedChain.then(function () {
-            if (addonCooldown[ad.url] > Date.now()) return { skipped: true };
+            if (job.expired || TV.vodBudget.wait(ad.url)) return { skipped: true };
             var wait = Math.max(0, lastSharedAt + SHARED_GAP - Date.now());
             return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
-                if (addonCooldown[ad.url] > Date.now()) return { skipped: true };
+                if (job.expired || TV.vodBudget.wait(ad.url)) return { skipped: true };
                 lastSharedAt = Date.now();
                 return fn();
             });
         });
+        // A timed-out provider must not keep the shared chain pending forever.
+        run = Promise.race([run, job.stop]);
         sharedChain = run.then(function () {}, function () {});
         return run;
     }
     function jitterNow(ttl) { return Date.now() - Math.round(Math.random() * ttl * 0.2); }   // fork: spread cache expiry so titles do not all expire in one burst
-    var keepSoon = TV.debounce(function () {
+    var keepSoon = (TV.vodTimer || TV.debounce)(function () {
         var k = Object.keys(has);
         if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
         var i = Object.keys(imdbs);
@@ -299,16 +318,18 @@
     }, 3000);
     function hk(type, tmdbId) { return (type === "series" ? "s" : "m") + tmdbId; }
     /* A TMDB title's IMDb id (TMDB's external ids, kept) */
-    function imdbOf(type, tmdbId) {
+    function imdbOf(type, tmdbId, job, playback) {
         var k = hk(type, tmdbId);
         if (imdbs[k]) return Promise.resolve(imdbs[k]);
         if (!TV.meta || !TV.meta.enabled()) return Promise.resolve("");
-        return TV.meta.imdbIdOf(type, tmdbId).then(function (id) {
+        return TV.meta.imdbIdOf(type, tmdbId, playback).then(function (id) {
+            if (job && job.expired) return "";
             // fork: TMDB often has no IMDb id for a small film (Indonesian ones): js/world.js finds it by name
-            if (!id && TV.stremio.imdbFallback) return TV.stremio.imdbFallback(type, tmdbId).then(null, function () { return ""; });
+            if (!id && TV.vodBudget.wait("https://api.themoviedb.org", playback)) return "";
+            if (!id && TV.stremio.imdbFallback) return TV.stremio.imdbFallback(type, tmdbId, job).then(null, function () { return ""; });
             return id;
         }).then(function (id) {
-            if (id) { imdbs[k] = id; keepSoon(); }
+            if (id && !(job && job.expired)) { imdbs[k] = id; keepSoon(); }
             return id || "";
         });
     }
@@ -317,24 +338,26 @@
        (/indonesia/i…). Cinemeta finds a film by its original name but answers with its English one ("Tumbal Proyek" ->
        "Project Sacrifice"): a hit of another name is taken when Cinemeta's page of it says the same year and country. */
     function foldT(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\uac00-\ud7a3\u0c00-\u0c7f\u0900-\u097f]+/g, ""); }
-    function cinemetaFind(type, names, year, country) {
+    function cinemetaFind(type, names, year, country, job) {
         names = (names || []).filter(function (n, i, l) { return n && l.indexOf(n) === i; });
         var i = 0;
         function yearOf(m) { return parseInt(String(m.releaseInfo || m.year || ""), 10) || 0; }
         function near(m) { var y = yearOf(m); return !year || !y || Math.abs(y - year) <= 1; }
         function checkCountry(list) {
-            if (!country || !list.length) return Promise.resolve("");
+            if ((job && job.expired) || !country || !list.length) return Promise.resolve("");
             var m = list.shift();
             return TV.fetchJSON(CINEMETA + "/meta/" + type + "/" + m.id + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
+                if (job && job.expired) return "";
                 var me = (j && j.meta) || {}, y = yearOf(me) || yearOf(m);
                 cacheMeta(m.id, me.name ? me : m);
                 return country.test(String(me.country || "")) && (!year || !y || Math.abs(y - year) <= 1) ? m.id : checkCountry(list);
             }, function () { return checkCountry(list); });
         }
         function next() {
-            if (i >= names.length) return Promise.resolve("");
+            if ((job && job.expired) || i >= names.length) return Promise.resolve("");
             var name = names[i++], want = foldT(name);
             return TV.fetchJSON(CINEMETA + "/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
+                if (job && job.expired) return "";
                 var metas = ((j && j.metas) || []).filter(function (m) { return /^tt\d+$/.test(m.id || ""); }), exact = "";
                 metas.forEach(function (m) { if (!exact && want && foldT(m.name) === want && near(m)) { exact = m.id; cacheMeta(m.id, m); } });
                 if (exact) return exact;
@@ -355,7 +378,7 @@
     function langsOf(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[4] || ""; }
     /* fork: VOD Diagnostics: the checks kept and under way; clearHas(): all asked again */
     function hasStats() {
-        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning }, now = Date.now();
+        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning, timeouts: hasTimeouts }, now = Date.now();
         Object.keys(has).forEach(function (k) {
             var e = has[k];
             if (now - e[1] > (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO)) return;
@@ -376,10 +399,12 @@
         return !!e[0];
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
-    function checkHas(type, tmdbId, imdbKnown) {
+    function checkHas(type, tmdbId, imdbKnown, job) {
         var a = account();
         if (!a) return Promise.resolve(false);
-        return engine(false).then(function () { return imdbKnown ? imdbKnown : imdbOf(type, tmdbId); }).then(function (imdb) {
+        return engine(false).then(function () { return job.expired ? "" : imdbKnown || imdbOf(type, tmdbId, job); }).then(function (imdb) {
+            if (job.expired) return false;
+            if (!imdb && TV.vodBudget.wait("https://api.themoviedb.org")) return { v: false, failed: true, rateLimited: true };
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
             // fork: when direct addons (e.g. Torrentio) exist, never hit shared rate-limited proxies (AIOStreams / ElfHosted / TorrentsDB) during background VOD probing
@@ -400,30 +425,31 @@
                 return { ok: ok, rl: rl };
             }
             function next() {
-                if (i >= list.length) return Promise.resolve(false);
+                if (job.expired || i >= list.length) return Promise.resolve(false);
                 var ad = list[i++], shared = isSharedProxyAddon(ad);
-                if (addonCooldown[ad.url] > Date.now()) { rateLimited = true; failed = true; return next(); }
-                var req = function () { return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000); };
-                return (shared ? paceShared(ad, req) : req()).then(function (r) {
+                if (TV.vodBudget.wait(ad.url)) { rateLimited = true; failed = true; return next(); }
+                var req = function () { return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000, false, job); };
+                return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
+                    if (job.expired) return false;
                     if (r && r.skipped) { rateLimited = true; failed = true; return next(); }
                     var res = scanStreams(r && r.streams);
                     if (res.rl) {
-                        addonCooldown[ad.url] = Date.now() + COOLDOWN_MS;
+                        if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
                         if (!res.ok) { rateLimited = true; failed = true; }
-                        TV.log("stremio: rate-limited by " + ((ad.m && ad.m.name) || ad.url) + " (pausing background probes 15m)");
+                        TV.log("stremio: provider cooling down");
                     }
                     return res.ok || next();
                 }, function (e) {
-                    if (isRateLimitText(e && e.message)) {
-                        addonCooldown[ad.url] = Date.now() + COOLDOWN_MS;
+                    if (TV.vodBudget.wait(ad.url) || isRateLimitText(e && e.message)) {
+                        if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
                         rateLimited = true;
-                        TV.log("stremio: rate-limited by " + ((ad.m && ad.m.name) || ad.url) + " (pausing background probes 5m)");
+                        TV.log("stremio: provider cooling down");
                     }
                     failed = true; return next();
                 });
             }
             return next().then(function (v) {
-                if (v || !hasNativeDebrid()) return v;
+                if (job.expired || v || !hasNativeDebrid()) return v;
                 var cached = lookupTitle(type, tmdbId, imdb);
                 return auraCall(function (reqId) {
                     global.APLAndroid.scrapeAsync(reqId, type, imdb, cached.title || "", cached.year || 0, type === "series" ? 1 : 0, type === "series" ? 1 : 0);
@@ -432,10 +458,39 @@
                 }, function () { failed = true; return false; });
             }).then(function (v) { return { v: v, failed: failed, rateLimited: rateLimited, best: best, langs: langs.join(",") }; });
         }).then(function (r) {
+            if (job.expired) return false;
             var v = r === false ? false : r.v, isFail = !v && r && r.failed;
             // fork: [1, when, 0, best quality, its streams' languages] / [0, when, 1 failed | 2 no IMDb id | 0]
             has[hasK(type, tmdbId)] = v ? [1, jitterNow(HAS_OK), 0, r.best || "", r.langs || ""] : [0, isFail ? Date.now() : jitterNow(HAS_NO), isFail ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return { v: v, failed: !!isFail, rateLimited: !!(r && r.rateLimited) };
-        }, function () { has[hasK(type, tmdbId)] = [0, Date.now(), 1]; keepSoon(); return { v: false, failed: true, rateLimited: false }; });
+        });
+    }
+    var hasTimeouts = 0;
+    function boundedCheck(j) {
+        var cancel, job = { expired: false };
+        job.stop = new Promise(function (resolve) { cancel = resolve; });
+        return new Promise(function (resolve) {
+            var timer = setTimeout(function () { fail(true); }, 45000);
+            function finish(result) {
+                if (job.expired) return;
+                job.expired = true;
+                clearTimeout(timer);
+                cancel({ skipped: true });
+                resolve(result);
+            }
+            function fail(timeout) {
+                if (job.expired) return;
+                if (timeout) hasTimeouts++;
+                finish({ v: false, failed: true, timedOut: timeout });
+                // A late reply cannot write a cache entry or schedule another provider.
+                if (knownHas(j.type, j.id) !== true) {
+                    has[hasK(j.type, j.id)] = [0, Date.now(), 1];
+                    keepSoon();
+                }
+            }
+            Promise.resolve().then(function () {
+                return checkHas(j.type, j.id, j.imdb, job);
+            }).then(finish, function () { fail(false); });
+        });
     }
     function scheduleRetries() {
         if (hasRunning || hasQueue.length || !retryQueue.length || retryTimer) return;
@@ -465,7 +520,8 @@
         }
         var isMob = !!(document.body && document.body.classList.contains("is-mobile"));
         var pState = (TV.player && TV.player.state) ? TV.player.state() : "";
-        var busy = (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
+        var busy = (TV.player && TV.player.isBuffering && TV.player.isBuffering())
+            || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
             || interactiveStreams > 0
             || (isMob ? (pState === "OPENING" || pState === "BUFFERING") : (pState === "PLAYING" || pState === "OPENING" || pState === "BUFFERING"));
         if (busy) {
@@ -474,18 +530,34 @@
             }
             return;
         }
-        // Mobile: 2 gentle concurrent probes (250ms stagger) while idle; TV: 1 at a time (350ms). Always pauses on detail/buffering.
+        // Mobile uses a persisted rolling allowance in addition to the concurrency limit.
         var maxRun = isMob ? 2 : 1;
         var gap = isMob ? 250 : HAS_GAP;
         if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
+        // Defer before external ID lookup if all eligible providers are cooling down.
+        var head = hasQueue[0], a = account(), eligible = ((a && a.addons) || []).filter(function (ad) {
+            return gives(ad, "stream", head.type, head.imdb || "");
+        });
+        var direct = eligible.filter(function (ad) { return !isSharedProxyAddon(ad); });
+        if (direct.length) eligible = direct;
+        var delay = !head.imdb && !imdbs[head.k] ? TV.vodBudget.wait("https://api.themoviedb.org") : 0;
+        if (eligible.length && !hasNativeDebrid()) {
+            var soonest = Math.min.apply(null, eligible.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
+            delay = Math.max(delay, soonest);
+        }
+        if (!delay && isMob) delay = TV.vodBudget.reserve();
+        if (delay) {
+            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
+            return;
+        }
         var j = hasQueue.shift();
         hasRunning++;
         (function (j) {
-            checkHas(j.type, j.id, j.imdb).then(function (res) {
+            boundedCheck(j).then(function (res) {
                 var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
                 hasRunning--;
                 var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
-                if (failed && !rl && (j.tries || 0) < 2) {
+                if (failed && !res.timedOut && !rl && (j.tries || 0) < 2) {
                     retryQueue.push({ k: j.k, type: j.type, id: j.id, imdb: j.imdb, tries: (j.tries || 0) + 1, cbs: cbs });
                 } else {
                     cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
@@ -581,7 +653,7 @@
         function next() {
             if (i >= list.length) return Promise.resolve(null);
             var a = list[i++];
-            return getJSON(a.url + "/meta/" + type + "/" + pathId(id) + ".json", 20000).then(function (r) {
+            return getJSON(a.url + "/meta/" + type + "/" + pathId(id) + ".json", 20000, true).then(function (r) {
                 if (r && r.meta) { cacheMeta(id, r.meta); return r.meta; }
                 return next();
             }, next);
@@ -590,7 +662,7 @@
     }
     function seriesInfo(src, item) {
         var sid = String(item.seriesId || "");
-        if (/^tmdb:/.test(sid)) return imdbOf("series", sid.slice(5)).then(function (imdb) {
+        if (/^tmdb:/.test(sid)) return imdbOf("series", sid.slice(5), null, true).then(function (imdb) {
             if (!imdb) throw new Error(T("No episodes for this series in your Stremio addons."));
             return seriesInfo(src, { seriesId: imdb, plot: item.plot, id: item.id });
         });
@@ -724,21 +796,23 @@
     function streams(src, type, id, onPart) {
         interactiveStreams++;
         var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id); });
-        var nativeOn = hasNativeDebrid();
+        var nativeOn = hasNativeDebrid(), incomplete = false;
         var got = list.map(function () { return []; });
         if (nativeOn) got.push([]);
         function sortOut(all) {
             var out = [], others = [];
             all.forEach(function (l) { l.forEach(function (x) { x.link = linkOf(src, x.s); if (x.link) out.push(x); else if (x.s.infoHash) { x.why = "torrent"; others.push(x); } else if (x.s.url && /^https?:/i.test(x.s.url)) { x.why = "headers"; others.push(x); } }); });
             out.sort(function (a, b) { return a.order - b.order; });
-            return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
+            return { playable: out, others: others, incomplete: incomplete, any: all.some(function (l) { return l.length; }) };
         }
         var tasks = list.map(function (a, n) {
-            return getJSON(a.url + "/stream/" + type + "/" + pathId(id) + ".json", 25000).then(function (r) {
+            return getJSON(a.url + "/stream/" + type + "/" + pathId(id) + ".json", 25000, true).then(function (r) {
+                if (!r || !Array.isArray(r.streams)) { incomplete = true; return []; }
+                if (r.limited) incomplete = true;
                 got[n] = ((r && r.streams) || []).map(function (s, i) { return { s: s, addon: a.m.name || "", order: n * 1000 + i }; });
                 if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
                 return got[n];
-            }, function (e) { TV.log("stremio streams " + (a.m.name || a.url) + ": " + e.message); return []; });
+            }, function (e) { incomplete = true; TV.log("stremio streams " + (a.m.name || "addon") + ": " + e.message); return []; });
         });
         if (nativeOn) {
             var nativeIdx = list.length;
@@ -749,7 +823,7 @@
                 var cached = lookupTitle(type, "", imdb);
                 var needMeta = !cached.title && /^tt\d+$/.test(imdb);
                 var titleReady = needMeta
-                    ? getJSON(CINEMETA + "/meta/" + type + "/" + pathId(imdb) + ".json", 4000).then(function (j) {
+                    ? getJSON(CINEMETA + "/meta/" + type + "/" + pathId(imdb) + ".json", 4000, true).then(function (j) {
                         var m = j && j.meta;
                         if (m && m.name) { cacheMeta(imdb, m); return metaCache[imdb]; }
                         return cached;
@@ -760,14 +834,18 @@
                         global.APLAndroid.scrapeAsync(reqId, type, imdb, (info && info.title) || "", (info && info.year) || 0, season, ep);
                     }, 25000);
                 }).then(function (arr) {
-                    var items = Array.isArray(arr) ? arr : [];
+                    if (!Array.isArray(arr)) incomplete = true;
+                var items = Array.isArray(arr) ? arr : [];
                     got[nativeIdx] = items.map(function (s, i) { return { s: s, addon: (s && s.addon) || "Aura Scrapers", order: nativeIdx * 1000 + i }; });
                     if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
                     return got[nativeIdx];
-                }, function (e) { TV.log("aura scrape: " + e.message); return []; });
+                }, function (e) { incomplete = true; TV.log("aura scrape: " + e.message); return []; });
             })());
         }
-        return Promise.all(tasks).then(function (all) {
+        return Promise.all(tasks).then(function (all) { return all; }, function (e) {
+            interactiveStreams = Math.max(0, interactiveStreams - 1);
+            throw e;
+        }).then(function (all) {
             interactiveStreams = Math.max(0, interactiveStreams - 1);
             // others: what an addon gives that the screen cannot play by itself (a torrent, a link needing headers)
             // without a streaming server; shown too, so you see what each addon has
@@ -785,7 +863,7 @@
                 TV.log("stremio " + srcLabel + ": " + l.length + " streams, " + ok + " play here" + (tor ? ", " + tor + " torrents" : ""));
             });
             out.sort(function (a, b) { return a.order - b.order; });
-            return { playable: out, others: others, any: all.some(function (l) { return l.length; }) };
+            return { playable: out, others: others, incomplete: incomplete, any: all.some(function (l) { return l.length; }) };
         });
     }
     /* ---------- the streams as versions ----------
@@ -934,7 +1012,7 @@
         if (!u) return Promise.reject(new Error("bad Stremio address"));
         if (!u.src) return Promise.reject(new Error(T("This playlist is no longer there.")));
         // known by its TMDB id only: Stremio's addons want its IMDb id
-        if (/^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
+        if (/^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5), null, true).then(function (imdb) {
             if (!imdb) return { playable: [], others: [], any: false, showKey: "", noServer: !serverOf(u.src) };
             return versions("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb), onPart);
         });
@@ -942,6 +1020,13 @@
         if (c && Date.now() - c.at < 600000) return Promise.resolve(c.r);
         return engine(false).then(function () { return streams(u.src, u.type, u.id, onPart ? function (p) { onPart(finish(p, u.type, u.id, u.src)); } : null); }).then(function (r) {
             finish(r, u.type, u.id, u.src);
+            // Do not misclassify a temporary failure as a definitive negative for this title.
+            if (r.incomplete && !r.playable.length && !r.others.length) {
+                var error = new Error("Stream providers temporarily unavailable. Please try again later.");
+                error.temporary = true;
+                throw error;
+            }
+            if (r.incomplete && !r.playable.length) return r;
             // fork: if a title opened with 0 playable streams, clear any stale "yes" entry in stremioHas so it drops from the VOD rows
             if (!r.playable.length) {
                 var im = String(u.id || "").split(":")[0], ks = keysOfImdb(im), cleared = false;
@@ -1032,7 +1117,7 @@
             });
         }
         var u = parseUrl(url);
-        if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5)).then(function (imdb) {
+        if (u && u.src && /^tmdb:/.test(u.id)) return imdbOf(u.type, u.id.slice(5), null, true).then(function (imdb) {
             if (!imdb) throw new Error(T("Your Stremio addons found nothing that plays on a TV for this title."));
             return resolve("stremio:" + u.src.id + ":" + u.type + ":" + encodeURIComponent(imdb));
         });

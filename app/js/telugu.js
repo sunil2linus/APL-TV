@@ -213,10 +213,10 @@
     /* A title TMDB has no IMDb id for: found by name in Stremio's Cinemeta (English name, then the original one, the
        same year, one off allowed), as your addons find streams by IMDb id only (js/stremio.js imdbOf) */
     var REFS = {};
-    if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
+    if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId, job) {
         var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
         if (!r) return Promise.resolve("");
-        return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, /india/i);
+        return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, /india/i, job);
     };
     var pending = 0;   // titles asked of your addons in the last render (for the empty tab's text)
     function itemsOf(f, first) {

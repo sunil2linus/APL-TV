@@ -127,6 +127,11 @@
                 set: function (x) { return hl._hlist.setScrollPx(x); }
             };
         }
+        var gr = closest(target, ".guide__rows, .guide__ruler");
+        if (gr) {
+            var gRows = matches(gr, ".guide__rows") ? gr : (gr.parentNode && gr.parentNode.querySelector(".guide__rows"));
+            if (gRows && gRows._guideHScroll) return gRows._guideHScroll;
+        }
         var box = closest(target, ".detail__eps, .detail__cast, .detail__seasons, .vod__chips, .lv__chips");
         if (!box) return null;
         var inner = matches(box, ".detail__seasons") ? box : box.querySelector(".detail__epstrip, .detail__caststrip, .vod__chipstrip, .lv__chipstrip");
@@ -800,6 +805,10 @@
             ensureViewFocus();
             var vodGrid = closest(card, ".vod__gridin");
             if (vodGrid) {
+                if (vodGrid._wgridOpen && typeof card._wgridIdx === "number") {
+                    vodGrid._wgridOpen(card._wgridIdx);
+                    return;
+                }
                 if (!vodGrid.querySelector(".is-focused")) sendKey(K.DOWN);
                 if (vodGrid._grid && typeof card._idx === "number") vodGrid._grid.focus(card._idx);
                 else stepGridOrRect(vodGrid, card);
@@ -1097,7 +1106,11 @@
             for (var g = 0; g < grids.length; g++) {
                 if (grids[g]._grid && grids[g]._grid.relayout) grids[g]._grid.relayout();
             }
+            if (TV.views && TV.views.movies && TV.views.movies.onOrient) TV.views.movies.onOrient(isPort);
+            if (TV.views && TV.views.series && TV.views.series.onOrient) TV.views.series.onOrient(isPort);
             if (TV.live && TV.live.syncRect) setTimeout(TV.live.syncRect, 80);
+        } else if (TV.live && TV.live.syncRect) {
+            setTimeout(TV.live.syncRect, 80);
         }
         if (!isPort && drawerOpen) {
             closeDrawer();

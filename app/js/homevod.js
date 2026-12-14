@@ -314,10 +314,10 @@
         it: /italy/i
     };
     if (TV.stremio) {
-        TV.stremio.imdbFallback = function (type, tmdbId) {
+        TV.stremio.imdbFallback = function (type, tmdbId, job) {
             var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
             if (!r) return Promise.resolve("");
-            return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null);
+            return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null, job);
         };
     }
 
@@ -325,9 +325,17 @@
     function day(n) { return new Date(Date.now() - (n || 0) * 864e5).toISOString().slice(0, 10); }
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
 
-    var queue = [], running = 0;
+    var queue = [], running = 0, nextStart = 0, wake = null;
+    function mobile() { return !!(document.body && document.body.classList.contains("is-mobile")); }
+    function later(ms) {
+        if (!wake) wake = setTimeout(function () { wake = null; pump(); }, Math.min(ms, 60000));
+    }
     function pump() {
-        while (running < 4 && queue.length) {
+        while (running < (mobile() ? 2 : 4) && queue.length) {
+            if (document.hidden && TV.isWifi && !TV.isWifi()) { later(3000); return; }
+            var delay = Math.max(TV.vodBudget.wait(API), nextStart - Date.now());
+            if (delay > 0) { later(delay); return; }
+            if (mobile()) nextStart = Date.now() + 250;
             var j = queue.shift();
             running++;
             (function (j) {
@@ -342,8 +350,8 @@
     function tmdb(url) { return new Promise(function (ok, ko) { queue.push({ url: url, ok: ok, ko: ko }); pump(); }); }
 
     function readCache(k) { try { return JSON.parse(global.localStorage.getItem(CACHE + k) || "null"); } catch (e) { return null; } }
-    function writeCache(k, list) {
-        try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now(), list: list })); }
+    function writeCache(k, list, pages) {
+        try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now(), list: list, pages: pages })); }
         catch (e) { TV.log("homevod: cache " + k + ": " + e.message); }
     }
     var TMDB_GENRES = {
@@ -500,8 +508,10 @@
         return API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") +
             "?language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + f.lang + "&" + f.q();
     }
+    // Preserve normal feed depth. Light Mode still starts at page one.
+    function pageCount(f) { return TV.SMALL ? 1 : (f.pages || 2); }
     function fetchFeed(f) {
-        var base = feedUrl(f), pages = [], maxP = TV.SMALL ? 1 : (f.pages || 2);
+        var base = feedUrl(f), pages = [], maxP = pageCount(f);
         for (var p = 1; p <= maxP; p++) pages.push(p);
         return Promise.all(pages.map(function (n) {
             return tmdb(base + "&page=" + n).then(function (j) { return (j && j.results) || []; }, function () { return null; });
@@ -518,11 +528,11 @@
     }
     function fetchMore(keys) {
         if (moreBusy) return moreBusy;
-        if (!key()) return Promise.resolve(false);
+        if (!key() || TV.vodBudget.wait(API)) return Promise.resolve(false);
         return moreBusy = Promise.all(keys.map(function (k) {
             var f = byKey[k];
             if (!f) return false;
-            var n = (morePage[k] || f.pages || 2) + 1;
+            var n = (morePage[k] || pageCount(f)) + 1;
             if (n > 10 || morePage[k] === -1) return false;
             return tmdb(feedUrl(f) + "&page=" + n).then(function (j) {
                 var res = (j && j.results) || [], have = {}, add = 0;
@@ -539,15 +549,16 @@
     }
     function load(f, changed) {
         var c = readCache(f.key);
+        if (c && c.list && !lists[f.key]) morePage[f.key] = c.pages || 1;
         if (c && c.list && !lists[f.key]) lists[f.key] = c.list;
         if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
         loading[f.key] = true;
         fetchFeed(f).then(function (list) {
             loading[f.key] = false;
-            writeCache(f.key, list);
+            writeCache(f.key, list, pageCount(f));
             if (byKey[f.key]) {
                 lists[f.key] = list;
-                delete morePage[f.key];
+                morePage[f.key] = pageCount(f);
                 changed();
             }
         }, function (e) { loading[f.key] = false; TV.log("homevod: " + f.key + ": " + e.message); });
@@ -616,14 +627,14 @@
     }
 
     var pending = 0, feedWave = {};
-    function queueFeedWave(f, first) {
+    function queueFeedWave(f, first, mine) {
         var S2 = TV.stremio;
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
         var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie";
-        var cap = TV.SMALL ? 12 : 24, added = 0;
+        var cap = mobile() && !first ? 4 : (TV.SMALL ? 12 : 24), added = 0;
         for (var i = 0; i < refs.length && added < cap; i++) {
             var r = refs[i];
-            if (!r || !r.id) continue;
+            if (!r || !r.id || (mine && mine[r.id])) continue;
             var l = r.l || f.lang || "", te = l === "te";
             REFS[(type === "series" ? "s" : "m") + r.id] = r;
             if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
@@ -637,14 +648,16 @@
                     if (v) { probed(); if (te0) S2.imdbOf(type, r0.id).then(markTe); }
                     if (feedWave[f0.key] > 0) feedWave[f0.key]--;
                     if (!feedWave[f0.key]) {
-                        setTimeout(function () { queueFeedWave(f0, false); }, 250);
+                        setTimeout(function () {
+                            if (byKey[f0.key] === f0 && lists[f0.key] === refs) queueFeedWave(f0, false, mine);
+                        }, 250);
                     }
                 }, !!first);
             })(r, te, f);
         }
         return added;
     }
-    function itemsOf(f, max, first) {
+    function itemsOf(f, max, first, readOnly) {
         var refs = lists[f.key] || [];
         if (max) refs = refs.slice(0, max);
         if (!refs.length) return Promise.resolve([]);
@@ -677,7 +690,7 @@
                 if (l && l !== "en") SOUND_LANG[x.id] = l;
                 out.push(x);
             });
-            if (hasUnknown) queueFeedWave(f, first);
+            if (hasUnknown && !readOnly) queueFeedWave(f, first, mine);
             return out;
         });
     }
@@ -1025,10 +1038,10 @@
                 loadAll(v.changed);
                 loadRec(v.changed);
             },
-            data: function () {
+            data: function (readOnly) {
                 pending = 0;
                 var cfg = getCfg(), feedsSnap = FEEDS.slice(), rowsSnap = ROWDEFS.slice();
-                var tasks = feedsSnap.map(function (f) { return itemsOf(f, (lists[f.key] || []).length); });
+                var tasks = feedsSnap.map(function (f) { return itemsOf(f, (lists[f.key] || []).length, false, !!readOnly); });
                 var recPromise = cfg.showRecommended ? recItems() : Promise.resolve([]);
                 return Promise.all(tasks.concat([recPromise])).then(function (l) {
                     var by = {}, rec = l[feedsSnap.length] || [];

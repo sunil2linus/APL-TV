@@ -560,7 +560,12 @@
                 var it = grid.current();
                 if (it) TV.titleMenu(it, function () { load(catId, true); grid.refreshCard(grid.index); grid.draw(); });
             },
-            invalidate: function () { dirty = true; if (visible) render(true); }
+            invalidate: function () { dirty = true; if (visible) render(true); },
+            onOrient: function (port) {
+                if (!visible) return;
+                if (port && !subOpen && grid && grid.items && grid.items.length) setSub(true);
+                else if (grid) grid.relayout();
+            }
         };
         D.onChange(function (w) {
             if (w === "catalog" || w === "hidden") view.invalidate();

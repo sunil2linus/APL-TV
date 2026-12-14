@@ -387,9 +387,9 @@ body.is-touch .mlive__cats {
 .tvlive { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; }
 body.is-portrait .tvlive { display: none !important; }
 body.is-mobile-land .mlive { display: none !important; }
-body.is-mobile-land .tvlive__cats { left: 20px; top: 88px; bottom: 16px; width: 24%; padding: 8px; }
-body.is-mobile-land .tvlive__chans { left: calc(24% + 32px); top: 88px; bottom: 16px; width: 31%; padding: 8px; }
-body.is-mobile-land .tvlive__right { left: calc(55% + 44px); top: 88px; right: 20px; bottom: 16px; gap: 12px; }
+body.is-mobile-land .tvlive__cats { left: 20px; top: 106px; bottom: 16px; width: 24%; padding: 8px; }
+body.is-mobile-land .tvlive__chans { left: calc(24% + 32px); top: 106px; bottom: 16px; width: 31%; padding: 8px; }
+body.is-mobile-land .tvlive__right { left: calc(55% + 44px); top: 106px; right: 20px; bottom: 16px; gap: 12px; }
 body.is-mobile-land .tvlive__video { width: 100%; height: auto; aspect-ratio: 16 / 9; }
 body.is-mobile-land .tvlive__epg { padding: 14px 18px; }
 body.is-mobile-land .tvlive__cat { height: 58px; font-size: 21px; padding: 0 14px; }
@@ -932,8 +932,12 @@ body.is-portrait .vod__grid { left: 24px; right: 24px; top: 172px; bottom: 0; }
 body.is-portrait .vod__gridin { left: 0 !important; top: 14px; width: 100%; grid-template-columns: repeat(3, 1fr); column-gap: 16px; row-gap: 22px; }
 body.is-portrait .vod__gridin .card--poster, body.is-portrait .vod__gridin .card--poster .card__art { width: 212px; }
 body.is-portrait .vod__gridin .card--poster .card__art { height: 318px; }
-body.is-portrait .wgrid__info { left: 24px !important; right: 24px !important; top: 82px !important; width: auto !important; height: 210px !important; }
-body.is-portrait .wgrid .vod__grid { top: 300px !important; }
+body.is-portrait .wgrid__head { left: 24px !important; right: 24px !important; top: 102px !important; font-size: 26px !important; }
+body.is-portrait .wgrid__pills { left: 24px !important; right: 24px !important; top: 146px !important; display: flex; flex-wrap: wrap; gap: 8px; }
+body.is-portrait .wgrid__info { left: 24px !important; right: 24px !important; top: 210px !important; width: auto !important; height: 156px !important; }
+body.is-portrait .wgrid .vod__grid { top: 374px !important; }
+body.is-mobile .wdiag { width: 100% !important; height: 100% !important; padding: 108px 36px 40px !important; }
+body.is-portrait .wdiag { padding: 112px 24px 32px !important; }
 body.is-portrait .lv__hero { left: 24px; right: 24px; width: auto; top: 108px; }
 body.is-portrait .lv__desc { width: 100%; font-size: 22px; }
 body.is-portrait .lv__chipstrip, body.is-portrait .lv__cardin, body.is-portrait .lv__next { left: 24px; right: 24px; }
@@ -1254,6 +1258,8 @@ body.is-mobile-land .menu__panel, body.is-mobile-land .alert__box { max-height: 
 .no-gap body.is-portrait .mdrawer > * + * { margin-top: 8px; }
 .no-gap body.is-portrait .mdrawer__item > * + * { margin-left: 18px; }
 .no-gap body.is-portrait .mdrawer__item > .dot { margin-left: calc(14px + 18px); }
+.no-gap body.is-portrait .wgrid__pills > * + * { margin-left: 8px; }
+.no-gap body.is-portrait .wgrid__pills > .dot { margin-left: calc(14px + 8px); }
 .no-gap .vlc__hud > * + * { margin-left: 18px; }
 .no-gap .vlc__hud > .dot { margin-left: calc(14px + 18px); }
 .no-gap .sfav__count, .no-gap .pv__end, .no-gap .osd__liveicons { margin-left: auto !important; }

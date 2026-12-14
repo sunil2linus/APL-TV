@@ -143,6 +143,23 @@
                 return y;
             }
         };
+        var minT0 = startOfWindow(Date.now() - 24 * 3600000), maxT0 = startOfWindow(Date.now() + 72 * 3600000);
+        rowsEl._guideHScroll = {
+            el: rowsEl,
+            get: function () { return (t0 - minT0) / 60000 * PX_MIN; },
+            set: function (px) {
+                var maxPx = (maxT0 - minT0) / 60000 * PX_MIN;
+                px = TV.clamp(px, 0, maxPx);
+                var nextT0 = minT0 + Math.round(px / PX_MIN) * 60000;
+                if (Math.abs(nextT0 - t0) >= 5 * 60000) {
+                    t0 = nextT0;
+                    focusTime = TV.clamp(focusTime, t0, t0 + SPAN_MIN * 60000);
+                    drawRuler();
+                    drawRows(true);
+                }
+                return px;
+            }
+        };
         TV.epg.ensure(chans.slice(first, last));
         markFocus();
     }

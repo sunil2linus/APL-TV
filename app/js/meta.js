@@ -23,18 +23,29 @@
         k = String(k || "").trim();
         return k.length > 40 && k.indexOf(".") > 0;
     }
-    function tmdbReq(url, k, timeout) {
+    function tmdbReq(url, k, timeout, playback) {
         k = String(k || "").trim();
         var opts = { timeout: timeout || 15000, noProxy: true };
+        if (TV.vodBudget.wait(url, playback)) {
+            var blocked = new Error("TMDB cooling down");
+            blocked.status = 429;
+            return Promise.reject(blocked);
+        }
         if (isBearer(k)) {
             opts.headers = { Authorization: "Bearer " + k, Accept: "application/json" };
-            return TV.fetchJSON(url, opts);
+            return request(url);
         }
-        return TV.fetchJSON(url + (url.indexOf("?") < 0 ? "?" : "&") + "api_key=" + encodeURIComponent(k), opts);
+        return request(url + (url.indexOf("?") < 0 ? "?" : "&") + "api_key=" + encodeURIComponent(k));
+        function request(u) {
+            return TV.fetchJSON(u, opts).catch(function (err) {
+                TV.vodBudget.note(u, err, playback);
+                throw err;
+            });
+        }
     }
-    function tmdb(path, params) {
+    function tmdb(path, params, playback) {
         var u = API + path + (params ? (path.indexOf("?") < 0 ? "?" : "&") + params : "");
-        return tmdbReq(u, KEY, 15000);
+        return tmdbReq(u, KEY, 15000, playback);
     }
     function img(p, size) { return p ? IMG + (size || "w780") + p : ""; }
     /* TMDB's search, in your language: movies and series (t: title, o: original title, y: year), the best known first */
@@ -48,9 +59,9 @@
         }, function () { return []; });
     }
     /* A title's IMDb id alone (a small request: Stremio's addons want it, js/stremio.js keeps it) */
-    function imdbIdOf(kind, id) {
+    function imdbIdOf(kind, id, playback) {
         if (!KEY || !id) return Promise.resolve("");
-        return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids").then(function (j) { return (j && j.imdb_id) || ""; }, function () { return ""; });
+        return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids", "", playback).then(function (j) { return (j && j.imdb_id) || ""; }, function () { return ""; });
     }
 
     /* Infer expected original language from the IPTV title (e.g. "Bigg Boss (Telugu)") and its IPTV category/channel
@@ -777,5 +788,5 @@
         if (!k) return Promise.resolve(false);
         return tmdbReq(API + "/configuration", k, 12000).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
+    TV.meta = { key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
 })(window);

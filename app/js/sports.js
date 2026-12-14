@@ -2957,13 +2957,37 @@
             var ours = cal.mine[dayKey(t)] || [], comps = cal.marks[espnDay(t + 14 * 3600000)] || [], marks = "";
             comps.slice(0, 3).forEach(function (k) { marks += logos[k] ? "<i style='background-image:" + esc(crestBg(logos[k], 40)) + "'></i>" : "<b></b>"; });
             if (comps.length > 3) marks += "<em>+" + (comps.length - 3) + "</em>";
-            h += "<div data-k='" + dayKey(t) + "' class='scal__day" + (d.getMonth() !== first.getMonth() ? " is-out" : "") + (t === today0 ? " is-today" : "") + (t === shownT ? " is-shown" : "") +
+            h += "<div data-k='" + dayKey(t) + "' data-t='" + t + "' class='scal__day" + (d.getMonth() !== first.getMonth() ? " is-out" : "") + (t === today0 ? " is-today" : "") + (t === shownT ? " is-shown" : "") +
                  (t === cal.at ? " is-focused" : "") + (ours.length ? " is-ours" : "") + "'><span class='scal__n'>" + d.getDate() + "</span>" +
                  (ours.length ? "<span class='scal__star'>" + TV.icon("star", 22) + "</span>" : "") + "<span class='scal__marks'>" + marks + "</span></div>";
         }
         h += "</div>";
         h += "<div class='scal__info'>" + calInfo() + "</div>";
         cal.el.innerHTML = "<div class='scal__in" + (dir ? " is-" + dir : "") + "'>" + h + "</div>";
+        var dayEls = cal.el.querySelectorAll(".scal__day");
+        for (var di = 0; di < dayEls.length; di++) {
+            (function (cell) {
+                cell.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    var ts = parseInt(cell.getAttribute("data-t"), 10);
+                    if (!ts || isNaN(ts)) return;
+                    if (ts < dayStart(-90) || ts > dayStart(366)) { TV.sound.edge(); return; }
+                    if (cal.at === ts) { TV.sound.select(); closeCal(true); return; }
+                    var was = new Date(cal.at), next = new Date(ts);
+                    cal.at = ts;
+                    TV.sound.tick();
+                    if (was.getMonth() === next.getMonth() && was.getFullYear() === next.getFullYear()) {
+                        var old = cal.el.querySelector(".scal__day.is-focused");
+                        if (old) old.classList.remove("is-focused");
+                        cell.classList.add("is-focused");
+                        var info = cal.el.querySelector(".scal__info");
+                        if (info) info.innerHTML = calInfo();
+                    } else {
+                        drawCal(ts > was.getTime() ? "next" : "prev");
+                    }
+                });
+            })(dayEls[di]);
+        }
     }
     // the day focused, said in words
     function calInfo() {

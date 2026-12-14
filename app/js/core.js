@@ -329,6 +329,79 @@
             .replace(/\/\/[^\/\s"@]+:[^\/\s"@]+@/g, "//***@");
     };
 
+    /* VOD budget begin */
+    // Coalesce work without moving the first deadline on every new result.
+    TV.vodTimer = function (fn, delay) {
+        var timer = null;
+        return function () {
+            if (timer !== null) return;
+            timer = setTimeout(function () { timer = null; fn(); }, delay);
+        };
+    };
+    TV.vodBudget = (function () {
+        // Store only hostname and expiry. Addon path, query and userinfo can contain secrets.
+        var holds = TV.load("vodHostHolds", {}) || {};
+        var hard = TV.load("vodRetryAfter", {}) || {};
+        var starts = TV.load("vodProbeStarts", []), credits = 0, validUntil = 0;
+        // Snapshots include unused credits. On a restart charge those at launch, conservatively.
+        var boot = Date.now();
+        starts = Array.isArray(starts) ? starts.map(function (t) { return Math.min(+t, boot); }) : [];
+        function host(url) {
+            try { return new URL(url).hostname.toLowerCase().replace(/\.$/, ""); }
+            catch (e) {
+                // Some TV engines have no constructible URL. Accept HTTP(S) authorities only.
+                var m = /^https?:\/\/(?:[^\/?#]*@)?(\[[a-f0-9:.]+\]|[a-z0-9._-]+)(?::\d+)?(?:[\/?#]|$)/i.exec(String(url));
+                return m ? m[1].toLowerCase().replace(/\.$/, "") : "";
+            }
+        }
+        function wait(url, playback) {
+            var k = "h:" + host(url);
+            return Math.max(0, Math.max(hard[k] || 0, playback === true ? 0 : holds[k] || 0) - Date.now());
+        }
+        function note(url, r, playback) {
+            var name = host(url), now = Date.now(), after = String((r && r.retryAfter) || "").trim();
+            if (!name || !r || (r.status !== 429 && r.status !== 503)) return;
+            var until = /^\d+$/.test(after) ? now + Number(after) * 1000 : Date.parse(after);
+            var k = "h:" + name, minimum = r.status === 503 && !after ? 60000 : 900000;
+            Object.keys(holds).forEach(function (h) { if (holds[h] <= now) delete holds[h]; });
+            Object.keys(hard).forEach(function (h) { if (hard[h] <= now) delete hard[h]; });
+            // Honour an origin's explicit delay on every path. Damp repeated taps after a live rejection.
+            if (isFinite(until) && until > now) hard[k] = Math.max(hard[k] || 0, until);
+            else if (playback === true) hard[k] = Math.max(hard[k] || 0, now + 30000);
+            if (hard[k]) TV.save("vodRetryAfter", hard);
+            holds[k] = Math.max(holds[k] || 0, now + minimum, hard[k] || 0);
+            TV.save("vodHostHolds", holds);
+        }
+        function reserve() {
+            var now = Date.now();
+            starts = starts.filter(function (t) { return t <= now && t > now - 30000; });
+            var n = starts.length, delay = Math.max(0, n ? starts[n - 1] + 750 - now : 0, n >= 12 ? starts[0] + 30000 - now : 0);
+            if (!delay) {
+                // Reserve up to four starts ahead in one write. A crash cannot refill the window.
+                if (!credits || now >= validUntil) {
+                    credits = Math.min(4, 12 - n);
+                    validUntil = now + 3000;
+                    var snapshot = starts.slice();
+                    for (var i = 0; i < credits; i++) snapshot.push(validUntil);
+                    TV.save("vodProbeStarts", snapshot);
+                }
+                credits--;
+                starts.push(now);
+            }
+            return delay;
+        }
+        function activeHolds() {
+            var now = Date.now(), out = [];
+            Object.keys(holds).forEach(function (k) {
+                var rem = Math.max(holds[k] || 0, hard[k] || 0) - now;
+                if (rem > 0) out.push({ host: k.replace(/^h:/, ""), ms: rem });
+            });
+            return out;
+        }
+        return { wait: wait, note: note, reserve: reserve, activeHolds: activeHolds };
+    })();
+    /* VOD budget end */
+
     /* ---------- HTTP ----------
        Direct first. If the screen refuses to read the answer (status 0: no CORS headers on the provider,
        or a compressed file the page cannot open), the helper service fetches it (helper.js). */
@@ -344,7 +417,11 @@
                 x.onreadystatechange = function () {
                     if (x.readyState !== 4 || done) return;
                     done = true; clearTimeout(timer);
-                    resolve({ status: x.status, text: opts.type ? null : x.responseText, body: opts.type ? x.response : null, url: x.responseURL || url });
+                    var after = "";
+                    if (x.status === 429 || x.status === 503) {
+                        try { after = x.getResponseHeader("Retry-After") || ""; } catch (ignored) {}
+                    }
+                    resolve({ status: x.status, retryAfter: after, text: opts.type ? null : x.responseText, body: opts.type ? x.response : null, url: x.responseURL || url });
                 };
                 if (opts.onprogress) x.onprogress = opts.onprogress;
                 x.send(opts.body || null);
@@ -437,7 +514,9 @@
                 TV.log("refused by the server (" + r.status + "): asked again through the helper");
                 return askAgain(url, opts, r.status, r.text);
             }
-            throw refusedError(r.status, r.text, opts.provider);
+            var err = refusedError(r.status, r.text, opts.provider);
+            err.retryAfter = r.retryAfter;
+            throw err;
         }, function (e) {
             if (proxy && e.message !== "timeout") return viaHelper(url, opts);
             throw e;

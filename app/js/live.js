@@ -1024,7 +1024,7 @@
             document.body.classList.remove("in-live");
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playing = null; }
         },
-        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current(), !isMobileUi()); },
+        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current(), !(document.body && document.body.classList.contains("is-mobile"))); },
         blur: function () { cards.setActive(false); if (catVList) catVList.setActive(false); if (chanVList) chanVList.setActive(false); paintChips(); },
         key: function (code) {
             var K = TV.KEY, d = TV.digit(code);
@@ -1310,6 +1310,7 @@
             paintChips();
         },
         categories: categories,
+        currentCatName: function () { return (cats[catIndex] && cats[catIndex].name) || ""; },
         syncRect: syncMobileVideoRect,
         refreshMobile: syncMobileRowsInPlace
     };

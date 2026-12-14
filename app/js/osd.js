@@ -83,6 +83,7 @@
     function openOsd(m) {
         if (!root) build();
         mode = m; open = true;
+        listCatName = "";
         zone = m === "live" ? "live" : "track"; iconIndex = 0; tabIndex = 0;
         streamQ = null; qFor = null; qAsked = false;
         closePop(true);
@@ -877,8 +878,9 @@
     }
     function openList(catObj) {
         listMode = "chans";
+        var curName = !catObj && !listCatName && TV.live && TV.live.currentCatName ? TV.live.currentCatName() : "";
         var cat = catObj || D.catOf(ctx[0] || ch);
-        var title = (catObj && catObj.name) || listCatName || (cat && cat.name) || T("Channels");
+        var title = (catObj && catObj.name) || listCatName || curName || (cat && cat.name) || T("Channels");
         var head = list.firstChild;
         head.innerHTML = "";
         var backBtn = el("div", "osd__catbtn", "‹ " + esc(T("Categories")));

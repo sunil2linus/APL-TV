@@ -547,6 +547,10 @@
             it._sPending = false;
             TV.log("stremio versions: " + e.message);
             it._streams = []; it._others = [];
+            if (e.temporary) {
+                it._sUrl = ""; it._sPromise = null; it._streams = null;
+                if (my === token) TV.toast(e.message);
+            }
             if (my === token) drawSoon();
         });
     }

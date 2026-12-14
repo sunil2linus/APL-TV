@@ -1130,30 +1130,34 @@
         }, function () {});
     }
     function takeDebridKeys(rdKey, tbKey) {
-        if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.setDebridKeys) return Promise.resolve();
+        if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.setDebridKeys) return Promise.resolve(false);
         var call = TV.stremio && TV.stremio.auraCall;
         function verifyAndSave(service, name, raw) {
             var v = String(raw || "").replace(/\s+/g, "");
-            if (!v) return Promise.resolve();
+            if (!v) return Promise.resolve(false);
             if (!call || !global.APLAndroid.testDebridAsync) {
                 global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
                 if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                 TV.toast(name + " key saved");
-                return Promise.resolve();
+                return Promise.resolve(true);
             }
             TV.toast("Checking " + name + " key…");
             return call(function (reqId) {
                 global.APLAndroid.testDebridAsync(reqId, service, v);
             }, 15000).then(function (res) {
-                if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return; }
+                if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return false; }
                 global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
                 if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                 TV.toast(name + " key saved");
+                return true;
             }, function () {
                 TV.toast("Could not verify " + name + " key.");
+                return false;
             });
         }
-        return Promise.all([verifyAndSave("rd", "Real-Debrid", rdKey), verifyAndSave("tb", "TorBox", tbKey)]);
+        return Promise.all([verifyAndSave("rd", "Real-Debrid", rdKey), verifyAndSave("tb", "TorBox", tbKey)]).then(function (rs) {
+            return !!(rs && (rs[0] || rs[1]));
+        });
     }
     var phoneGen = 0;
     function drawPhone(addonFor, keyMode) {
@@ -1191,7 +1195,7 @@
                     var rd = global.prompt ? global.prompt("Paste Real-Debrid API Key (leave blank to skip):", "") : "";
                     var tb = global.prompt ? global.prompt("Paste TorBox API Key (leave blank to skip):", "") : "";
                     if ((rd && rd.trim()) || (tb && tb.trim())) {
-                        takeDebridKeys(rd, tb).then(function () { stopPhone(); pop(); });
+                        takeDebridKeys(rd, tb).then(function (ok) { if (ok) { stopPhone(); pop(); } });
                     }
                 }
             });

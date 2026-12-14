@@ -176,10 +176,10 @@
        Your addons find streams by IMDb id: the title is looked up by name in Stremio's Cinemeta (its English name,
        then its original one), the same year (one off allowed) */
     var COUNTRY = { ko: /korea/i, id: /indonesia/i, th: /thailand/i, ja: /japan/i, en: /\b(united states|usa|united kingdom|uk|canada|australia|ireland|new zealand)\b/i };
-    if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId) {
+    if (TV.stremio) TV.stremio.imdbFallback = function (type, tmdbId, job) {
         var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
         if (!r) return Promise.resolve("");
-        return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null);
+        return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null, job);
     };
 
     /* ---------- TMDB, four questions at a time ---------- */
