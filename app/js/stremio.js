@@ -366,6 +366,24 @@
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
         return /elfhosted\.com|aiostreams|torrentsdb|mediafusion|comet|stremthru|jackettio/i.test(u + " " + n);
     }
+    // Utility / non-video / adult-anime addons that declare the "stream" resource but never provide general movie/series streams
+    function isNonVideoAddon(ad) {
+        var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
+        return /\b(local files|imdb ratings?|ratings?|watch ?next|trakt|rpdb|mdblist|letterboxd|simkl|opensubtitles|subdl|subsource|hanime)\b|watch-next\./i.test(u + " " + n);
+    }
+    // Primary debrid/torrent stream addons: when present, focus background probing on these so niche/auxiliary addons don't burn the request budget
+    function isPrimaryStreamAddon(ad) {
+        var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
+        return /\b(torrentio|torbox|debridio|knightcrawler|sootio|orion|easynews)\b/i.test(u + " " + n);
+    }
+    function probeAddonsOf(rawList) {
+        var video = (rawList || []).filter(function (x) { return !isNonVideoAddon(x); });
+        if (!video.length) video = rawList || [];
+        var direct = video.filter(function (x) { return !isSharedProxyAddon(x); });
+        var pool = direct.length ? direct : video;
+        var primary = pool.filter(isPrimaryStreamAddon);
+        return primary.length ? primary : pool;
+    }
     function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
     function paceShared(ad, fn, job) {
         var run = sharedChain.then(function () {
@@ -481,8 +499,7 @@
     function hasStats() {
         var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning, timeouts: hasTimeouts, addons: [], down: [] }, now = Date.now();
         var a = account(), rawA = ((a && a.addons) || []).filter(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); });
-        var directA = rawA.filter(function (ad) { return !isSharedProxyAddon(ad); });
-        var probeA = directA.length ? directA : rawA;
+        var probeA = probeAddonsOf(rawA);
         probeA.forEach(function (ad) {
             var nm = (ad.m && ad.m.name) || ad.url;
             if (addonIsDown(ad.url)) o.down.push(nm);
@@ -542,9 +559,8 @@
             if (!imdb && TV.vodBudget.wait("https://api.themoviedb.org")) return { v: false, failed: true, rateLimited: true };
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
-            // fork: when direct addons (e.g. Torrentio) exist, never hit shared rate-limited proxies (AIOStreams / ElfHosted / TorrentsDB) during background VOD probing
-            var direct = rawList.filter(function (x) { return !isSharedProxyAddon(x); });
-            var baseList = direct.length ? direct : rawList;
+            // fork: exclude non-video utility addons (Local Files, IMDb Ratings, Watch Next…) and focus background probing on primary direct addons (e.g. Torrentio) when present
+            var baseList = probeAddonsOf(rawList);
             var liveList = baseList.filter(function (x) { return !addonIsDown(x.url); });
             var list = liveList.length ? liveList : baseList, i = 0;
             var failed = false, answered = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: a "no" kept 10 minutes only
@@ -701,8 +717,9 @@
         // Mobile uses a persisted rolling allowance in addition to the concurrency limit.
         // If only shared-proxy addons exist (serialized by SHARED_GAP), keep maxRun=1 so a second job doesn't starve behind sharedChain and trip the 45s watchdog.
         var acc0 = account(), allA0 = (acc0 && acc0.addons) || [];
-        var hasDirectA0 = allA0.some(function (ad) { return !isSharedProxyAddon(ad) && (gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", "")); });
-        var hasAnyStreamA0 = allA0.some(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); });
+        var probeA0 = probeAddonsOf(allA0.filter(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); }));
+        var hasDirectA0 = probeA0.some(function (ad) { return !isSharedProxyAddon(ad); });
+        var hasAnyStreamA0 = probeA0.length > 0;
         var maxRun = (isMob && (!hasAnyStreamA0 || hasDirectA0)) ? 2 : 1;
         var gap = isMob ? 250 : HAS_GAP;
         if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
@@ -710,9 +727,7 @@
         var a = account(), allAddons = (a && a.addons) || [];
         var pickIdx = -1, minDelay = Infinity;
         function jobDelayOf(item) {
-            var eligible = allAddons.filter(function (ad) { return gives(ad, "stream", item.type, item.imdb || ""); });
-            var direct = eligible.filter(function (ad) { return !isSharedProxyAddon(ad); });
-            if (direct.length) eligible = direct;
+            var eligible = probeAddonsOf(allAddons.filter(function (ad) { return gives(ad, "stream", item.type, item.imdb || ""); }));
             var d = !item.imdb && !imdbs[item.k] ? TV.vodBudget.wait("https://api.themoviedb.org") : 0;
             if (eligible.length) {
                 var soonest = Math.min.apply(null, eligible.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
