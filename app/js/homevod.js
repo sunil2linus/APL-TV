@@ -629,6 +629,8 @@
             if (k !== "recm" && k !== "recs" && !byKey[k]) delete lists[k];
         });
         Object.keys(morePage).forEach(function (k) { if (!byKey[k]) delete morePage[k]; });
+        feedWave = {};
+        feedGen++;
     }
 
     function feedUrl(f) {
@@ -744,6 +746,7 @@
     function loadAll(changed) { FEEDS.forEach(function (f) { load(f, changed); }); }
     function refresh(changed) {
         feedWave = {};
+        feedGen++;
         donePages = {};
         failedPages = {};
         totalPagesOf = {};
@@ -808,11 +811,11 @@
         return null;
     }
 
-    var pending = 0, feedWave = {};
+    var pending = 0, feedWave = {}, feedGen = 0;
     function queueFeedWave(f, first, mine) {
         var S2 = TV.stremio;
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
-        var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie";
+        var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie", myGen = feedGen;
         var cap = mobile() && !first ? 4 : (TV.SMALL ? 12 : 24), added = 0;
         for (var i = 0; i < refs.length && added < cap; i++) {
             var r = refs[i];
@@ -825,17 +828,18 @@
             added++;
             pending++;
             feedWave[f.key] = (feedWave[f.key] || 0) + 1;
-            (function (r0, te0, f0) {
+            (function (r0, te0, f0, g0) {
                 S2.wantHas(type, r0.id, function (v) {
                     if (v) { probed(); if (te0) S2.imdbOf(type, r0.id).then(markTe); }
+                    if (g0 !== feedGen) return;
                     if (feedWave[f0.key] > 0) feedWave[f0.key]--;
                     if (!feedWave[f0.key]) {
                         setTimeout(function () {
-                            if (byKey[f0.key] === f0 && lists[f0.key] === refs) queueFeedWave(f0, false, mine);
+                            if (g0 === feedGen && byKey[f0.key] === f0 && lists[f0.key] && lists[f0.key].length) queueFeedWave(f0, false, mine);
                         }, 250);
                     }
                 }, !!first);
-            })(r, te, f);
+            })(r, te, f, myGen);
         }
         return added;
     }
