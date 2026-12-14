@@ -756,7 +756,7 @@
                 if (fbUrl && fbUrl !== prev.streamUrl) alts.push({ url: fbUrl, label: "Fallback" });
                 var moreAlts = buildMovieAlts(it, fbUrl) || [];
                 moreAlts.forEach(function (a) { if (a.url !== prev.streamUrl && a.url !== fbUrl) alts.push(a); });
-                TV.osd.vod({ url: prev.streamUrl, item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start,
+                TV.osd.vod({ url: prev.streamUrl, streamText: prev.streamText || "", item: it, title: title, sub: it.year ? String(it.year) : "", resumeKey: it.id, start: start,
                              alts: alts.length ? alts : null,
                              onAlt: alts.length ? function () { TV.toast("Saved link unavailable · finding next…"); } : null,
                              onClose: function () { if (isOpen) draw(); } });

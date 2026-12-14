@@ -1323,7 +1323,14 @@
     function vodPlay(o) {
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
         clearBufPill();
-        if (TV.stremio && !/^(stremio:|debrid:\/\/)/i.test(String(o.url || ""))) TV.stremio._lastStreamText = "";
+        if (TV.stremio) {
+            if (o.streamText) {
+                if (TV.stremio.noteStreamMeta) TV.stremio.noteStreamMeta(o.url, o.streamText);
+                TV.stremio._lastStreamText = o.streamText;
+            } else if (!/^(stremio:|debrid:\/\/)/i.test(String(o.url || ""))) {
+                TV.stremio._lastStreamText = "";
+            }
+        }
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
@@ -1545,7 +1552,11 @@
         var rec = done
             ? { pos: dur, dur: dur, item: base.item, ep: base.ep, done: true }
             : { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "" };
-        if (safeStream && !done) rec.streamUrl = safeStream;
+        if (safeStream && !done) {
+            rec.streamUrl = safeStream;
+            var sTxt = (TV.stremio && TV.stremio._lastStreamText) || vod.streamText || "";
+            if (sTxt) rec.streamText = String(sTxt).slice(0, 220);
+        }
         D.setResume(vod.resumeKey, rec);
         if (vod.ep) {
             if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
