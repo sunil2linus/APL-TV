@@ -75,6 +75,10 @@
             var dst = { rd: false, tb: false, scrapers: false };
             try { dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst; } catch (e) {}
             rows.push({ section: "Debrid & Built-in Scrapers" });
+            if (dst.scrapers && !global.APLAndroid.scrapeWithStatusAsync) {
+                rows.push({ label: "Android APK update needed",
+                    desc: "Install the latest Aura TV APK to get native scraper cooldown reporting." });
+            }
             function debridRow(label, service, connected, desc) {
                 return {
                     label: label,

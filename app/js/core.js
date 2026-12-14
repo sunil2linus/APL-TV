@@ -372,11 +372,15 @@
             holds[k] = Math.max(holds[k] || 0, now + minimum, hard[k] || 0);
             TV.save("vodHostHolds", holds);
         }
-        function reserve() {
+        function delay() {
             var now = Date.now();
             starts = starts.filter(function (t) { return t <= now && t > now - 30000; });
-            var n = starts.length, delay = Math.max(0, n ? starts[n - 1] + 750 - now : 0, n >= 12 ? starts[0] + 30000 - now : 0);
-            if (!delay) {
+            var n = starts.length;
+            return Math.max(0, n ? starts[n - 1] + 750 - now : 0, n >= 12 ? starts[0] + 30000 - now : 0);
+        }
+        function reserve() {
+            var waitMs = delay(), now = Date.now(), n = starts.length;
+            if (!waitMs) {
                 // Reserve up to four starts ahead in one write. A crash cannot refill the window.
                 if (!credits || now >= validUntil) {
                     credits = Math.min(4, 12 - n);
@@ -388,7 +392,7 @@
                 credits--;
                 starts.push(now);
             }
-            return delay;
+            return waitMs;
         }
         function activeHolds() {
             var now = Date.now(), out = [];
@@ -398,7 +402,7 @@
             });
             return out;
         }
-        return { wait: wait, note: note, reserve: reserve, activeHolds: activeHolds };
+        return { wait: wait, note: note, reserve: reserve, delay: delay, activeHolds: activeHolds };
     })();
     /* VOD budget end */
 

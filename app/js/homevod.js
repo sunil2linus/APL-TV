@@ -467,7 +467,7 @@
 
     var FEEDS = [], ROWDEFS = [], byKey = {};
     var lists = {}, loading = {}, morePage = {}, moreBusy = null, view = null, probed = function () {};
-    var inFlightPage = {}, donePages = {}, failedPages = {}, totalPagesOf = {};
+    var inFlightPage = {}, donePages = {}, failedPages = {}, totalPagesOf = {}, replacePageOne = {};
 
     function rebuildFeeds() {
         var cfg = getCfg();
@@ -666,11 +666,17 @@
             donePages[f.key] = donePages[f.key] || {};
             donePages[f.key][n] = 1;
             if (failedPages[f.key]) delete failedPages[f.key][n];
+            // Keep the expired snapshot until fresh page one answers, then start a new catalog.
+            var replacing = n === 1 && replacePageOne[f.key];
+            if (replacing) {
+                delete lists[f.key];
+                delete replacePageOne[f.key];
+            }
             var added = appendFeedItems(f.key, j.results);
             var contig = contiguousDone(f.key);
             morePage[f.key] = (totalPagesOf[f.key] && contig >= totalPagesOf[f.key]) ? -1 : contig;
             writeCache(f.key, lists[f.key] || [], contig);
-            return { ok: true, added: added, total: j.total_pages || 0 };
+            return { ok: true, added: added, replacing: !!replacing, total: j.total_pages || 0 };
         }, function (err) {
             delete inFlightPage[pk];
             failedPages[f.key] = failedPages[f.key] || {};
@@ -700,7 +706,7 @@
             if (!f) return false;
             var n = nextMissingPage(k);
             if (!n) return false;
-            return fetchFeedPage(f, n).then(function (r) { return !!(r && r.added > 0); }, function () { return false; });
+            return fetchFeedPage(f, n).then(function (r) { return !!(r && (r.added > 0 || r.replacing)); }, function () { return false; });
         })).then(function (r) { moreBusy = null; return r.some(function (x) { return x; }); });
     }
     function load(f, changed) {
@@ -714,6 +720,7 @@
         }
         if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
         loading[f.key] = true;
+        replacePageOne[f.key] = true;
         donePages[f.key] = {};
         failedPages[f.key] = {};
         var maxP = pageCount(f);

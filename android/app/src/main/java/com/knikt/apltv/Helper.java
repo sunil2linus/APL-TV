@@ -755,7 +755,7 @@ final class Helper {
             String html = new String(readAll(in), StandardCharsets.UTF_8);
             return token != null ? html.replace("\"__APLTV_TOKEN__\"", JSONObject.quote(token)) : html;
         } catch (IOException e) {
-            return "<!doctype html><meta charset=utf-8><p>APL TV</p>";
+            return "<!doctype html><meta charset=utf-8><p>Aura TV</p>";
         }
     }
     private static String newToken() {
@@ -771,7 +771,7 @@ final class Helper {
             String html = new String(readAll(in), StandardCharsets.UTF_8);
             return token != null ? html.replace("\"__APLTV_TOKEN__\"", JSONObject.quote(token)) : html;
         } catch (IOException e) {
-            return "<!doctype html><meta charset=utf-8><p>APL TV</p>";
+            return "<!doctype html><meta charset=utf-8><p>Aura TV</p>";
         }
     }
 

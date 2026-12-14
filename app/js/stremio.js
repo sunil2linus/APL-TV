@@ -125,13 +125,38 @@
         if (r.status < 200 || r.status >= 300) throw new Error("HTTP " + r.status);
         try { return JSON.parse(r.text); } catch (x) { throw new Error("bad JSON"); }
     }
+    // Reserve at dispatch, after metadata lookup and shared-provider pacing. A CORS failure can
+    // still have reached the origin, so the helper's follow-up consumes its own reservation.
+    function sendRequest(url, playback, job, send) {
+        if (job && job.expired) return Promise.reject(new Error("Check expired"));
+        if (url && TV.vodBudget && TV.vodBudget.wait(url, playback)) return Promise.reject(new Error("Provider cooling down"));
+        if (job && job.limitRequests) {
+            var delay = TV.vodBudget.reserve();
+            if (delay) {
+                var timer;
+                var wake = new Promise(function (resolve) { timer = setTimeout(resolve, Math.min(delay, 3000)); });
+                return Promise.race([wake, job.stop]).then(function () {
+                    clearTimeout(timer);
+                    return sendRequest(url, playback, job, send);
+                });
+            }
+        }
+        return send();
+    }
     /* An addon's answer, through the helper when the screen refuses to read it directly */
-    function getJSON(url, timeout, playback, job) {
-        if (TV.vodBudget && TV.vodBudget.wait(url, playback)) return Promise.reject(new Error("Provider cooling down"));
-        return TV.http(url, { headers: { "Accept": "application/json" }, timeout: timeout || 20000 }).then(function (r) {
+    function getJSON(url, timeout, playback, job, onSend) {
+        return sendRequest(url, playback, job, function () {
+            if (onSend) onSend();
+            return TV.http(url, { headers: { "Accept": "application/json" }, timeout: timeout || 20000 });
+        }).then(function (r) {
             if (TV.vodBudget) TV.vodBudget.note(url, r, playback);
             if (job && job.expired) throw new Error("Check expired");
-            if (r.status === 0 && TV.helper && TV.helper.sget) return TV.helper.sget(url, { accept: "application/json" }, timeout || 20000).then(function (t) { return { status: 200, text: t }; });
+            if (r.status === 0 && TV.helper && TV.helper.sget) {
+                return sendRequest(url, playback, job, function () {
+                    if (onSend) onSend();
+                    return TV.helper.sget(url, { accept: "application/json" }, timeout || 20000);
+                }).then(function (t) { return { status: 200, text: t }; });
+            }
             return r;
         }).then(parse).then(function (j) {
             if (TV.vodBudget && j && Array.isArray(j.streams) && j.streams.some(function (s) {
@@ -301,7 +326,16 @@
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
-    if ((TV.load("stremioHasV", 0) || 0) < 6) { has = {}; TV.save("stremioHas", has); TV.save("stremioHasV", 6); }   // fork: 6: re-probe with title/year passed to on-device scrapers (Knaben/TPB)
+    var cacheVersion = TV.load("stremioHasV", 0) || 0;
+    if (cacheVersion < 7) {
+        if (cacheVersion < 6) has = {};
+        else {
+            // Older scraper replies could turn a cooldown into a definitive miss. Keep verified hits.
+            Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2]) delete has[k]; });
+        }
+        TV.save("stremioHas", has);
+        TV.save("stremioHasV", 7);
+    }
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
@@ -317,8 +351,7 @@
             var wait = Math.max(0, lastSharedAt + SHARED_GAP - Date.now());
             return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
                 if (job.expired || TV.vodBudget.wait(ad.url)) return { skipped: true };
-                lastSharedAt = Date.now();
-                return fn();
+                return fn(function () { lastSharedAt = Date.now(); });
             });
         });
         // A timed-out provider must not keep the shared chain pending forever.
@@ -404,17 +437,40 @@
     function badge(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[3] || ""; }
     /* fork: the languages of a title's good streams ("TEL,TAM"), "" when not known */
     function langsOf(type, tmdbId) { var e = has[hasK(type, tmdbId)]; return e && e[0] && e[4] || ""; }
+    function hasExpires(e) {
+        if (!e[0] && e[2] === 1 && e[5]) return e[5];
+        return e[1] + (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO);
+    }
+    var nativeRetryTimer = null, nativeRetryAt = 0;
+    function wakeAtNativeRetry(at) {
+        if (at <= Date.now() || (nativeRetryAt && at >= nativeRetryAt)) return;
+        clearTimeout(nativeRetryTimer);
+        nativeRetryAt = at;
+        nativeRetryTimer = setTimeout(function () {
+            nativeRetryTimer = null;
+            nativeRetryAt = 0;
+            if (Date.now() < at) { wakeAtNativeRetry(at); return; }
+            told();
+            var home = TV.views && TV.views.home;
+            if (home && home.probed) home.probed();
+        }, Math.min(at - Date.now(), 2147483647));
+    }
     /* fork: VOD Diagnostics: the checks kept and under way; clearHas(): all asked again */
     function hasStats() {
         var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning, timeouts: hasTimeouts }, now = Date.now();
         Object.keys(has).forEach(function (k) {
             var e = has[k];
-            if (now - e[1] > (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO)) return;
+            if (now >= hasExpires(e)) return;
             if (e[0]) o.yes++; else if (e[2] === 1) o.failed++; else if (e[2] === 2) o.noImdb++; else o.no++;
         });
         return o;
     }
-    function clearHas() { has = {}; cache = {}; retryQueue = []; clearTimeout(retryTimer); retryTimer = null; TV.save("stremioHas", has); told(); }
+    function clearHas() {
+        has = {}; cache = {}; retryQueue = [];
+        clearTimeout(retryTimer); retryTimer = null;
+        clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
+        TV.save("stremioHas", has); told();
+    }
     /* true / false when known lately, null when not asked yet */
     /* fork: series (and Indonesian movies in js/world.js) allow 720p / WEB-DL; kept apart from the 1080p/4K-only cache */
     function low(type, tmdbId, imdb) { return type === "series" || !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
@@ -423,8 +479,29 @@
     function hasK(type, tmdbId) { return hk(type, tmdbId) + (low(type, tmdbId) ? "~720" : ""); }
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
-        if (!e || Date.now() - e[1] > (e[0] ? HAS_OK : e[2] === 1 ? HAS_RETRY : HAS_NO)) return null;
+        if (!e || Date.now() >= hasExpires(e)) return null;
+        if (!e[0] && e[5]) wakeAtNativeRetry(e[5]);
         return !!e[0];
+    }
+    var NATIVE_SCRAPER_HOSTS = ["https://zilean.elfhosted.com", "https://api.knaben.org", "https://apibay.org", "https://eztvx.to", "https://yts.mx"];
+    function nativeHoldMs() {
+        var longest = 0;
+        NATIVE_SCRAPER_HOSTS.forEach(function (url) { longest = Math.max(longest, TV.vodBudget.wait(url)); });
+        return longest;
+    }
+    function nativeScrape(type, imdb, info, season, ep, timeout) {
+        var bridge = global.APLAndroid;
+        return auraCall(function (reqId) {
+            var title = scrapeTitleOf(info), year = (info && info.year) || 0;
+            if (bridge.scrapeWithStatusAsync) bridge.scrapeWithStatusAsync(reqId, type, imdb, title, year, season, ep);
+            else bridge.scrapeAsync(reqId, type, imdb, title, year, season, ep);
+        }, timeout).then(function (raw) {
+            // Older installed APKs can return an ambiguous empty array during a cooldown.
+            if (Array.isArray(raw)) return { streams: raw, incomplete: !raw.length, retryAt: 0 };
+            if (!raw || !Array.isArray(raw.streams)) return { streams: [], incomplete: true, retryAt: 0 };
+            var retryAt = Number(raw.retryAt) || 0;
+            return { streams: raw.streams, incomplete: !!raw.incomplete, retryAt: isFinite(retryAt) ? retryAt : 0 };
+        });
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
     function checkHas(type, tmdbId, imdbKnown, job) {
@@ -439,7 +516,7 @@
             var direct = rawList.filter(function (x) { return !isSharedProxyAddon(x); });
             var list = direct.length ? direct : rawList, i = 0;
             var failed = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: a "no" kept 10 minutes only
-            var titleInfo = lookupTitle(type, tmdbId, imdb);
+            var titleInfo = lookupTitle(type, tmdbId, imdb), deferred = false, retryAt = 0;
             function scanStreams(listStreams) {
                 var ok = false, rl = false;
                 (listStreams || []).forEach(function (st) {
@@ -454,38 +531,14 @@
                 });
                 return { ok: ok, rl: rl };
             }
-            var NATIVE_SCRAPER_HOSTS = ["https://zilean.elfhosted.com", "https://api.knaben.org", "https://apibay.org", "https://eztvx.to", "https://yts.mx"];
-            function nativeHoldMs() {
-                var maxW = 0;
-                for (var ni = 0; ni < NATIVE_SCRAPER_HOSTS.length; ni++) {
-                    var w0 = TV.vodBudget.wait(NATIVE_SCRAPER_HOSTS[ni]);
-                    if (w0 > maxW) maxW = w0;
-                }
-                return maxW;
-            }
-            var isMobCheck = !!(document.body && document.body.classList.contains("is-mobile"));
-            function acquireBudget() {
-                if (job.expired) return Promise.resolve(false);
-                if (!isMobCheck) return Promise.resolve(true);
-                var w = TV.vodBudget.reserve();
-                if (!w) return Promise.resolve(true);
-                return Promise.race([
-                    new Promise(function (r) { setTimeout(function () { r("wake"); }, Math.min(w, 3000)); }),
-                    job.stop
-                ]).then(function () { return job.expired ? false : acquireBudget(); });
-            }
             function next() {
                 if (job.expired || i >= list.length) return Promise.resolve(false);
-                var adIdx = i++, ad = list[adIdx], shared = isSharedProxyAddon(ad);
+                var ad = list[i++], shared = isSharedProxyAddon(ad);
                 if (TV.vodBudget.wait(ad.url)) { rateLimited = true; failed = true; return next(); }
-                var req = function () { return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000, false, job); };
-                var run = function () { return shared ? paceShared(ad, req, job) : req(); };
-                // Acquire a fresh reservation before each fallback outbound request so multi-endpoint hosts never exceed the 12/30s cap
-                var gate = adIdx > 0 ? acquireBudget() : Promise.resolve(true);
-                return gate.then(function (ok) {
-                    if (!ok || job.expired || TV.vodBudget.wait(ad.url)) return { skipped: true };
-                    return run();
-                }).then(function (r) {
+                function req(onSend) {
+                    return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000, false, job, onSend);
+                }
+                return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
                     if (job.expired) return false;
                     if (r && r.skipped) { rateLimited = true; failed = true; return next(); }
                     var res = scanStreams(r && r.streams);
@@ -507,24 +560,42 @@
             return next().then(function (v) {
                 // Keep on-device scrapers out of background probing when Stremio addons are present (they still run on Play / Versions)
                 if (job.expired || v || !hasNativeDebrid() || rawList.length) return v;
-                if (nativeHoldMs() > 0) { rateLimited = true; failed = true; return false; }
-                var cached = lookupTitle(type, tmdbId, imdb);
-                return auraCall(function (reqId) {
-                    global.APLAndroid.scrapeAsync(reqId, type, imdb, scrapeTitleOf(cached), cached.year || 0, type === "series" ? 1 : 0, type === "series" ? 1 : 0);
-                }, 15000).then(function (arr) {
-                    return scanStreams(Array.isArray(arr) ? arr : []).ok;
+                return sendRequest(null, false, job, function () {
+                    var hold = nativeHoldMs();
+                    if (hold) return Promise.resolve({ streams: [], incomplete: true, retryAt: Date.now() + hold });
+                    var n = type === "series" ? 1 : 0;
+                    return nativeScrape(type, imdb, titleInfo, n, n, 15000);
+                }).then(function (result) {
+                    if (result.incomplete) {
+                        failed = true;
+                        deferred = true;
+                        retryAt = result.retryAt > Date.now() ? result.retryAt : Date.now() + HAS_RETRY;
+                    }
+                    return scanStreams(result.streams).ok;
                 }, function () { failed = true; return false; });
-            }).then(function (v) { return { v: v, failed: failed, rateLimited: rateLimited, best: best, langs: langs.join(",") }; });
+            }).then(function (v) {
+                return { v: v, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt, best: best, langs: langs.join(",") };
+            });
         }).then(function (r) {
             if (job.expired) return false;
             var v = r === false ? false : r.v, isFail = !v && r && r.failed;
-            // fork: [1, when, 0, best quality, its streams' languages] / [0, when, 1 failed | 2 no IMDb id | 0]
-            has[hasK(type, tmdbId)] = v ? [1, jitterNow(HAS_OK), 0, r.best || "", r.langs || ""] : [0, isFail ? Date.now() : jitterNow(HAS_NO), isFail ? 1 : r && r.noImdb ? 2 : 0]; keepSoon(); return { v: v, failed: !!isFail, rateLimited: !!(r && r.rateLimited) };
+            // Failed native checks may carry an absolute retry time in slot 5.
+            if (!isFail || knownHas(type, tmdbId) !== true) {
+                var entry = v ? [1, jitterNow(HAS_OK), 0, r.best || "", r.langs || ""]
+                    : [0, isFail ? Date.now() : jitterNow(HAS_NO), isFail ? 1 : r && r.noImdb ? 2 : 0];
+                if (isFail && r.retryAt > Date.now()) {
+                    entry[5] = r.retryAt;
+                    wakeAtNativeRetry(r.retryAt);
+                }
+                has[hasK(type, tmdbId)] = entry;
+                keepSoon();
+            }
+            return { v: v, failed: !!isFail, rateLimited: !!(r && r.rateLimited), deferred: !!(r && r.deferred) };
         });
     }
     var hasTimeouts = 0;
-    function boundedCheck(j) {
-        var cancel, job = { expired: false };
+    function boundedCheck(j, limitRequests) {
+        var cancel, job = { expired: false, limitRequests: limitRequests };
         job.stop = new Promise(function (resolve) { cancel = resolve; });
         return new Promise(function (resolve) {
             var timer = setTimeout(function () { fail(true); }, 45000);
@@ -565,7 +636,7 @@
             pumpHas();
         }, 8000);
     }
-    var hasPlayTimer = null, interactiveStreams = 0, failedDebrid = {};
+    var hasPlayTimer = null, nextMobileJobAt = 0, interactiveStreams = 0, failedDebrid = {};
     var FAILED_DEBRID_TTL = 10 * 60 * 1000;
     function pumpHas() {
         if (hasGapTimer) return;
@@ -595,15 +666,6 @@
         // Pick the first ready job across the entire queue so parked jobs never block ready jobs behind them.
         var a = account(), allAddons = (a && a.addons) || [];
         var pickIdx = -1, minDelay = Infinity;
-        var nativeScraperHosts = ["https://zilean.elfhosted.com", "https://api.knaben.org", "https://apibay.org", "https://eztvx.to", "https://yts.mx"];
-        function nativeQueueHold() {
-            var mw = 0;
-            for (var nh = 0; nh < nativeScraperHosts.length; nh++) {
-                var hw = TV.vodBudget.wait(nativeScraperHosts[nh]);
-                if (hw > mw) mw = hw;
-            }
-            return mw;
-        }
         function jobDelayOf(item) {
             var eligible = allAddons.filter(function (ad) { return gives(ad, "stream", item.type, item.imdb || ""); });
             var direct = eligible.filter(function (ad) { return !isSharedProxyAddon(ad); });
@@ -613,7 +675,7 @@
                 var soonest = Math.min.apply(null, eligible.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
                 d = Math.max(d, soonest);
             } else if (hasNativeDebrid()) {
-                d = Math.max(d, nativeQueueHold());
+                d = Math.max(d, nativeHoldMs());
             }
             return d;
         }
@@ -622,19 +684,21 @@
             if (d0 === 0) { pickIdx = qi; minDelay = 0; break; }
             if (d0 < minDelay) minDelay = d0;
         }
-        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? TV.vodBudget.reserve() : 0);
+        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? Math.max(TV.vodBudget.delay(), nextMobileJobAt - Date.now()) : 0);
         if (delay) {
             hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
             return;
         }
         var j = hasQueue.splice(pickIdx, 1)[0];
+        // Pace title preparation without consuming the outbound request allowance.
+        if (isMob) nextMobileJobAt = Date.now() + 750;
         hasRunning++;
         (function (j) {
-            boundedCheck(j).then(function (res) {
+            boundedCheck(j, isMob).then(function (res) {
                 var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
                 hasRunning--;
                 var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
-                if (failed && !res.timedOut && !rl && (j.tries || 0) < 2) {
+                if (failed && !res.timedOut && !res.deferred && !rl && (j.tries || 0) < 2) {
                     retryQueue.push({ k: j.k, type: j.type, id: j.id, imdb: j.imdb, tries: (j.tries || 0) + 1, cbs: cbs });
                 } else {
                     cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
@@ -907,13 +971,10 @@
                     }, function () { return cached; })
                     : Promise.resolve(cached);
                 return titleReady.then(function (info) {
-                    return auraCall(function (reqId) {
-                        global.APLAndroid.scrapeAsync(reqId, type, imdb, scrapeTitleOf(info), (info && info.year) || 0, season, ep);
-                    }, 25000);
-                }).then(function (arr) {
-                    if (!Array.isArray(arr)) incomplete = true;
-                var items = Array.isArray(arr) ? arr : [];
-                    got[nativeIdx] = items.map(function (s, i) { return { s: s, addon: (s && s.addon) || "Aura Scrapers", order: nativeIdx * 1000 + i }; });
+                    return nativeScrape(type, imdb, info, season, ep, 25000);
+                }).then(function (result) {
+                    if (result.incomplete) incomplete = true;
+                    got[nativeIdx] = result.streams.map(function (s, i) { return { s: s, addon: (s && s.addon) || "Aura Scrapers", order: nativeIdx * 1000 + i }; });
                     if (onPart) { try { onPart(sortOut(got)); } catch (e) {} }
                     return got[nativeIdx];
                 }, function (e) { incomplete = true; TV.log("aura scrape: " + e.message); return []; });

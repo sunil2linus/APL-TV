@@ -81,10 +81,41 @@ final class Scraper {
             });
 
     private static final class CacheEntry {
-        final String json;
+        final ScrapeResult result;
         final long at;
         final long ttl;
-        CacheEntry(String json, long at, long ttl) { this.json = json; this.at = at; this.ttl = ttl; }
+        CacheEntry(ScrapeResult result, long at, long ttl) { this.result = result; this.at = at; this.ttl = ttl; }
+    }
+
+    static final class ScrapeResult {
+        final JSONArray streams;
+        final boolean incomplete;
+        final long retryAt;
+
+        ScrapeResult(JSONArray streams, boolean incomplete, long retryAt) {
+            this.streams = streams;
+            this.incomplete = incomplete;
+            this.retryAt = retryAt;
+        }
+
+        String statusJson() {
+            return "{\"streams\":" + streams + ",\"incomplete\":" + incomplete + ",\"retryAt\":" + retryAt + "}";
+        }
+    }
+
+    // Multiple provider workers contribute to one scrape result.
+    private static final class ScrapeProgress {
+        private boolean incomplete;
+        private long retryAt;
+
+        synchronized void fail(long until) {
+            incomplete = true;
+            if (until > 0 && (retryAt == 0 || until < retryAt)) retryAt = until;
+        }
+
+        synchronized ScrapeResult result(JSONArray streams) {
+            return new ScrapeResult(streams, incomplete, retryAt);
+        }
     }
     private static final int MAX_HITS = 15;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -150,25 +181,24 @@ final class Scraper {
         } catch (Throwable ignored) {}
     }
 
-    private static boolean isHostHeld(String urlStr) {
+    private static long hostHeldUntil(String urlStr) {
         String h = hostOf(urlStr);
-        if (h.isEmpty()) return false;
+        if (h.isEmpty()) return 0;
         synchronized (HOST_HOLDS) {
             ensureHoldsLoaded();
             Long until = HOST_HOLDS.get(h);
-            if (until == null) return false;
+            if (until == null) return 0;
             if (until <= System.currentTimeMillis()) {
                 HOST_HOLDS.remove(h);
-                return false;
+                return 0;
             }
-            return true;
+            return until;
         }
     }
 
-    private static void noteHostCooldown(String urlStr, int code, String retryAfter) {
-        if (code != 429 && code != 503) return;
+    private static long noteHostCooldown(String urlStr, int code, String retryAfter) {
         String h = hostOf(urlStr);
-        if (h.isEmpty()) return;
+        if (h.isEmpty()) return 0;
         long now = System.currentTimeMillis();
         long until = 0L;
         if (retryAfter != null) {
@@ -198,15 +228,17 @@ final class Scraper {
                 } catch (Throwable ignored) {}
             }
         }
+        return target;
     }
 
-    static String scrapeJson(Context ctx, String type, String imdb, String title, int year, int season, int episode) {
+    static ScrapeResult scrape(Context ctx, String type, String imdb, String title, int year, int season, int episode) {
+        ScrapeProgress progress = new ScrapeProgress();
         try {
             if (ctx != null && appCtx == null) {
                 appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
             }
             if (ctx == null || !Debrid.scrapersEnabled(ctx) || !Debrid.hasAny(ctx)) {
-                return "[]";
+                return progress.result(new JSONArray());
             }
 
             final String cleanImdb = imdb == null ? "" : imdb.trim();
@@ -220,7 +252,7 @@ final class Scraper {
                     + "|" + year + "|" + season + "|" + episode + "|" + (Debrid.hasTb(ctx) ? "1" : "0") + (Debrid.hasRd(ctx) ? "1" : "0");
             CacheEntry cached = SCRAPE_CACHE.get(cacheKey);
             if (cached != null && (System.currentTimeMillis() - cached.at) < cached.ttl) {
-                return cached.json;
+                return cached.result;
             }
 
             final String primaryQuery;
@@ -252,21 +284,21 @@ final class Scraper {
             List<Callable<List<Hit>>> tasks = new ArrayList<>();
 
             if (validImdb) {
-                tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode));
+                tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode, progress));
             }
             if (!primaryQuery.isEmpty()) {
-                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt));
-                tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt));
+                tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
+                tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
             }
             if (isSeries && validImdb) {
-                tasks.add(() -> scrapeEztv(cleanImdb, season, episode));
+                tasks.add(() -> scrapeEztv(cleanImdb, season, episode, progress));
             }
             if (!isSeries && validImdb) {
-                tasks.add(() -> scrapeYts(cleanImdb, cleanTitle));
+                tasks.add(() -> scrapeYts(cleanImdb, cleanTitle, progress));
             }
 
             if (tasks.isEmpty()) {
-                return "[]";
+                return progress.result(new JSONArray());
             }
 
             Map<String, Hit> deduped = new LinkedHashMap<>();
@@ -276,7 +308,8 @@ final class Scraper {
             try {
                 acquired = SCRAPE_GATE.tryAcquire(DEADLINE_MS, TimeUnit.MILLISECONDS);
                 if (!acquired) {
-                    return "[]";
+                    progress.fail(0);
+                    return progress.result(new JSONArray());
                 }
                 CompletionService<List<Hit>> cs = new ExecutorCompletionService<>(SCRAPE_POOL);
                 for (Callable<List<Hit>> task : tasks) {
@@ -310,9 +343,12 @@ final class Scraper {
                             mergeHits(deduped, part, isSeries);
                         }
                     } catch (Throwable ignored) {
+                        progress.fail(0);
                     }
                 }
+                if (completed < total) progress.fail(0);
             } catch (InterruptedException ie) {
+                progress.fail(0);
                 Thread.currentThread().interrupt();
             } finally {
                 for (Future<List<Hit>> f : submitted) {
@@ -324,8 +360,9 @@ final class Scraper {
             }
 
             if (deduped.isEmpty()) {
-                SCRAPE_CACHE.put(cacheKey, new CacheEntry("[]", System.currentTimeMillis(), EMPTY_CACHE_TTL_MS));
-                return "[]";
+                ScrapeResult result = progress.result(new JSONArray());
+                if (!result.incomplete) SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), EMPTY_CACHE_TTL_MS));
+                return result;
             }
 
             List<Hit> sorted = new ArrayList<>(deduped.values());
@@ -358,6 +395,7 @@ final class Scraper {
                         tbCached = res;
                     }
                 } catch (Throwable ignored) {
+                    progress.fail(0);
                 }
             }
 
@@ -375,11 +413,14 @@ final class Scraper {
                 }
             }
 
-            String result = out.toString();
-            SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
+            ScrapeResult result = progress.result(out);
+            if (out.length() > 0 || !result.incomplete) {
+                SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
+            }
             return result;
         } catch (Throwable ignored) {
-            return "[]";
+            progress.fail(0);
+            return progress.result(new JSONArray());
         }
     }
 
@@ -435,7 +476,7 @@ final class Scraper {
         }
     }
 
-    private static List<Hit> scrapeZilean(String imdb, boolean isSeries, int season, int episode) {
+    private static List<Hit> scrapeZilean(String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         try {
             StringBuilder url = new StringBuilder("https://zilean.elfhosted.com/dmm/filtered?ImdbId=")
@@ -446,7 +487,7 @@ final class Scraper {
                     url.append("&Episode=").append(episode);
                 }
             }
-            String body = httpGet(url.toString());
+            String body = httpGet(url.toString(), progress);
             if (body == null || body.isEmpty()) return hits;
 
             JSONArray arr = new JSONArray(body);
@@ -460,6 +501,7 @@ final class Scraper {
                 hits.add(new Hit(hash, name, size, 0, "Zilean"));
             }
         } catch (Throwable ignored) {
+            progress.fail(0);
         }
         return hits;
     }
@@ -503,16 +545,16 @@ final class Scraper {
     }
 
     private static List<Hit> scrapeKnaben(
-            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt) {
+            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
-        queryKnabenOnce(query, cleanTitle, year, isSeries, season, episode, hits);
+        queryKnabenOnce(query, cleanTitle, year, isSeries, season, episode, hits, progress);
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
-            queryKnabenOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits);
+            queryKnabenOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
         return hits;
     }
 
-    private static void queryKnabenOnce(String query, String cleanTitle, int year, boolean isSeries, int season, int episode, List<Hit> out) {
+    private static void queryKnabenOnce(String query, String cleanTitle, int year, boolean isSeries, int season, int episode, List<Hit> out, ScrapeProgress progress) {
         try {
             JSONObject req = new JSONObject();
             req.put("search_type", "100%");
@@ -525,7 +567,7 @@ final class Scraper {
             req.put("hide_unsafe", true);
             req.put("hide_xxx", true);
 
-            String body = httpPostJson("https://api.knaben.org/v1", req.toString());
+            String body = httpPostJson("https://api.knaben.org/v1", req.toString(), progress);
             if (body == null || body.isEmpty()) return;
 
             JSONObject root = new JSONObject(body);
@@ -547,23 +589,24 @@ final class Scraper {
                 out.add(new Hit(hash, name, size, seeders, source));
             }
         } catch (Throwable ignored) {
+            progress.fail(0);
         }
     }
 
     private static List<Hit> scrapeTpb(
-            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt) {
+            String query, String seasonPackQuery, String cleanTitle, int year, boolean isSeries, int season, int episode, long deadlineAt, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
-        queryTpbOnce(query, cleanTitle, year, isSeries, season, episode, hits);
+        queryTpbOnce(query, cleanTitle, year, isSeries, season, episode, hits, progress);
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
-            queryTpbOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits);
+            queryTpbOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
         return hits;
     }
 
-    private static void queryTpbOnce(String query, String cleanTitle, int year, boolean isSeries, int season, int episode, List<Hit> out) {
+    private static void queryTpbOnce(String query, String cleanTitle, int year, boolean isSeries, int season, int episode, List<Hit> out, ScrapeProgress progress) {
         try {
             String url = "https://apibay.org/q.php?q=" + urlEncode(query) + "&cat=200";
-            String body = httpGet(url);
+            String body = httpGet(url, progress);
             if (body == null || body.isEmpty()) return;
 
             JSONArray arr = new JSONArray(body);
@@ -581,16 +624,17 @@ final class Scraper {
                 out.add(new Hit(hash, name, size, seeders, "TPB"));
             }
         } catch (Throwable ignored) {
+            progress.fail(0);
         }
     }
 
-    private static List<Hit> scrapeEztv(String imdb, int season, int episode) {
+    private static List<Hit> scrapeEztv(String imdb, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         try {
             String numericImdb = imdb.substring(2).replaceFirst("^0+", "");
             if (numericImdb.isEmpty()) numericImdb = "0";
             String url = "https://eztvx.to/api/get-torrents?imdb_id=" + urlEncode(numericImdb) + "&limit=60";
-            String body = httpGet(url);
+            String body = httpGet(url, progress);
             if (body == null || body.isEmpty()) return hits;
 
             JSONObject root = new JSONObject(body);
@@ -621,15 +665,16 @@ final class Scraper {
                 hits.add(new Hit(hash, name, size, seeders, "EZTV"));
             }
         } catch (Throwable ignored) {
+            progress.fail(0);
         }
         return hits;
     }
 
-    private static List<Hit> scrapeYts(String imdb, String fallbackTitle) {
+    private static List<Hit> scrapeYts(String imdb, String fallbackTitle, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         try {
             String url = "https://yts.mx/api/v2/list_movies.json?query_term=" + urlEncode(imdb);
-            String body = httpGet(url);
+            String body = httpGet(url, progress);
             if (body == null || body.isEmpty()) return hits;
 
             JSONObject root = new JSONObject(body);
@@ -660,6 +705,7 @@ final class Scraper {
                 hits.add(new Hit(hash, titleSb.toString().trim(), size, seeders, "YTS"));
             }
         } catch (Throwable ignored) {
+            progress.fail(0);
         }
         return hits;
     }
@@ -710,8 +756,22 @@ final class Scraper {
         return 0;
     }
 
-    private static String httpGet(String urlStr) throws IOException {
-        if (isHostHeld(urlStr)) return null;
+    private static boolean canScrape(String url, ScrapeProgress progress) {
+        long until = hostHeldUntil(url);
+        if (until == 0) return true;
+        progress.fail(until);
+        return false;
+    }
+
+    private static boolean acceptResponse(String url, HttpURLConnection conn, ScrapeProgress progress) throws IOException {
+        int code = conn.getResponseCode();
+        if (code == 429 || code == 503) progress.fail(noteHostCooldown(url, code, conn.getHeaderField("Retry-After")));
+        else if (code == 401 || code == 403 || code == 408 || code >= 500) progress.fail(0);
+        return code >= 200 && code < 300;
+    }
+
+    private static String httpGet(String urlStr, ScrapeProgress progress) throws IOException {
+        if (!canScrape(urlStr, progress)) return null;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             conn.setRequestMethod("GET");
@@ -720,17 +780,14 @@ final class Scraper {
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Accept", "application/json");
-            int code = conn.getResponseCode();
-            if (code == 429 || code == 503) noteHostCooldown(urlStr, code, conn.getHeaderField("Retry-After"));
-            if (code < 200 || code >= 300) return null;
-            return readBody(conn);
+            return acceptResponse(urlStr, conn, progress) ? readBody(conn) : null;
         } finally {
             conn.disconnect();
         }
     }
 
-    private static String httpPostJson(String urlStr, String jsonBody) throws IOException {
-        if (isHostHeld(urlStr)) return null;
+    private static String httpPostJson(String urlStr, String jsonBody, ScrapeProgress progress) throws IOException {
+        if (!canScrape(urlStr, progress)) return null;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
@@ -746,10 +803,7 @@ final class Scraper {
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
             }
-            int code = conn.getResponseCode();
-            if (code == 429 || code == 503) noteHostCooldown(urlStr, code, conn.getHeaderField("Retry-After"));
-            if (code < 200 || code >= 300) return null;
-            return readBody(conn);
+            return acceptResponse(urlStr, conn, progress) ? readBody(conn) : null;
         } finally {
             conn.disconnect();
         }

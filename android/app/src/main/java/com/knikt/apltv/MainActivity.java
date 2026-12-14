@@ -802,9 +802,15 @@ public class MainActivity extends Activity {
             }, "aura-debrid-test").start();
         }
         @JavascriptInterface public void scrapeAsync(int reqId, String type, String imdb, String title, int year, int season, int ep) {
+            runScrape(reqId, type, imdb, title, year, season, ep, false);
+        }
+        @JavascriptInterface public void scrapeWithStatusAsync(int reqId, String type, String imdb, String title, int year, int season, int ep) {
+            runScrape(reqId, type, imdb, title, year, season, ep, true);
+        }
+        private void runScrape(int reqId, String type, String imdb, String title, int year, int season, int ep, boolean includeStatus) {
             new Thread(() -> {
-                String json = Scraper.scrapeJson(MainActivity.this, type, imdb, title, year, season, ep);
-                auraCb(reqId, json);
+                Scraper.ScrapeResult result = Scraper.scrape(MainActivity.this, type, imdb, title, year, season, ep);
+                auraCb(reqId, includeStatus ? result.statusJson() : result.streams.toString());
             }, "aura-scrape").start();
         }
         @JavascriptInterface public void resolveDebridAsync(int reqId, String debridUri) {
