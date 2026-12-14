@@ -342,9 +342,9 @@
 /* ---------- 10. Aura TV touch targets ---------- */
 .top .tabs, .top .tab { pointer-events: auto; }
 .top.is-hidden .tabs, .in-rows .top .tabs, .has-video:not(.in-live):not(.in-guide) .top .tabs, .is-fullscreen .top .tabs { pointer-events: none; }
-.osd.is-on, .osd.is-on .osd__bar, .osd.is-on.has-list .osd__list, .osd.is-on .osd__pop.is-on, .osd.is-on .osd__nextcard.is-on, .osd.is-on .osd__seek, .osd.is-on .osd__track { pointer-events: auto; }
-.osd.is-on:not(.has-list) .osd__list, .osd.is-on .osd__pop:not(.is-on), .osd.is-on .osd__nextcard:not(.is-on) { pointer-events: none !important; }
-.is-fullscreen .detail { pointer-events: none !important; }
+.osd.is-on, .osd.is-on.is-shown .osd__bar, .osd.is-on.has-list .osd__list, .osd.is-on .osd__pop.is-on, .osd.is-on .osd__nextcard.is-on, .osd.is-on.is-shown .osd__seek, .osd.is-on.is-shown .osd__track { pointer-events: auto; }
+.osd.is-on:not(.is-shown) .osd__bar, .osd.is-on:not(.has-list) .osd__list, .osd.is-on .osd__pop:not(.is-on), .osd.is-on .osd__nextcard:not(.is-on) { pointer-events: none !important; }
+.is-fullscreen .views, .is-fullscreen .detail { pointer-events: none !important; }
 .menu.is-open, .alert.is-open { pointer-events: auto; }
 body.is-touch .top, body.is-touch.in-rows .top { opacity: 1 !important; transform: none !important; }
 body.is-touch .top .tabs { pointer-events: auto !important; }

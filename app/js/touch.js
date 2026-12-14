@@ -455,7 +455,10 @@
             return;
         }
         var x = t.clientX, y = t.clientY;
-        var inNative = !!closest(e.target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats");
+        var isFs = !!(document.body && document.body.classList.contains("is-fullscreen"));
+        var inNative = isFs
+            ? !!closest(e.target, ".menu__list, .osd__poplist")
+            : !!closest(e.target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats");
         if (!inNative && e.cancelable) e.preventDefault();
         if (!touchAxis) {
             var tdx = x - touchStartX, tdy = y - touchStartY;
@@ -466,8 +469,10 @@
                 activeScroller = findHScroller(e.target);
                 touchAxis = activeScroller ? "x" : "none";
             } else {
-                var osdFs = document.body && document.body.classList.contains("is-fullscreen") && TV.$("osd") && TV.$("osd").classList.contains("is-on") && !TV.$("osd").classList.contains("has-list");
-                if (osdFs && !closest(e.target, ".osd__bar, .osd__list, .osd__pop, .osd__nextcard")) {
+                var osdEl = TV.$("osd");
+                var osdFs = isFs && osdEl && osdEl.classList.contains("is-on") && !osdEl.classList.contains("has-list");
+                var inOsdUi = osdFs && ((osdEl.classList.contains("is-shown") && closest(e.target, ".osd__bar")) || closest(e.target, ".osd__pop.is-on, .osd__nextcard.is-on"));
+                if (osdFs && !inOsdUi) {
                     var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;
                     if (touchStartX < vw * 0.45) {
                         vlcGesture = "bright";
