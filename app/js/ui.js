@@ -380,6 +380,7 @@
         this.baseCols = opts.cols || 7;
         this.baseCw = opts.cw || 256; this.baseCh = opts.ch || 440;
         this.baseViewH = opts.viewH || 840;
+        this.autoCols = !!opts.autoCols;
         this.make = opts.make;
         this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
@@ -389,17 +390,25 @@
     Grid.prototype.syncMetrics = function () {
         var b = document.body;
         if (b && b.classList.contains("is-portrait")) {
-            var vw = (this.clip && this.clip.clientWidth) || ((document.documentElement && document.documentElement.clientWidth) || 720) - 48;
-            this.cols = 3;
-            this.cw = Math.floor(vw / 3);
-            this.ch = 392;
+            var docW = (document.documentElement && document.documentElement.clientWidth) || 720;
+            var vw = (this.clip && this.clip.clientWidth) || (this.autoCols ? Math.round(docW * 0.72) - 24 : docW - 48);
+            this.cols = vw < 580 ? 2 : 3;
+            this.cw = Math.floor(vw / this.cols);
+            this.ch = vw < 580 ? 378 : 392;
             this.viewH = (this.clip && this.clip.clientHeight) || 1200;
         } else if (b && b.classList.contains("is-mobile-land")) {
-            var lw = (this.clip && this.clip.clientWidth) || ((document.documentElement && document.documentElement.clientWidth) || 1560) - 96;
-            this.cols = Math.max(5, Math.min(7, Math.floor(lw / 232)));
+            var docLW = (document.documentElement && document.documentElement.clientWidth) || 1560;
+            var lw = (this.clip && this.clip.clientWidth) || (this.autoCols ? Math.round(docLW * 0.74) - 52 : docLW - 96);
+            this.cols = Math.max(3, Math.min(7, Math.floor(lw / 228)));
             this.cw = Math.floor(lw / this.cols);
             this.ch = 392;
             this.viewH = (this.clip && this.clip.clientHeight) || 560;
+        } else if (this.autoCols) {
+            var tw = (this.clip && this.clip.clientWidth) || 1400;
+            this.cols = Math.max(4, Math.min(this.baseCols, Math.floor(tw / this.baseCw)));
+            this.cw = Math.floor(tw / this.cols);
+            this.ch = this.baseCh;
+            this.viewH = (this.clip && this.clip.clientHeight) || this.baseViewH;
         } else {
             this.cols = this.baseCols;
             this.cw = this.baseCw;

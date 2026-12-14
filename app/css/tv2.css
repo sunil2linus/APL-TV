@@ -438,6 +438,122 @@ body.is-mobile-land .tvlive__epgdesc, body.is-mobile-land .tvlive__epgntime { fo
 }
 .tvlive__cats { -webkit-user-select: none; user-select: none; }
 .tvlive__cats.is-moving-cat { border-color: rgba(76, 194, 255, 0.75); box-shadow: 0 0 0 2px rgba(76, 194, 255, 0.35); }
+
+/* Split-pane Movies & Series (TV, Mobile Landscape, and Portrait master-detail) */
+.vodsplit { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 2; }
+.vodsplit__cats {
+    position: absolute; left: 44px; top: 122px; bottom: 28px; width: 390px;
+    border-radius: 22px; background: rgba(14, 17, 26, 0.92); border: 1px solid rgba(255,255,255,0.10);
+    overflow: hidden; padding: 10px; -webkit-user-select: none; user-select: none;
+}
+.vodsplit__cats.is-moving-cat { border-color: rgba(76, 194, 255, 0.75); box-shadow: 0 0 0 2px rgba(76, 194, 255, 0.35); }
+.vodsplit__cat {
+    height: 60px; padding: 0 18px; border-radius: 14px;
+    display: flex; align-items: center; gap: 10px;
+    font-size: 22px; font-weight: 600; color: rgba(255,255,255,0.82);
+    transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.vodsplit__cat.is-current { background: rgba(10, 132, 255, 0.24); color: #fff; }
+.vodsplit__cat.is-focused { background: #fff; color: #1c1c1e; box-shadow: 0 8px 22px rgba(0,0,0,0.35); }
+.vodsplit__cat.is-moving,
+.vodsplit__cat.is-moving.is-focused {
+    background: #0a84ff; color: #fff; box-shadow: 0 0 0 3px #4cc2ff, 0 12px 28px rgba(10,132,255,0.5); transform: scale(1.02); z-index: 3;
+}
+.vodsplit__catic { flex: none; display: flex; align-items: center; }
+.vodsplit__catname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; }
+.vodsplit__catn { flex: none; font-size: 18px; font-weight: 600; opacity: 0.62; }
+.vodsplit__catchev { display: none; flex: none; font-size: 26px; opacity: 0.45; line-height: 1; }
+.vodsplit__main {
+    position: absolute; left: 454px; right: 44px; top: 122px; bottom: 28px;
+    display: flex; flex-direction: column; overflow: hidden;
+}
+.vodsplit__head {
+    flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 0 6px 14px;
+}
+.vodsplit__back {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
+}
+.vodsplit__backchev { display: none; flex: none; font-size: 32px; font-weight: 700; color: #4cc2ff; line-height: 0.9; }
+.vodsplit__title {
+    font-size: 30px; font-weight: 700; color: #fff;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.vodsplit__cnt { flex: none; font-size: 20px; font-weight: 600; color: rgba(255,255,255,0.52); }
+.vodsplit__sort {
+    flex: none; height: 50px; padding: 0 22px; border-radius: 25px;
+    background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.9);
+    font-size: 21px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px;
+    border: 1.5px solid rgba(255,255,255,0.14);
+    transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+.vodsplit__sort.is-on { background: rgba(10, 132, 255, 0.28); border-color: rgba(76, 194, 255, 0.55); color: #fff; }
+.vodsplit__sort.is-focused { background: #fff; color: #1c1c1e; border-color: #fff; transform: scale(1.04); box-shadow: 0 8px 22px rgba(0,0,0,0.35); }
+.vodsplit .vod__grid {
+    position: relative !important; left: 0 !important; right: 0 !important; top: 0 !important; bottom: 0 !important;
+    flex: 1; min-height: 0; width: 100%; overflow: hidden;
+}
+.vodsplit .vod__gridin { left: 0 !important; top: 10px; }
+
+/* Mobile Landscape split-pane Movies & Series */
+body.is-mobile-land .vodsplit__cats { left: 20px; top: 88px; bottom: 16px; width: 24%; padding: 8px; }
+body.is-mobile-land .vodsplit__cat { height: 56px; font-size: 20px; padding: 0 14px; }
+body.is-mobile-land .vodsplit__main { left: calc(24% + 32px); top: 88px; right: 20px; bottom: 16px; }
+body.is-mobile-land .vodsplit__head { padding: 0 4px 10px; }
+body.is-mobile-land .vodsplit__title { font-size: 24px; }
+body.is-mobile-land .vodsplit__sort { height: 44px; padding: 0 16px; font-size: 18px; }
+
+/* Mobile Portrait split-pane Movies & Series (full categories pane -> 28%/72% split on selection) */
+body.is-portrait .vodsplit {
+    top: 96px; left: 0; right: 0; bottom: 0;
+    display: flex; flex-direction: row; overflow: hidden; background: rgba(10,12,18,0.96);
+}
+body.is-portrait .vodsplit__cats {
+    position: relative; left: auto; top: auto; bottom: auto;
+    flex: none; width: 100%; height: 100%;
+    border-radius: 0; border: 0; padding: 10px 14px;
+    background: rgba(12,15,23,0.98);
+    transition: width 0.24s cubic-bezier(0.22, 1, 0.36, 1), padding 0.24s ease;
+}
+body.is-portrait .vodsplit.has-sub .vodsplit__cats {
+    width: 28%; min-width: 196px; padding: 8px 6px;
+    border-right: 1px solid rgba(255,255,255,0.10);
+}
+body.is-portrait .vodsplit__cat { height: 58px; padding: 0 16px; border-radius: 14px; font-size: 21px; }
+body.is-portrait .vodsplit__catchev { display: block; }
+body.is-portrait .vodsplit.has-sub .vodsplit__cat {
+    height: 56px; padding: 0 10px; border-radius: 12px; font-size: 18px; opacity: 0.58;
+}
+body.is-portrait .vodsplit.has-sub .vodsplit__cat.is-current,
+body.is-portrait .vodsplit.has-sub .vodsplit__cat.is-moving {
+    background: #0a84ff; color: #fff; opacity: 1; box-shadow: 0 4px 16px rgba(10,132,255,0.45);
+}
+body.is-portrait .vodsplit.has-sub .vodsplit__catn,
+body.is-portrait .vodsplit.has-sub .vodsplit__catchev,
+body.is-portrait .vodsplit.has-sub .vodsplit__catic { display: none; }
+body.is-portrait .vodsplit__main {
+    position: relative; left: auto; right: auto; top: auto; bottom: auto;
+    flex: 0 0 0; width: 0; min-width: 0; height: 100%;
+    opacity: 0; pointer-events: none; overflow: hidden;
+    background: rgba(8,10,16,0.98);
+    box-shadow: -10px 0 28px rgba(0,0,0,0.52);
+    transition: opacity 0.2s ease;
+}
+body.is-portrait .vodsplit.has-sub .vodsplit__main {
+    flex: 1 1 auto; width: auto; opacity: 1; pointer-events: auto;
+}
+body.is-portrait .vodsplit__head {
+    padding: 12px 12px; border-bottom: 1px solid rgba(255,255,255,0.09);
+    background: rgba(14,17,26,0.96);
+}
+body.is-portrait .vodsplit__backchev { display: block; }
+body.is-portrait .vodsplit__title { font-size: 21px; }
+body.is-portrait .vodsplit__cnt { font-size: 17px; }
+body.is-portrait .vodsplit__sort { height: 40px; padding: 0 14px; font-size: 17px; }
+body.is-portrait .vodsplit .vod__grid { padding: 0 12px; }
+body.is-portrait .vodsplit .vod__gridin .card--poster,
+body.is-portrait .vodsplit .vod__gridin .card--poster .card__art { width: 222px; }
+body.is-portrait .vodsplit .vod__gridin .card--poster .card__art { height: 312px; }
 .tvlive__catic { flex: none; display: flex; align-items: center; }
 .tvlive__catname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: flex; align-items: center; gap: 8px; }
 .tvlive__catn { flex: none; font-size: 19px; font-weight: 600; opacity: 0.65; }
@@ -1099,6 +1215,16 @@ body.is-mobile-land .menu__panel, body.is-mobile-land .alert__box { max-height: 
 .no-gap .tvlive__right > * + * { margin-top: 18px; }
 .no-gap .tvlive__cat > * + * { margin-left: 12px; }
 .no-gap .tvlive__cat > .dot { margin-left: calc(14px + 12px); }
+.no-gap .vodsplit__cat > * + * { margin-left: 10px; }
+.no-gap .vodsplit__cat > .dot { margin-left: calc(14px + 10px); }
+.no-gap .vodsplit__catname > * + * { margin-left: 8px; }
+.no-gap .vodsplit__catname > .dot { margin-left: calc(14px + 8px); }
+.no-gap .vodsplit__head > * + * { margin-left: 16px; }
+.no-gap .vodsplit__head > .dot { margin-left: calc(14px + 16px); }
+.no-gap .vodsplit__back > * + * { margin-left: 10px; }
+.no-gap .vodsplit__back > .dot { margin-left: calc(14px + 10px); }
+.no-gap .vodsplit__sort > * + * { margin-left: 8px; }
+.no-gap .vodsplit__sort > .dot { margin-left: calc(14px + 8px); }
 .no-gap .tvlive__catname > * + * { margin-left: 8px; }
 .no-gap .tvlive__catname > .dot { margin-left: calc(14px + 8px); }
 .no-gap .tvlive__ch > * + * { margin-left: 14px; }

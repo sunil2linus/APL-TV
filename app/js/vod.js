@@ -1,9 +1,14 @@
 /* ============================================================
    vod.js: Movies and Series.
-   A row at the top (Sort, New, Top Rated, My List, then the genres and the
-   provider's categories in one list), the covers below in 7 columns, with
-   the IMDb rating on each cover as soon as it is known. OK opens the
-   title's page, OK held adds it to My List.
+   Split-pane layout matching Live TV across TV, Mobile Landscape, and Portrait:
+   - Left vertical Categories sidebar (New, Top Rated, My List, Recently Watched,
+     All, provider categories with Hold-OK / touch press-and-hold drag reordering,
+     and TMDB genres)
+   - Right pane with Category header + Sort control and adaptive poster grid
+   - Portrait mode: full-width categories pane at bottom; choosing a category
+     slides into a 28%/72% split highlighting the selected category on the left
+     and showing the full poster grid on the right.
+   Strict ES5 only.
    ============================================================ */
 (function (global) {
     "use strict";
@@ -11,87 +16,316 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, S = TV.smart;
 
     function make(kind, viewId) {
-        var root, chipsEl, chipStrip, gridClip, countEl, grid, chips = [], chipEls = [], chipIndex = 0, chipScroll = 0, zone = "grid", visible = false, catId = null, loadTimer = null, dirty = true;
-        var genreList = null, coverStale = false;
+        var root, splitEl, catBox, mainEl, headEl, backBtn, sortBtn, gridClip, grid, catVList;
+        var cats = [], catIndex = 0, catId = null, zone = "grid", visible = false, loadTimer = null, dirty = true;
+        var genreList = null, coverStale = false, subOpen = false;
+        var movingCat = false, moveBackup = null;
+        var catHoldTimer = null, catHoldX = 0, catHoldY = 0, catHoldIdx = -1;
+        var catDragActive = false, catDragLastY = 0, catDragAccum = 0, catDragMoved = false, catHoldJustStarted = false, catHoldConsumedAt = 0;
         var SORTS = [["default", T("Default Order")], ["added", T("Recently Added")], ["az", T("A to Z")], ["year", T("Year, Newest First")], ["rating", T("Rating, Best First")]];
         var key = kind === "movies" ? "movies" : "series";
+
+        function isPortrait() { return !!(document.body && document.body.classList.contains("is-portrait")); }
 
         function build() {
             root = TV.$(viewId);
             root.innerHTML = "";
-            chipsEl = el("div", "vod__chips");
-            chipStrip = el("div", "vod__chipstrip");
-            chipsEl.appendChild(chipStrip);
-            gridClip = el("div", "vod__grid");
-            countEl = el("div", "vod__count");
-            root.appendChild(chipsEl); root.appendChild(gridClip); root.appendChild(countEl);
-            grid = new TV.Grid({ clip: gridClip, cols: 7, cw: 256, ch: 444, viewH: 820, make: TV.card.poster, onFocus: function (i, it) { bgFor(it); } });
-        }
-        var bgFor = TV.debounce(function (it) {
-            return;                                     // fixed backdrop in the grid: smoother on the screen
-            if (!visible || !it || zone !== "grid") return;
-            if (it.backdrop) TV.bg(it.backdrop, "dark");
-            TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && grid.current() === it && visible) TV.bg(m.backdrop, "dark"); });
-        }, 500);
-
-        /* Sort, New, Top Rated, My List, then ONE chip for the rest: the genres (TMDB) and the provider's categories in a
-           vertical list, like Live TV's Categories (a row of 30 chips to scroll through was too long). The chip shows
-           the genre or category you are on. */
-        function inList(id) { return !!id && ["sort", "recent", "top", "mylist", "watched", "genres"].indexOf(String(id)) < 0; }
-        // one of the provider's categories of THIS kind (a movie category and a series one can share their number)
-        function catIn(id) {
-            var cat = D.catalog(), l = cat ? cat[key].cats : [];
-            for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i];
-            return null;
-        }
-        function nameOf(id) {
-            if (String(id).indexOf("g:") === 0) { var g = (genreList || []).filter(function (x) { return "g:" + x.id === id; })[0]; return g ? g.name : ""; }
-            if (id === "all") return T("All");
-            var c = catIn(id);
-            return c && c.name ? c.name : "";
-        }
-        // a category that is still there and shown (a genre always is; one of the provider's may have gone or been hidden)
-        function exists(id) { var c; return !inList(id) || String(id).indexOf("g:") === 0 || id === "all" || !!((c = catIn(id)) && c.name && !c.off); }
-        function buildChips() {
-            var sort = sortNow(), sortName = sort === "default" ? T("Sort") : SORTS.filter(function (s) { return s[0] === sort; })[0][1];
-            chips = [{ id: "sort", name: sortName }, { id: "recent", name: T("New") }, { id: "top", name: T("Top Rated") }, { id: "mylist", name: T("My List") }];
-            if (D.recentlyWatched(key).length) chips.push({ id: "watched", name: T("Recently Watched") });
-            var cur = TV.pref(key + "Cat"), here = inList(cur) ? nameOf(cur) : "";
-            chips.push({ id: "genres", name: here || (genreList && genreList.length ? T("Genres") : T("Categories")) });
-            if (!genreList) TV.meta.genres(kind === "movies" ? "movie" : "tv").then(function (l) { genreList = l; if (visible) { var keep = chips[chipIndex] && chips[chipIndex].id; buildChips(); selectChip(keep); paintChips(); } });
-            chipStrip.innerHTML = "";
-            chipEls = chips.map(function (c) {
-                var e = el("div", "chip" + (c.id === "sort" && sort !== "default" ? " is-on" : ""),
-                    (c.id === "sort" ? TV.icon("sort", 24) + "&nbsp;&nbsp;" : c.id === "genres" ? TV.icon("list", 24) + "&nbsp;&nbsp;" : "") + esc(c.name));
-                chipStrip.appendChild(e);
-                return e;
+            splitEl = el("div", "vodsplit");
+            catBox = el("div", "vodsplit__cats");
+            mainEl = el("div", "vodsplit__main");
+            headEl = el("div", "vodsplit__head");
+            backBtn = el("div", "vodsplit__back");
+            backBtn.setAttribute("role", "button");
+            backBtn.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                if (isPortrait() && subOpen) setSub(false);
             });
-            selectChip(TV.pref(key + "Cat") || "recent");
-        }
-        function selectChip(want) {
-            if (inList(want)) want = "genres";                 // a genre or a category: its chip is the list's
-            chipIndex = 1;                                     // by default New, never Sort
-            for (var i = 0; i < chips.length; i++) if (chips[i].id === want && want !== "sort") { chipIndex = i; break; }
-        }
-        /* The list: the genres, then the provider's categories (by country when there are many, as in Live TV) */
-        function openGenres() {
-            var cur = catId;
-            function pick(id) {
-                load(id); buildChips(); paintChips();
-                if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); }
+            sortBtn = el("div", "vodsplit__sort");
+            sortBtn.setAttribute("role", "button");
+            sortBtn.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                chooseSort();
+            });
+            headEl.appendChild(backBtn);
+            headEl.appendChild(sortBtn);
+            gridClip = el("div", "vod__grid");
+            mainEl.appendChild(headEl);
+            mainEl.appendChild(gridClip);
+            splitEl.appendChild(catBox);
+            splitEl.appendChild(mainEl);
+            root.appendChild(splitEl);
+
+            catVList = new TV.VList({
+                clip: catBox, rowH: 68, viewH: 900, render: renderCatRow,
+                onFocus: function (i) {
+                    if (movingCat) return;
+                    if (i >= 0 && i < cats.length && catIndex !== i) {
+                        catIndex = i;
+                        clearTimeout(loadTimer);
+                        loadTimer = setTimeout(function () {
+                            if (cats[catIndex] && cats[catIndex].id !== catId) load(cats[catIndex].id);
+                        }, 180);
+                    }
+                }
+            });
+
+            grid = new TV.Grid({
+                clip: gridClip, cols: 6, cw: 256, ch: 444, viewH: 820, autoCols: true,
+                make: TV.card.poster,
+                onFocus: function () {}
+            });
+
+            // Touch press-and-hold category reordering (Mobile Landscape & Portrait)
+            function findCatRow(node) {
+                while (node && node !== catBox && node.nodeType === 1) {
+                    if (node.classList && node.classList.contains("vodsplit__cat")) return node;
+                    node = node.parentNode;
+                }
+                return null;
             }
-            function provider() {
-                TV.live.pickCategory(cur, function (c) { pick(c.id); }, [{ id: "all", name: T("All") }], key, T("Provider's Categories"));
+            catBox.addEventListener("touchstart", function (ev) {
+                clearCatHold();
+                if (!ev.touches || ev.touches.length !== 1) { catDragActive = false; return; }
+                var t = ev.touches[0];
+                if (movingCat) {
+                    catDragActive = true;
+                    catDragLastY = t.clientY;
+                    catDragAccum = 0;
+                    catDragMoved = false;
+                    return;
+                }
+                var row = findCatRow(ev.target);
+                if (!row || typeof row._idx !== "number") return;
+                var targetIdx = row._idx;
+                var cat = cats[targetIdx];
+                if (!cat || !cat.kind) return;
+                catHoldX = t.clientX;
+                catHoldY = t.clientY;
+                catHoldIdx = targetIdx;
+                catHoldTimer = setTimeout(function () {
+                    catHoldTimer = null;
+                    if (!visible || movingCat) return;
+                    var c2 = cats[catHoldIdx];
+                    if (!c2 || !c2.kind) return;
+                    zone = "cats";
+                    catIndex = catHoldIdx;
+                    if (catVList) catVList.focus(catIndex, true);
+                    startCatMove(true);
+                    catDragActive = true;
+                    catDragLastY = catHoldY;
+                    catDragAccum = 0;
+                    catDragMoved = false;
+                    catHoldJustStarted = true;
+                    catHoldConsumedAt = Date.now();
+                }, 450);
+            }, { passive: true });
+            catBox.addEventListener("touchmove", function (ev) {
+                if (!ev.touches || ev.touches.length !== 1) return;
+                var t = ev.touches[0];
+                if (catHoldTimer) {
+                    if (Math.abs(t.clientX - catHoldX) > 10 || Math.abs(t.clientY - catHoldY) > 10) {
+                        clearCatHold();
+                    } else {
+                        catHoldY = t.clientY;
+                    }
+                }
+                if (movingCat && catDragActive) {
+                    if (ev.cancelable) ev.preventDefault();
+                    ev.stopPropagation();
+                    var dy = t.clientY - catDragLastY;
+                    catDragLastY = t.clientY;
+                    catDragAccum += dy;
+                    var stepPx = (catVList && catVList.rowH) ? Math.round(catVList.rowH * 0.72) : 48;
+                    if (Math.abs(catDragAccum) >= 10) catDragMoved = true;
+                    while (catDragAccum <= -stepPx) {
+                        catDragAccum += stepPx;
+                        catDragMoved = true;
+                        stepCatMove(-1);
+                    }
+                    while (catDragAccum >= stepPx) {
+                        catDragAccum -= stepPx;
+                        catDragMoved = true;
+                        stepCatMove(1);
+                    }
+                }
+            }, { passive: false });
+            function endCatTouch() {
+                clearCatHold();
+                if (movingCat && catDragActive) {
+                    catDragActive = false;
+                    if (catHoldJustStarted || catDragMoved) {
+                        catHoldConsumedAt = Date.now();
+                        catHoldJustStarted = false;
+                        catDragMoved = false;
+                    }
+                }
             }
-            if (!genreList || !genreList.length) { provider(); return; }
-            var mine = String(cur).indexOf("g:") === 0;
-            TV.menu(T("Genres"), genreList.map(function (g) {
-                var id = "g:" + g.id;
-                return { label: g.name, check: id === cur, focus: id === cur, run: function () { pick(id); } };
-            }).concat([{ label: T("Provider's Categories"), icon: "list", focus: inList(cur) && !mine, run: provider }]));
+            catBox.addEventListener("touchend", endCatTouch, { passive: true });
+            catBox.addEventListener("touchcancel", endCatTouch, { passive: true });
+            document.addEventListener("click", function (ev) {
+                if (!visible || !movingCat) return;
+                if (Date.now() - catHoldConsumedAt < 250) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    return;
+                }
+                ev.preventDefault();
+                ev.stopPropagation();
+                saveCatMove();
+            }, true);
         }
 
-        /* Sort (first chip): the same titles in another order, for every category. Remembered for Movies and Series apart. */
+        function setSub(open) {
+            subOpen = !!open;
+            if (splitEl) splitEl.classList.toggle("has-sub", subOpen);
+            if (subOpen && catVList) {
+                catVList.focus(catIndex, true);
+                setTimeout(function () { if (grid && visible) grid.relayout(); }, 260);
+            }
+        }
+
+        function renderCatRow(c, i) {
+            var isMov = movingCat && i === catIndex;
+            var isCur = c.id === catId;
+            var r = el("div", "vodsplit__cat" + (isCur ? " is-current" : "") + (isMov ? " is-moving" : ""));
+            var ic = isMov ? "<span style='font-size:22px;font-weight:800'>↕</span>"
+                : c.id === "mylist" ? TV.icon("star", 20)
+                : c.isGenre ? TV.icon("list", 18) : "";
+            r.innerHTML = (ic ? "<span class='vodsplit__catic'>" + ic + "</span>" : "") +
+                "<span class='vodsplit__catname'>" + (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name) + "</span>" +
+                (c.count ? "<span class='vodsplit__catn'>" + esc(String(c.count)) + "</span>" : "") +
+                "<span class='vodsplit__catchev'>›</span>";
+            r.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                if (movingCat) { saveCatMove(); return; }
+                if (isPortrait() && subOpen && i === catIndex) {
+                    setSub(false);
+                    return;
+                }
+                clearTimeout(loadTimer);
+                catIndex = i;
+                if (catVList) catVList.focus(i, true);
+                load(c.id);
+                if (isPortrait()) setSub(true);
+            });
+            return r;
+        }
+
+        function buildCats() {
+            var cat = D.catalog();
+            var list = [
+                { id: "recent", name: T("New") },
+                { id: "top", name: T("Top Rated") },
+                { id: "mylist", name: T("My List") }
+            ];
+            if (D.recentlyWatched(key).length) list.push({ id: "watched", name: T("Recently Watched") });
+            var total = cat && cat[key] && cat[key].items ? cat[key].items.length : 0;
+            list.push({ id: "all", name: T("All"), count: total });
+            if (cat && cat[key] && cat[key].cats) {
+                cat[key].cats.forEach(function (c) {
+                    if (!c || c.off || !c.name) return;
+                    list.push(c);
+                });
+            }
+            if (genreList && genreList.length) {
+                genreList.forEach(function (g) {
+                    list.push({ id: "g:" + g.id, name: g.name, isGenre: true });
+                });
+            } else if (!genreList) {
+                TV.meta.genres(kind === "movies" ? "movie" : "tv").then(function (l) {
+                    genreList = l || [];
+                    if (visible) { buildCats(); syncCatList(); paintFocus(); }
+                });
+            }
+            cats = list;
+        }
+
+        function findCatIndex(id) {
+            for (var i = 0; i < cats.length; i++) if (cats[i].id === id) return i;
+            return 0;
+        }
+
+        function syncCatList() {
+            if (!catVList) return;
+            catIndex = Math.max(0, Math.min(cats.length - 1, findCatIndex(catId || (cats[catIndex] && cats[catIndex].id) || "recent")));
+            catVList.set(cats, catIndex);
+            catVList.setActive(zone === "cats" && TV.shell.focusOn() === "view");
+        }
+
+        function movableBounds() {
+            var minI = -1, maxI = -1;
+            for (var i = 0; i < cats.length; i++) {
+                if (cats[i] && cats[i].kind) {
+                    if (minI < 0) minI = i;
+                    maxI = i;
+                }
+            }
+            return { min: minI, max: maxI };
+        }
+        function clearCatHold() {
+            if (catHoldTimer) { clearTimeout(catHoldTimer); catHoldTimer = null; }
+            catHoldIdx = -1;
+        }
+        function startCatMove(fromTouch) {
+            var c = cats[catIndex];
+            if (!c || !c.kind) return;
+            movingCat = true;
+            moveBackup = { cats: cats.slice(), idx: catIndex };
+            if (catBox) catBox.classList.add("is-moving-cat");
+            if (catVList) { catVList.refresh(); catVList.setActive(true); }
+            TV.sound.tick();
+            TV.toast(fromTouch ? "Drag ▲ ▼ to move · Tap anywhere to set" : "Move with ▲ ▼ · OK to save · Back to cancel");
+        }
+        function stepCatMove(delta) {
+            var b = movableBounds();
+            if (b.min < 0) return;
+            var next = catIndex + delta;
+            if (next < b.min || next > b.max) { TV.sound.edge(); return; }
+            var tmp = cats[catIndex];
+            cats[catIndex] = cats[next];
+            cats[next] = tmp;
+            catIndex = next;
+            TV.sound.tick();
+            if (catVList) {
+                catVList.set(cats, catIndex);
+                catVList.setActive(true);
+            }
+        }
+        function saveCatMove() {
+            clearCatHold();
+            catDragActive = false;
+            catDragMoved = false;
+            catHoldJustStarted = false;
+            movingCat = false;
+            moveBackup = null;
+            if (catBox) catBox.classList.remove("is-moving-cat");
+            var ord = TV.pref("catOrder") || {}, newOrd = {};
+            ["live", "movies", "series"].forEach(function (k) { newOrd[k] = ord[k] || []; });
+            newOrd[key] = cats.filter(function (c) { return c && c.kind; }).map(function (c) { return c.kind + ":" + (c.raw || c.name); });
+            TV.setPref("catOrder", newOrd);
+            var keepId = cats[catIndex] && cats[catIndex].id;
+            if (D.rebuild) D.rebuild();
+            buildCats();
+            if (keepId) catIndex = findCatIndex(keepId);
+            if (catVList) { catVList.set(cats, catIndex); catVList.setActive(zone === "cats"); }
+            if (keepId && keepId !== catId) load(keepId);
+            paintFocus();
+            TV.toast("Category order saved");
+        }
+        function cancelCatMove() {
+            clearCatHold();
+            catDragActive = false;
+            catDragMoved = false;
+            catHoldJustStarted = false;
+            if (!movingCat) return;
+            movingCat = false;
+            if (catBox) catBox.classList.remove("is-moving-cat");
+            if (moveBackup) { cats = moveBackup.cats; catIndex = moveBackup.idx; moveBackup = null; }
+            if (catVList) { catVList.set(cats, catIndex); catVList.setActive(zone === "cats"); }
+            paintFocus();
+            TV.toast("Cancelled");
+        }
+
         function sortNow() { var s = TV.pref(key + "Sort"); return s && s !== "default" ? s : "default"; }
         function sorted(list) {
             var how = sortNow();
@@ -113,50 +347,56 @@
             TV.menu(T("Sort By"), SORTS.map(function (s) {
                 return { label: s[1], check: s[0] === cur, run: function () {
                     TV.setPref(key + "Sort", s[0]);
-                    buildChips(); chipIndex = 0;
-                    load(catId); zone = "chips"; grid.setActive(false); paintChips();
+                    paintHead();
+                    load(catId);
+                    paintFocus();
                 } };
             }));
         }
-        function paintChips() {
-            chipEls.forEach(function (e, i) {
-                e.classList.toggle("is-focused", i === chipIndex && zone === "chips" && TV.shell.focusOn() === "view");
-                e.classList.toggle("is-current", chips[i].id === catId || (chips[i].id === "genres" && inList(catId)));
-            });
-            var c = chipEls[chipIndex];
-            if (c) TV.lift(c);
-            if (c) {
-                var x = c.offsetLeft, w = c.offsetWidth;
-                if (x - chipScroll + w > 1700) chipScroll = x + w - 1700;
-                if (x - chipScroll < 0) chipScroll = Math.max(0, x - 40);
-                chipStrip.style.transform = "translateX(" + (-chipScroll) + "px)";
+
+        function paintHead(itemCount) {
+            if (!backBtn || !sortBtn) return;
+            var c = cats[findCatIndex(catId)] || cats[catIndex];
+            var cnt = typeof itemCount === "number" ? itemCount : (grid && grid.items ? grid.items.length : 0);
+            backBtn.innerHTML = "<span class='vodsplit__backchev'>‹</span><span class='vodsplit__title'>" + esc(c ? c.name : T("Categories")) + "</span>" +
+                (cnt ? "<span class='vodsplit__cnt'>" + esc(String(cnt)) + "</span>" : "");
+            var sort = sortNow();
+            var sortName = sort === "default" ? T("Sort") : (SORTS.filter(function (s) { return s[0] === sort; })[0] || [0, T("Sort")])[1];
+            sortBtn.className = "vodsplit__sort" + (sort !== "default" ? " is-on" : "") + (zone === "sort" && TV.shell.focusOn() === "view" ? " is-focused" : "");
+            sortBtn.innerHTML = TV.icon("sort", 20) + "<span>" + esc(sortName) + "</span>";
+        }
+
+        function paintFocus() {
+            var inView = TV.shell.focusOn() === "view";
+            if (catVList) {
+                catVList.setActive(zone === "cats" && inView);
+                for (var k in catVList.rows) {
+                    var idx = +k, r = catVList.rows[k];
+                    if (r && cats[idx]) r.classList.toggle("is-current", cats[idx].id === catId);
+                }
             }
+            if (grid) grid.setActive(zone === "grid" && inView);
+            paintHead();
         }
-        // the provider's category you are on, when the list's chip is the one focused (OK held: hide it)
-        function provCat() {
-            var c = chips[chipIndex];
-            if (!c || c.id !== "genres" || !inList(catId) || String(catId).indexOf("g:") === 0 || catId === "all") return null;
-            var o = catIn(catId);
-            return o && o.kind ? o : null;
-        }
+
         function waiting(id) {
             if (String(id).indexOf("g:") === 0) return !D.genreReady(key, id.slice(2));
             return id === "top" && !D.topReady(key);
         }
+
         function load(id, keep) {
-            keep = keep && id === catId && grid.items.length;
-            if (id === "sort" || id === "genres") return;
+            keep = keep && id === catId && grid && grid.items.length;
             catId = id;
             TV.setPref(key + "Cat", id);
+            catIndex = findCatIndex(id);
             var items = sorted(D.itemsIn(key, id));
             if (keep) grid.update(items); else grid.set(items, 0);
-            grid.setActive(zone === "grid" && TV.shell.focusOn() === "view");
-            
             if (!items.length) {
                 gridClip.querySelector(".vod__gridin").innerHTML = "<div class='empty' style='top:120px;left:0;right:0;width:100%'><div class='empty__text'>" +
                     esc(emptyText(id)) + "</div></div>";
             }
-            paintChips();
+            paintHead(items.length);
+            paintFocus();
         }
 
         function emptyText(id) {
@@ -168,24 +408,24 @@
             return D.offCats() ? T("Nothing here. Some countries or categories are hidden: Settings, Countries and Categories.") : T("Nothing here.");
         }
 
-        /* A genre (Netflix, Anime…) or Top Rated still being found in the background grows while you browse it:
-           the new titles join once you stop pressing keys, and you stay on the title you were on
-           (before, the whole list started over from the first title: "it keeps jumping up"). */
         var refreshJob = null;
         function refreshSoon() {
             TV.uncalm(refreshJob);
             refreshJob = TV.calm(function () {
                 if (!visible) { dirty = true; return; }
-                if (!grid.items.length) { load(catId); return; }        // was showing "Finding these titles…"
-                grid.update(sorted(D.itemsIn(key, catId)));
+                if (!grid.items.length) { load(catId); return; }
+                var items = sorted(D.itemsIn(key, catId));
+                grid.update(items);
+                paintHead(items.length);
             }, 1200);
         }
 
-        /* keep: the same category drawn again (a title hidden, the playlist refreshed): you stay where you were */
         function render(keep) {
             dirty = false;
             if (!D.catalog() || !D.sources().length) {
-                chipStrip.innerHTML = ""; grid.set([], 0);
+                cats = [];
+                if (catVList) catVList.set([], 0);
+                grid.set([], 0);
                 var gIn = gridClip.querySelector(".vod__gridin");
                 gIn.innerHTML = "<div class='empty' style='top:120px;left:0;right:0;width:100%'><div class='empty__title'>" + esc(T("No playlist yet")) +
                     "</div><div class='empty__text'>" + esc(T("Add one in Settings.")) + "</div></div>";
@@ -196,74 +436,129 @@
                 }
                 return;
             }
-            buildChips();
+            buildCats();
             var want = TV.pref(key + "Cat") || "recent";
-            load(want !== "sort" && want !== "genres" && exists(want) ? want : "recent", keep);
+            var idx = findCatIndex(want);
+            if (!cats[idx] || cats[idx].id !== want) want = "recent";
+            catId = want;
+            syncCatList();
+            load(want, keep);
         }
 
         var view = {
             show: function () {
                 if (!root) build();
                 visible = true;
-                if (dirty) render(true); else { paintChips(); if (coverStale) grid.refreshCard(grid.index); grid.draw(); }
+                if (dirty) render(true);
+                else {
+                    if (coverStale) grid.refreshCard(grid.index);
+                    grid.relayout();
+                    paintFocus();
+                }
                 coverStale = false;
                 TV.bg("", "dark");
             },
-            hide: function () { visible = false; TV.meta.clearQueue(); TV.$("bg").classList.remove("is-dark"); },
-            enter: function () { zone = grid.items.length ? "grid" : "chips"; paintChips(); grid.setActive(zone === "grid"); },
-            /* Back (#56): deep in the grid, to its first row; on the first row, up to the categories (My List, New…);
-               there, out to the tabs as before */
-            backHandled: function () {
-                if (zone !== "grid") return false;
-                if (grid.index >= 7) { grid.focus(0); TV.sound.tick(); return true; }
-                zone = "chips"; TV.sound.tick(); grid.setActive(false); paintChips(); return true;
+            hide: function () {
+                visible = false;
+                if (movingCat) cancelCatMove();
+                clearTimeout(loadTimer);
+                TV.meta.clearQueue();
+                TV.$("bg").classList.remove("is-dark");
             },
-            blur: function () { grid.setActive(false); paintChips(); },
+            enter: function () {
+                zone = grid && grid.items.length ? "grid" : "cats";
+                paintFocus();
+            },
+            backHandled: function () {
+                if (movingCat) { cancelCatMove(); return true; }
+                if (isPortrait() && subOpen) { setSub(false); return true; }
+                if (zone === "sort") { zone = "cats"; TV.sound.tick(); paintFocus(); return true; }
+                if (zone === "grid") {
+                    if (grid.index >= grid.cols) { grid.focus(0); TV.sound.tick(); return true; }
+                    zone = "cats"; TV.sound.tick(); paintFocus(); return true;
+                }
+                return false;
+            },
+            blur: function () {
+                if (grid) grid.setActive(false);
+                if (catVList) catVList.setActive(false);
+                paintHead();
+            },
             key: function (code) {
                 var K = TV.KEY;
-                if (zone === "chips") {
-                    if (code === K.LEFT || code === K.RIGHT) {
-                        var n = chipIndex + (code === K.LEFT ? -1 : 1);
-                        if (n < 0 || n >= chips.length) { TV.sound.edge(); return true; }
-                        // moving along the row opens nothing: the category you are on stays until OK or Down
-                        // (before, each category passed loaded itself, so going back to Sort left yours)
-                        chipIndex = n; TV.sound.tick(); paintChips();
+                if (movingCat) {
+                    if (code === K.UP) { stepCatMove(-1); return true; }
+                    if (code === K.DOWN) { stepCatMove(1); return true; }
+                    if (code === K.RIGHT) { saveCatMove(); return true; }
+                    if (code === K.LEFT) {
+                        var curC = cats[catIndex];
+                        cancelCatMove();
+                        if (curC && curC.kind) TV.categoryMenu(curC, function () {
+                            buildCats(); syncCatList(); load(cats[findCatIndex(catId)] ? catId : "recent");
+                        });
                         return true;
                     }
-                    if (code === K.DOWN) {
-                        var c = chips[chipIndex];
-                        if (c && c.id !== "sort" && c.id !== "genres" && c.id !== catId) load(c.id);     // Genres: down to the one you are on
-                        if (grid.items.length) { zone = "grid"; TV.sound.tick(); paintChips(); grid.setActive(true); } else TV.sound.edge();
+                    return true;
+                }
+                if (zone === "cats") {
+                    if (code === K.UP) { if (!catVList.move(-1)) return false; return true; }
+                    if (code === K.DOWN) { if (!catVList.move(1)) TV.sound.edge(); return true; }
+                    if (code === K.RIGHT) {
+                        clearTimeout(loadTimer);
+                        if (cats[catIndex] && cats[catIndex].id !== catId) load(cats[catIndex].id);
+                        if (grid.items.length) { zone = "grid"; TV.sound.tick(); paintFocus(); }
+                        else { zone = "sort"; TV.sound.tick(); paintFocus(); }
                         return true;
                     }
+                    if (code === K.LEFT) { TV.sound.edge(); return true; }
+                    return true;
+                }
+                if (zone === "sort") {
                     if (code === K.UP) return false;
+                    if (code === K.LEFT) { zone = "cats"; TV.sound.tick(); paintFocus(); return true; }
+                    if (code === K.DOWN) {
+                        if (grid.items.length) { zone = "grid"; TV.sound.tick(); paintFocus(); }
+                        else TV.sound.edge();
+                        return true;
+                    }
+                    if (code === K.RIGHT) { TV.sound.edge(); return true; }
                     return true;
                 }
                 var dir = { 37: "left", 38: "up", 39: "right", 40: "down" }[code];
                 if (!dir) return false;
                 if (!grid.move(dir)) {
-                    if (dir === "up") { zone = "chips"; TV.sound.tick(); grid.setActive(false); paintChips(); }
+                    if (dir === "left") { zone = "cats"; TV.sound.tick(); paintFocus(); }
+                    else if (dir === "up") { zone = "sort"; TV.sound.tick(); paintFocus(); }
                     else TV.sound.edge();
                 }
                 return true;
             },
             ok: function () {
-                if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "sort") { clearTimeout(loadTimer); chooseSort(); return; }
-                if (zone === "chips" && chips[chipIndex] && chips[chipIndex].id === "genres") { clearTimeout(loadTimer); openGenres(); return; }
-                if (zone === "chips") { clearTimeout(loadTimer); load(chips[chipIndex].id); if (grid.items.length) { zone = "grid"; grid.setActive(true); paintChips(); } return; }
-                var it = grid.current();
-                if (it) TV.detail.open(it);
-            },
-            canHold: function () { return zone === "grid" ? !!grid.current() : zone === "chips" && !!provCat(); },
-            longOk: function () {
-                if (zone === "chips") {             // OK held on the list's chip, on one of the provider's categories: hide it, or its whole country
-                    TV.categoryMenu(provCat(), function () {
-                        buildChips(); load(exists(catId) ? catId : "recent"); zone = "chips"; paintChips();
-                    });
+                if (movingCat) { saveCatMove(); return; }
+                if (zone === "sort") { chooseSort(); return; }
+                if (zone === "cats") {
+                    clearTimeout(loadTimer);
+                    if (cats[catIndex] && cats[catIndex].id !== catId) load(cats[catIndex].id);
+                    if (isPortrait()) { setSub(true); return; }
+                    if (grid.items.length) { zone = "grid"; paintFocus(); }
                     return;
                 }
                 var it = grid.current();
-                TV.titleMenu(it, function () { load(catId, true); grid.refreshCard(grid.index); grid.draw(); });
+                if (it) TV.detail.open(it);
+            },
+            canHold: function () {
+                if (zone === "grid") return !!grid.current();
+                if (zone === "cats") return !!(cats[catIndex] && cats[catIndex].kind);
+                return false;
+            },
+            longOk: function () {
+                if (movingCat) { saveCatMove(); return; }
+                if (zone === "cats" && cats[catIndex] && cats[catIndex].kind) {
+                    startCatMove(false);
+                    return;
+                }
+                var it = grid.current();
+                if (it) TV.titleMenu(it, function () { load(catId, true); grid.refreshCard(grid.index); grid.draw(); });
             },
             invalidate: function () { dirty = true; if (visible) render(true); }
         };
