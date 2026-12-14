@@ -302,10 +302,49 @@ final class Debrid {
         throw new IOException("Unsupported debrid service: " + service);
     }
 
+    private static JSONObject findExistingRdTorrent(String key, String hash) {
+        try {
+            HttpResponse res = request("GET", RD_BASE + "/torrents?limit=50", key, null, null,
+                    RESOLVE_CONNECT_TIMEOUT_MS, RESOLVE_READ_TIMEOUT_MS);
+            if (res.code < 200 || res.code >= 300 || res.body == null) return null;
+            String body = res.body.trim();
+            if (!body.startsWith("[")) return null;
+            JSONArray arr = new JSONArray(body);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                if (!hash.equalsIgnoreCase(optStr(obj, "hash"))) continue;
+                if ("downloaded".equals(optStr(obj, "status"))) {
+                    JSONArray links = obj.optJSONArray("links");
+                    if (links != null && links.length() > 0 && !links.isNull(0)) {
+                        return obj;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private static String resolveRd(Context ctx, String hash, int season, int episode) throws IOException {
         String key = rdKey(ctx);
         if (key.isEmpty()) {
             throw new IOException("Real-Debrid API key not configured");
+        }
+
+        // Reuse an already-downloaded Real-Debrid movie torrent with the same hash instead of adding duplicates
+        if (season <= 0 && episode <= 0) {
+            JSONObject existing = findExistingRdTorrent(key, hash);
+            if (existing != null) {
+                JSONArray links = existing.optJSONArray("links");
+                String first = (links != null && links.length() > 0 && !links.isNull(0)) ? links.optString(0, "").trim() : "";
+                if (!first.isEmpty()) {
+                    try {
+                        JSONObject unrestricted = rdPostForm(RD_BASE + "/unrestrict/link", key, "link=" + urlEncode(first));
+                        String downloadUrl = optStr(unrestricted, "download");
+                        if (!downloadUrl.isEmpty()) return downloadUrl;
+                    } catch (Throwable ignored) {}
+                }
+            }
         }
 
         String magnet = "magnet:?xt=urn:btih:" + hash;
@@ -410,10 +449,47 @@ final class Debrid {
         t.start();
     }
 
+    private static JSONObject findExistingTbTorrent(String key, String hash) {
+        try {
+            JSONObject root = tbGetJson(TB_BASE + "/torrents/mylist?bypass_cache=false", key);
+            Object data = root.opt("data");
+            if (!(data instanceof JSONArray)) return null;
+            JSONArray arr = (JSONArray) data;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                if (!hash.equalsIgnoreCase(optStr(obj, "hash"))) continue;
+                JSONArray files = obj.optJSONArray("files");
+                if (files != null && files.length() > 0) return obj;
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     private static String resolveTb(Context ctx, String hash, int season, int episode) throws IOException {
         String key = tbKey(ctx);
         if (key.isEmpty()) {
             throw new IOException("TorBox API key not configured");
+        }
+
+        // Reuse an existing TorBox torrent with the same hash so replays/failovers never consume extra active slots
+        JSONObject existing = findExistingTbTorrent(key, hash);
+        if (existing != null) {
+            long existingId = existing.optLong("id", -1L);
+            FileItem chosen = pickVideoFile(parseTbFiles(existing.optJSONArray("files")), season, episode);
+            if (existingId >= 0L && chosen != null) {
+                try {
+                    String dlEndpoint = TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
+                            + "&torrent_id=" + existingId
+                            + "&file_id=" + chosen.id
+                            + "&zip_link=false";
+                    JSONObject dlRoot = tbGetJson(dlEndpoint, key);
+                    String downloadUrl = optStr(dlRoot, "data");
+                    if (!downloadUrl.isEmpty() && downloadUrl.startsWith("http")) {
+                        return downloadUrl;
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
 
         String magnet = "magnet:?xt=urn:btih:" + hash;

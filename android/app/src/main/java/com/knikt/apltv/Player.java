@@ -106,14 +106,18 @@ final class Player {
     }
 
     private void vadTapPcm(java.nio.ByteBuffer buf, long ptsUs, int pcmEnc, int ch) {
-        if (buf == null || ptsUs < 0 || ptsUs == vadLastPtsUs) return;
-        vadLastPtsUs = ptsUs;
+        if (buf == null || ptsUs < 0) return;
+        float prev;
+        synchronized (vadLock) {
+            if (ptsUs == vadLastPtsUs) return;
+            vadLastPtsUs = ptsUs;
+            prev = vadPrevSample;
+        }
         int pos = buf.position(), lim = buf.limit();
         if (lim <= pos) return;
         int channels = Math.max(1, ch);
         double sumSq = 0.0;
         int n = 0;
-        float prev = vadPrevSample;
         if (pcmEnc == C.ENCODING_PCM_16BIT) {
             int frameBytes = channels * 2;
             int step = frameBytes * 4;
@@ -137,7 +141,9 @@ final class Player {
         } else {
             return;
         }
-        vadPrevSample = prev;
+        synchronized (vadLock) {
+            vadPrevSample = prev;
+        }
         if (n <= 0) return;
         double rms = Math.sqrt(sumSq / n);
         int energy = (int) Math.min(255, Math.round(rms * 900.0));

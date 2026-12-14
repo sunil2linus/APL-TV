@@ -616,7 +616,7 @@ public class MainActivity extends Activity {
         }
         /* 1.0.11: Stream Info and the Quality button */
         @JavascriptInterface public String stats() { return (useMpv && mpvPlayer != null) ? mpvPlayer.stats() : (player != null ? player.stats() : "{}"); }
-        @JavascriptInterface public String audioVad() { return (!useMpv && player != null) ? player.audioVadJson() : "{}"; }
+        @JavascriptInterface public String audioVad() { return useMpv ? "{\"engine\":\"mpv\"}" : (player != null ? player.audioVadJson() : "{}"); }
         @JavascriptInterface public String videoTracks() { return (useMpv && mpvPlayer != null) ? mpvPlayer.videoJson() : (player != null ? player.videoJson() : "{}"); }
         @JavascriptInterface public void selectVideo(int index) { if (useMpv && mpvPlayer != null) mpvPlayer.selectVideo(index); else if (player != null) player.selectVideo(index); }
         /* AV Sync, in milliseconds: + the sound later, - earlier (Settings > Playback) */

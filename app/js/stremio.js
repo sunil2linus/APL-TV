@@ -479,7 +479,8 @@
                 });
             }
             return next().then(function (v) {
-                if (job.expired || v || !hasNativeDebrid()) return v;
+                // Keep on-device scrapers out of background probing when Stremio addons are present (they still run on Play / Versions)
+                if (job.expired || v || !hasNativeDebrid() || rawList.length) return v;
                 var cached = lookupTitle(type, tmdbId, imdb);
                 return auraCall(function (reqId) {
                     global.APLAndroid.scrapeAsync(reqId, type, imdb, scrapeTitleOf(cached), cached.year || 0, type === "series" ? 1 : 0, type === "series" ? 1 : 0);
@@ -1232,13 +1233,15 @@
             var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
                              list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
             var ordered = same ? [same].concat(list.filter(function (x) { return x !== same; })) : list.slice();
-            if (!same && sessionMaxGigs > 0) {
+            if (!same && sessionMaxGigs > 0 && sessionMaxKey === url && (Date.now() - sessionMaxAt) < 1200000) {
                 var comfy = [], heavy = [];
                 ordered.forEach(function (x) {
                     var g = gigs(textOf(x));
                     if (!g || g <= sessionMaxGigs * 1.25) comfy.push(x); else heavy.push(x);
                 });
                 if (comfy.length) ordered = comfy.concat(heavy);
+            } else if (sessionMaxKey && sessionMaxKey !== url) {
+                sessionMaxGigs = 0; sessionMaxKey = ""; sessionMaxAt = 0;
             }
             var nowFail = Date.now();
             var fresh = ordered.filter(function (x) {
@@ -1268,11 +1271,15 @@
         });
     }
 
-    var sessionMaxGigs = 0;
-    function rememberComfort(stream) {
+    var sessionMaxGigs = 0, sessionMaxKey = "", sessionMaxAt = 0;
+    function rememberComfort(stream, url) {
         if (!stream) return;
         var g = gigs(textOf(stream));
-        if (g > 0) sessionMaxGigs = sessionMaxGigs > 0 ? Math.min(sessionMaxGigs, g) : g;
+        if (g > 0) {
+            sessionMaxGigs = (sessionMaxKey === (url || "") && sessionMaxGigs > 0) ? Math.min(sessionMaxGigs, g) : g;
+            sessionMaxKey = url || "";
+            sessionMaxAt = Date.now();
+        }
     }
     function nextStepDown(stremioUrl, currentLink, listOverride) {
         var list = listOverride;

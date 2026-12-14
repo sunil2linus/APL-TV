@@ -337,7 +337,7 @@ final class Helper {
     }
     /* A website opened on the device must not use this service: the app's own page (file://, "null")
        and the phone page served here are let in; requests without an Origin are not from a page. */
-    private static boolean originOk(Req r) {
+    private boolean originOk(Req r) {
         String o = r.origin;
         if (o == null || o.isEmpty() || o.equals("null") || o.matches("(?i)^(file|app|wgt):.*")) return true;
         Matcher m = Pattern.compile("(?i)^https?://([^/:]+)(?::(\\d+))?$").matcher(o);

@@ -533,6 +533,7 @@
         return true;
     }
     function correlateVad(vad, cues) {
+        if (vad && vad.engine === "mpv") return { status: "mpv" };
         if (!vad || !Array.isArray(vad.bins) || !cues || !cues.length) return { status: "short" };
         var step = vad.step || 100;
         var raw = vad.bins.filter(function (b) { return Array.isArray(b) && b.length >= 2 && b[0] >= 0; });
@@ -662,6 +663,10 @@
             TV.toast(T("Subtitles synced ({d})", { d: fmtDelay() }));
             return;
         }
+        if (res.status === "mpv") {
+            TV.toast("Auto Sync (Audio) works with ExoPlayer — use Sync to a Line on libmpv");
+            return;
+        }
         if (res.status === "passthrough") {
             TV.toast("Auto Sync unavailable with HDMI passthrough — use Sync to a Line");
             return;
@@ -726,7 +731,11 @@
         items.push({ head: T("Settings") });
         items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
         if (ext && ext.cues.length && global.APLAndroid && global.APLAndroid.audioVad) {
-            items.push({ label: "Auto Sync (Audio)", sub: "Match subtitles to speech automatically", keep: true, run: autoSyncSubs });
+            var vadEng = "";
+            try { vadEng = (JSON.parse(global.APLAndroid.audioVad() || "{}") || {}).engine || ""; } catch (e) {}
+            if (vadEng !== "mpv") {
+                items.push({ label: "Auto Sync (Audio)", sub: "Match subtitles to speech automatically", keep: true, run: autoSyncSubs });
+            }
         }
         if (ext && ext.cues.length) items.push({ label: T("Sync to a Line"), sub: T("OK the moment you hear it"), keep: true, run: function () { openPop("line"); } });
         items.push({ label: T("Subtitle Style"), run: function () { closePop(); styleMenu(); } });
@@ -1334,7 +1343,7 @@
                 var resumePos = Math.max(0, TV.player.position ? TV.player.position() : 0);
                 clearBufPill();
                 if (TV.stremio.markFailed && badLink) TV.stremio.markFailed(badLink);
-                if (TV.stremio.rememberComfort) TV.stremio.rememberComfort(cand.stream);
+                if (TV.stremio.rememberComfort) TV.stremio.rememberComfort(cand.stream, curUrl);
                 if (/^stremio:/i.test(String(curUrl || "")) && TV.stremio.choose) TV.stremio.choose(curUrl, cand.stream);
                 popts.start = resumePos;
                 popts.forceExo = false;

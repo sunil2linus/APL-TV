@@ -22,3 +22,20 @@ jobs:
         run: python3 tools/check.py
       - name: VOD checks (fork)
         run: node tools/test-vod.js
+
+  android-compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Android SDK 36
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+      - name: Compile Android Java
+        run: gradle -p android :app:compileReleaseJavaWithJavac
