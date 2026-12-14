@@ -559,7 +559,8 @@
             if (g.cards.length) focusGrid(j); else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
         function openGrid(row) {
-            var g = grid = { row: row, src: row.all.slice(), items: [], cards: [], i: 0, step: 0, done: !row.def || !cfg.more, f: {}, inPills: false, p: 0 };
+            var savedTop = !!TV.pref("seeAllSort_" + row.title);
+            var g = grid = { row: row, src: row.all.slice(), items: [], cards: [], i: 0, step: 0, done: !row.def || !cfg.more, f: { top: savedTop }, inPills: false, p: 0 };
             g.pills = pillsOf(g);
             g.el = el("div", "wgrid");
             g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
@@ -674,13 +675,18 @@
         }
         function pillOk(g) {
             var p = g.pills[g.p], cur = g.items[g.i];
+            var resetTop = false;
             if (p.k === "all") g.f = { top: g.f.top };
             else if (p.k === "movie" || p.k === "series") g.f.kind = g.f.kind === p.k ? "" : p.k;
             else if (p.k === "year") g.f.year = !g.f.year;
             else if (p.k === "4k") g.f.k4 = !g.f.k4;
-            else if (p.k === "sort") g.f.top = !g.f.top;
+            else if (p.k === "sort") {
+                g.f.top = !g.f.top;
+                resetTop = true;
+                if (g.row && g.row.title) TV.setPref("seeAllSort_" + g.row.title, g.f.top);
+            }
             drawPills(g);
-            refill(g, cur && cur.id);
+            refill(g, resetTop ? null : (cur && cur.id));
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
         }
         var gridScreen = {

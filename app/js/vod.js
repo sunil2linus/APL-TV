@@ -326,7 +326,11 @@
             TV.toast("Cancelled");
         }
 
-        function sortNow() { var s = TV.pref(key + "Sort"); return s && s !== "default" ? s : "default"; }
+        function sortNow() {
+            var map = TV.pref(key + "CatSort") || {};
+            var s = (catId && map[catId]) || TV.pref(key + "Sort");
+            return s && s !== "default" ? s : "default";
+        }
         function sorted(list) {
             var how = sortNow();
             if (how === "default" || list.length < 2) return list;
@@ -346,9 +350,14 @@
             var cur = sortNow();
             TV.menu(T("Sort By"), SORTS.map(function (s) {
                 return { label: s[1], check: s[0] === cur, run: function () {
+                    var map = TV.pref(key + "CatSort") || {}, nextMap = {};
+                    Object.keys(map).forEach(function (k) { nextMap[k] = map[k]; });
+                    if (catId) nextMap[catId] = s[0];
+                    TV.setPref(key + "CatSort", nextMap);
                     TV.setPref(key + "Sort", s[0]);
                     paintHead();
-                    load(catId);
+                    load(catId, false);
+                    if (grid && grid.setScrollPx) grid.setScrollPx(0);
                     paintFocus();
                 } };
             }));

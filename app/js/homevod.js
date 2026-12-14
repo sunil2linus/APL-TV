@@ -317,7 +317,7 @@
         TV.stremio.imdbFallback = function (type, tmdbId, job) {
             var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
             if (!r) return Promise.resolve("");
-            return TV.stremio.cinemetaFind(type, [r.t, r.o], r.y, COUNTRY[r.l] || null, job);
+            return TV.stremio.cinemetaFind(type, [r.o, r.t], r.y, COUNTRY[r.l] || null, job);
         };
     }
 
@@ -638,7 +638,7 @@
             var l = r.l || f.lang || "", te = l === "te";
             REFS[(type === "series" ? "s" : "m") + r.id] = r;
             if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
-            if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0);
+            if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, (l === "id" && r.o) ? r.o : (r.t || r.o || ""), r.y || 0);
             if (S2.knownHas(type, r.id) !== null) continue;
             added++;
             pending++;
@@ -676,7 +676,7 @@
                 if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
                 if (!x) {
                     if (!S2 || !S2.account()) return;
-                    if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0);
+                    if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, (l === "id" && r.o) ? r.o : (r.t || r.o || ""), r.y || 0);
                     var known = S2.knownHas(type, r.id);
                     if (known === null) { hasUnknown = true; pending++; return; }
                     if (known !== true) return;

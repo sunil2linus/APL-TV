@@ -343,25 +343,35 @@
         var i = 0;
         function yearOf(m) { return parseInt(String(m.releaseInfo || m.year || ""), 10) || 0; }
         function near(m) { var y = yearOf(m); return !year || !y || Math.abs(y - year) <= 1; }
-        function checkCountry(list) {
+        function checkCountry(list, exactSet) {
             if ((job && job.expired) || !country || !list.length) return Promise.resolve("");
             var m = list.shift();
+            var isExact = !!(exactSet && exactSet[m.id]);
             return TV.fetchJSON(CINEMETA + "/meta/" + type + "/" + m.id + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
                 if (job && job.expired) return "";
-                var me = (j && j.meta) || {}, y = yearOf(me) || yearOf(m);
+                var me = (j && j.meta) || {}, y = yearOf(me) || yearOf(m), cStr = String(me.country || "").trim();
                 cacheMeta(m.id, me.name ? me : m);
-                return country.test(String(me.country || "")) && (!year || !y || Math.abs(y - year) <= 1) ? m.id : checkCountry(list);
-            }, function () { return checkCountry(list); });
+                var countryOk = cStr ? country.test(cStr) : isExact;
+                return countryOk && (!year || !y || Math.abs(y - year) <= 1) ? m.id : checkCountry(list, exactSet);
+            }, function () { return isExact ? m.id : checkCountry(list, exactSet); });
         }
         function next() {
             if ((job && job.expired) || i >= names.length) return Promise.resolve("");
             var name = names[i++], want = foldT(name);
             return TV.fetchJSON(CINEMETA + "/catalog/" + type + "/top/search=" + encodeURIComponent(name) + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
                 if (job && job.expired) return "";
-                var metas = ((j && j.metas) || []).filter(function (m) { return /^tt\d+$/.test(m.id || ""); }), exact = "";
-                metas.forEach(function (m) { if (!exact && want && foldT(m.name) === want && near(m)) { exact = m.id; cacheMeta(m.id, m); } });
-                if (exact) return exact;
-                return checkCountry(metas.filter(near).slice(0, 3)).then(function (id) { return id || next(); });
+                var metas = ((j && j.metas) || []).filter(function (m) { return /^tt\d+$/.test(m.id || ""); });
+                var nearMetas = metas.filter(near);
+                var exactHits = nearMetas.filter(function (m) { return want && foldT(m.name) === want; });
+                // When a target country is known (e.g. Indonesian), verify country on exact-name hits so same-name foreign/English films are rejected
+                if (!country && exactHits.length) {
+                    cacheMeta(exactHits[0].id, exactHits[0]);
+                    return exactHits[0].id;
+                }
+                var exactSet = {};
+                exactHits.forEach(function (m) { exactSet[m.id] = 1; });
+                var cands = exactHits.concat(nearMetas.filter(function (m) { return !exactSet[m.id]; })).slice(0, 4);
+                return checkCountry(cands, exactSet).then(function (id) { return id || next(); });
             }, next);
         }
         return next();
