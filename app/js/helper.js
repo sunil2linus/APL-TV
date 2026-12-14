@@ -192,7 +192,7 @@
                 return json(r).ratings || {};
             });
         },
-        session: function () { return call("/session", { method: "POST", body: "{}" }).then(json); },
+        session: function () { return call("/session", { method: "POST", body: "{}", timeout: 5000 }).then(json); },
         /* Stremio's torrent engine started by the service (Samsung): { ok, base } (an older service: not known) */
         stremioEngine: function () {
             return call("/stremio/engine", { timeout: 32000 }).then(function (r) {

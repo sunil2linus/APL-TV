@@ -67,6 +67,8 @@ import javax.net.ssl.X509TrustManager;
       ratings file), /log. */
 final class Helper {
     private static final int PORT = 8765;
+    private static final int[] PORTS = { 8765, 8766, 8767, 8768, 8769 };
+    private volatile int boundPort = PORT;
     private static final long SESSION_MS = 20 * 60 * 1000L, EPG_KEEP_MS = 10 * 60 * 1000L, IMDB_DAY = 24 * 3600 * 1000L;
     private static final String UA = "APL TV (Android)";
     private final Context ctx;
@@ -114,10 +116,22 @@ final class Helper {
         running = true;
         bg(() -> {
             try {
-                server = new ServerSocket();
-                server.setReuseAddress(true);
-                server.bind(new InetSocketAddress(PORT));
-                log("listening on " + PORT);
+                IOException lastErr = null;
+                for (int p : PORTS) {
+                    try {
+                        ServerSocket ss = new ServerSocket();
+                        ss.setReuseAddress(true);
+                        ss.bind(new InetSocketAddress(p));
+                        server = ss;
+                        boundPort = p;
+                        lastErr = null;
+                        break;
+                    } catch (IOException e) {
+                        lastErr = e;
+                    }
+                }
+                if (server == null) throw lastErr != null ? lastErr : new IOException("no free helper port");
+                log("listening on " + boundPort);
                 while (running) {
                     Socket s = server.accept();
                     bg(() -> serve(s));
@@ -329,7 +343,7 @@ final class Helper {
         Matcher m = Pattern.compile("(?i)^https?://([^/:]+)(?::(\\d+))?$").matcher(o);
         if (!m.find()) return false;
         String port = m.group(2) == null ? "80" : m.group(2), host = m.group(1);
-        return port.equals(String.valueOf(PORT)) && (host.equals("127.0.0.1") || host.equals("localhost") || lanAddresses().contains(host));
+        return port.equals(String.valueOf(boundPort)) && (host.equals("127.0.0.1") || host.equals("localhost") || lanAddresses().contains(host));
     }
     private static String allowOrigin(Req r) { return r.origin == null || r.origin.isEmpty() ? null : r.origin; }
 
@@ -418,7 +432,7 @@ final class Helper {
             JSONArray urls = new JSONArray();
             synchronized (lock) {
                 editToken = newToken(); editAt = System.currentTimeMillis(); editData = new String(r.body, StandardCharsets.UTF_8); editSaved = null; editWrong = 0;
-                for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/edit?k=" + editToken);
+                for (String a : lanAddresses()) urls.put("http://" + a + ":" + boundPort + "/edit?k=" + editToken);
                 json(out, r, 200, "{\"token\":" + JSONObject.quote(editToken) + ",\"urls\":" + urls + "}");
             }
             return;
@@ -461,7 +475,7 @@ final class Helper {
             JSONArray urls = new JSONArray();
             synchronized (lock) {
                 sessionToken = newToken(); sessionAt = System.currentTimeMillis(); wrong = 0; pending.clear();
-                for (String a : lanAddresses()) urls.put("http://" + a + ":" + PORT + "/?k=" + sessionToken);
+                for (String a : lanAddresses()) urls.put("http://" + a + ":" + boundPort + "/?k=" + sessionToken);
                 json(out, r, 200, "{\"token\":" + JSONObject.quote(sessionToken) + ",\"urls\":" + urls + "}");
             }
             return;
