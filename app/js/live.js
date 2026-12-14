@@ -16,7 +16,7 @@
     var FULL = [0, 0, 1920, 1080];
     var root, hero, wait, chipStrip, cardsBox, nextBox, hint, cards, chipEls = [], cats = [], catIndex = 0, chipScroll = 0;
     var zone = "cards", playing = null, visible = false, built = false, previewTimer = null, chipTimer = null;
-    var mLive = null, mStage = null, mVideo = null, mWait = null, mStageInfo = null, mCats = null, mList = null, mItems = [], mRendered = 0;
+    var mLive = null, mStage = null, mVideo = null, mWait = null, mStageInfo = null, mRight = null, mCats = null, mSub = null, mSubHead = null, mList = null, mItems = [], mRendered = 0, mSubOpen = false;
     var tvLive = null, tvCatBox = null, tvChanBox = null, tvVideo = null, tvEpg = null, catVList = null, chanVList = null;
     var movingCat = false, moveBackup = null;
     var catHoldTimer = null, catHoldX = 0, catHoldY = 0, catHoldIdx = -1;
@@ -335,19 +335,55 @@
             var ch = playing || cards.current();
             if (ch) fullScreen(ch);
         });
-        var mRight = el("div", "mlive__right");
+        mRight = el("div", "mlive__right");
         mCats = el("div", "mlive__cats");
+        mSub = el("div", "mlive__sub");
+        mSubHead = el("div", "mlive__subhead");
         mList = el("div", "mlive__list");
         mList.addEventListener("scroll", function () {
             if (mRendered < mItems.length && mList.scrollTop + mList.clientHeight >= mList.scrollHeight - 400) {
                 appendMobileRows(80);
             }
         });
+        mSub.appendChild(mSubHead);
+        mSub.appendChild(mList);
         mRight.appendChild(mCats);
-        mRight.appendChild(mList);
+        mRight.appendChild(mSub);
         mLive.appendChild(mStage);
         mLive.appendChild(mRight);
         root.appendChild(mLive);
+    }
+
+    function setMobileSub(open) {
+        mSubOpen = !!open;
+        if (mRight) mRight.classList.toggle("has-sub", mSubOpen);
+        if (mSubOpen && mCats) {
+            var cur = mCats.querySelector(".mlive__cat.is-current");
+            if (cur && cur.scrollIntoView) {
+                try { cur.scrollIntoView({ block: "nearest", behavior: "smooth" }); } catch (e) { try { cur.scrollIntoView(false); } catch (e2) {} }
+            }
+        }
+    }
+
+    function updateMobileSubHead() {
+        if (!mSubHead) return;
+        mSubHead.innerHTML = "";
+        var c = cats[catIndex];
+        var backBtn = el("div", "mlive__subback");
+        backBtn.setAttribute("role", "button");
+        backBtn.innerHTML = "<span class='mlive__subchev'>‹</span><span class='mlive__subtitle'>" + esc(c ? c.name : T("Live TV")) + "</span>" +
+            (c && c.count ? "<span class='mlive__subcnt'>" + esc(String(c.count)) + "</span>" : "");
+        backBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            setMobileSub(false);
+        });
+        var curSort = TV.pref("chanOrder") || "default";
+        var sortLbl = curSort === "az" ? "A–Z" : curSort === "za" ? "Z–A" : "Sort";
+        var sortBtn = el("div", "mlive__sort", "⇅ " + esc(sortLbl));
+        sortBtn.setAttribute("role", "button");
+        sortBtn.addEventListener("click", function (ev) { ev.stopPropagation(); cycleChanSort(); });
+        mSubHead.appendChild(backBtn);
+        mSubHead.appendChild(sortBtn);
     }
 
     function updateMobileStage(ch) {
@@ -382,21 +418,33 @@
     function renderMobileCats() {
         if (!mCats) return;
         mCats.innerHTML = "";
-        var curSort = TV.pref("chanOrder") || "default";
-        var sortLbl = curSort === "az" ? "A–Z" : curSort === "za" ? "Z–A" : "Sort";
-        var sortBtn = el("div", "mlive__cat mlive__sort", "⇅ " + esc(sortLbl));
-        sortBtn.addEventListener("click", function (ev) { ev.stopPropagation(); cycleChanSort(); });
-        mCats.appendChild(sortBtn);
+        var hdr = el("div", "mlive__cathead", esc(T("Categories")));
+        hdr.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if (mSubOpen) setMobileSub(false);
+        });
+        mCats.appendChild(hdr);
         cats.forEach(function (c, i) {
-            var b = el("div", "mlive__cat" + (i === catIndex ? " is-current" : ""));
-            var ic = c.id === "fav" ? TV.icon("star", 20) : c.id === "pick" ? TV.icon("list", 20) : "";
-            b.innerHTML = (ic ? ic : "") + "<span>" + esc(c.name) + (c.count ? " (" + c.count + ")" : "") + "</span>";
+            if (!c || c.id === "pick") return;
+            var isCur = i === catIndex;
+            var b = el("div", "mlive__cat" + (isCur ? " is-current" : ""));
+            var ic = c.id === "fav" ? TV.icon("star", 20) : c.mine ? TV.icon("tv", 20) : "";
+            b.innerHTML = (ic ? "<span class='mlive__catic'>" + ic + "</span>" : "") +
+                "<span class='mlive__catname'>" + (c.tag ? "<span class='lrow__flag'>" + esc(c.tag) + "</span>" : "") + esc(c.name) + "</span>" +
+                (c.count ? "<span class='mlive__catn'>" + esc(String(c.count)) + "</span>" : "") +
+                "<span class='mlive__catchev'>›</span>";
             b.addEventListener("click", function (ev) {
                 ev.stopPropagation();
+                if (mSubOpen && i === catIndex) {
+                    setMobileSub(false);
+                    return;
+                }
                 TV.live.selectCat(i);
+                setMobileSub(true);
             });
             mCats.appendChild(b);
         });
+        updateMobileSubHead();
     }
 
     function makeMobileRow(ch, idx) {
@@ -479,6 +527,7 @@
 
     function renderMobileList(items) {
         if (!mList) return;
+        updateMobileSubHead();
         mItems = items || [];
         mRendered = 0;
         mList.innerHTML = "";
@@ -1088,6 +1137,7 @@
         /* Back (#47, as in TiviMate): deep in a list, to its first channel; there, to All Channels; then out as before */
         backHandled: function () {
             if (movingCat) { cancelCatMove(); return true; }
+            if (isMobileUi() && mSubOpen) { setMobileSub(false); return true; }
             if (zone === "chips") { zone = "cards"; cards.setActive(true); paintChips(); return true; }
             if (cards.items.length && cards.index > 0) { cards.focus(0); TV.sound.tick(); return true; }
             var all = -1;

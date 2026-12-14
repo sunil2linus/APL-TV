@@ -145,7 +145,7 @@
 
     function findVScroller(target, scope) {
         // Native-scrollable popup / menu lists (.menu__list, .osd__poplist, .mdrawer, .mlive__list): let browser scroll natively at 120fps
-        if (closest(target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list")) return null;
+        if (closest(target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats")) return null;
         var vlClip = closest(target, ".osd__listclip, .tvlive__cats, .tvlive__chans");
         if (vlClip) {
             if (vlClip.classList.contains("is-moving-cat")) return null;
