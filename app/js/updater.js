@@ -63,6 +63,7 @@
     function check(manual) {
         if (busy) return Promise.resolve();
         if (TV.PREVIEW) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
+        if (!manual && TV.isWifi && !TV.isWifi()) return Promise.resolve();
         busy = true;
         if (manual) TV.toast(T("Checking for an update…"));
         var baseUrl = raw();

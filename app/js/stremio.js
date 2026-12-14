@@ -456,6 +456,13 @@
     var FAILED_DEBRID_TTL = 10 * 60 * 1000;
     function pumpHas() {
         if (hasGapTimer) return;
+        // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
+        if (TV.isWifi && !TV.isWifi()) {
+            if (!hasPlayTimer) {
+                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 15000);
+            }
+            return;
+        }
         var isMob = !!(document.body && document.body.classList.contains("is-mobile"));
         var pState = (TV.player && TV.player.state) ? TV.player.state() : "";
         var busy = (TV.detail && TV.detail.isOpen && TV.detail.isOpen())

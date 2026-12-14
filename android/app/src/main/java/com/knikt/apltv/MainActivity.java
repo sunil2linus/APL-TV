@@ -707,6 +707,19 @@ public class MainActivity extends Activity {
                 }
             });
         }
+        @JavascriptInterface public boolean isWifi() {
+            try {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm == null) return true;
+                android.net.Network net = cm.getActiveNetwork();
+                if (net == null) return false;
+                android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(net);
+                if (nc == null) return true;
+                return nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+                    || nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+            } catch (Throwable ignored) { return true; }
+        }
         @JavascriptInterface public float getBrightness() {
             try {
                 float b = windowBrightness;

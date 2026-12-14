@@ -545,6 +545,20 @@
     };
     setTimeout(loadSounds, 400);
 
+    TV.isWifi = function () {
+        try {
+            if (global.APLAndroid && global.APLAndroid.isWifi) return !!global.APLAndroid.isWifi();
+        } catch (e) {}
+        try {
+            var c = global.navigator && (global.navigator.connection || global.navigator.mozConnection || global.navigator.webkitConnection);
+            if (c) {
+                if (c.type === "cellular" || c.saveData) return false;
+                if (c.type === "wifi" || c.type === "ethernet") return true;
+            }
+        } catch (e2) {}
+        return true;
+    };
+
     /* ---------- toast ---------- */
     var toastTimer = null;
     TV.toast = function (msg, long) {

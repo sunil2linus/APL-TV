@@ -590,6 +590,7 @@
     var refreshBusy = false, periodicTimer = null;
     function checkDueRefresh() {
         if (refreshBusy) return;
+        if (TV.isWifi && !TV.isWifi()) return;
         var old = sources().filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
         if (!old.length) return;
         var heavy = old.some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
