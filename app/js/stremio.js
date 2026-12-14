@@ -457,20 +457,19 @@
     function pumpHas() {
         if (hasGapTimer) return;
         var isMob = !!(document.body && document.body.classList.contains("is-mobile"));
-        var busy = isMob
-            ? (interactiveStreams > 0)
-            : ((TV.player && TV.player.state && TV.player.state() === "PLAYING")
-                || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
-                || interactiveStreams > 0);
+        var pState = (TV.player && TV.player.state) ? TV.player.state() : "";
+        var busy = (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
+            || interactiveStreams > 0
+            || (isMob ? (pState === "OPENING" || pState === "BUFFERING") : (pState === "PLAYING" || pState === "OPENING" || pState === "BUFFERING"));
         if (busy) {
             if (!hasPlayTimer) {
-                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, isMob ? 1500 : 3000);
+                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 3000);
             }
             return;
         }
-        var maxRun = isMob ? 3 : 1;
-        var gap = isMob ? 150 : HAS_GAP;
-        if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
+        // Keep background probing gentle (1 at a time, spaced apart) so movie loads and Debrid/addon rate limits are never congested
+        var gap = isMob ? 500 : HAS_GAP;
+        if (hasRunning >= 1 || !hasQueue.length) { scheduleRetries(); return; }
         var j = hasQueue.shift();
         hasRunning++;
         (function (j) {
@@ -484,12 +483,13 @@
                     cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
                 }
                 if (v) told();
-                pumpHas();
+                if (hasQueue.length) {
+                    hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
+                } else {
+                    scheduleRetries();
+                }
             });
         })(j);
-        if (hasRunning < maxRun && hasQueue.length) {
-            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
-        }
     }
     /* Ask in the background (once); cb(true|false) when known. first: before the others (what is on the screen) */
     function wantHas(type, tmdbId, cb, first, imdb) {
