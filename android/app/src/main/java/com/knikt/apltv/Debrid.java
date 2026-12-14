@@ -358,7 +358,7 @@ final class Debrid {
                                     if (fid >= 0) selected.add(new FileItem(fid, fname, f.optLong("bytes", 0L)));
                                 }
                             }
-                            FileItem hit = pickVideoFile(selected, season, episode);
+                            FileItem hit = pickVideoFile(selected, season, episode, true);
                             if (hit != null) {
                                 int linkIdx = selected.indexOf(hit);
                                 if (linkIdx >= 0 && linkIdx < links.length() && !links.isNull(linkIdx)) {
@@ -597,6 +597,10 @@ final class Debrid {
     /* ---------- file selection ---------- */
 
     static FileItem pickVideoFile(List<FileItem> files, int season, int episode) {
+        return pickVideoFile(files, season, episode, false);
+    }
+
+    static FileItem pickVideoFile(List<FileItem> files, int season, int episode, boolean strictEpisode) {
         if (files == null || files.isEmpty()) return null;
 
         List<FileItem> candidates = new ArrayList<>();
@@ -636,7 +640,7 @@ final class Debrid {
             }
             if (bestStrict != null) return bestStrict;
             if (bestEpisodeOnly != null) return bestEpisodeOnly;
-            if (candidates.size() > 1) return null;
+            if (strictEpisode || candidates.size() > 1) return null;
         }
 
         FileItem largest = null;

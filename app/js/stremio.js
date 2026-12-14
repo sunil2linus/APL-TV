@@ -1064,7 +1064,17 @@
         bits.push(from || x.addon || "Stremio");
         return bits.join(" · ");
     }
-    var picks = TV.load("stremioPicks", {}) || {}, chosen = {}, cache = {}, streamTextByLink = {};
+    var picks = TV.load("stremioPicks", {}) || {}, chosen = {}, cache = {}, streamTextByLink = TV.load("stremioStreamMeta", {}) || {};
+    var keepStreamMeta = TV.debounce(function () {
+        var ks = Object.keys(streamTextByLink);
+        if (ks.length > 80) ks.slice(0, ks.length - 80).forEach(function (k) { delete streamTextByLink[k]; });
+        TV.save("stremioStreamMeta", streamTextByLink);
+    }, 3000);
+    function noteStreamMeta(link, txt) {
+        if (!link || !txt) return;
+        streamTextByLink[link] = String(txt).slice(0, 220);
+        keepStreamMeta();
+    }
     function remember(key, x) {
         var k = Object.keys(picks);
         if (k.length > 200) delete picks[k[0]];
@@ -1105,7 +1115,7 @@
         }
         r.playable.forEach(function (x) {
             x.te = bonus(textOf(x), id); x.score = score(x, titleInfo) + x.te; x.label = describe(x);
-            if (x.link) streamTextByLink[x.link] = streamFullText(x);
+            if (x.link) noteStreamMeta(x.link, streamFullText(x));
         });
         r.playable.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
         (r.others || []).forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x, titleInfo) + x.te; x.label = describe(x); });
@@ -1152,7 +1162,7 @@
     /* The version chosen on the title's page: played now, and next time for this title */
     function choose(url, x) {
         chosen[url] = x.link;
-        if (x && x.link) streamTextByLink[x.link] = streamFullText(x);
+        if (x && x.link) noteStreamMeta(x.link, streamFullText(x));
         var r = cache[url] && cache[url].r;
         if (r && r.showKey) remember(r.showKey, x);
         else { picks["t:" + url] = { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || "") }; TV.save("stremioPicks", picks); }

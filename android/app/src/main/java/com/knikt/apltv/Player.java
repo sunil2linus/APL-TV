@@ -348,8 +348,8 @@ final class Player {
             totalMb = mi.totalMem >> 20;
         }
         boolean highRam = !Crash.small(act) && totalMb >= 3000;
-        long maxBuf = Crash.small(act) ? (32L << 20) : (highRam ? (256L << 20) : (128L << 20));
-        long heapShare = highRam ? ((heapMb << 20) / 2) : ((heapMb << 20) / 4);
+        long maxBuf = Crash.small(act) ? (32L << 20) : (highRam ? (200L << 20) : (128L << 20));
+        long heapShare = highRam ? ((heapMb << 20) / 3) : ((heapMb << 20) / 4);
         int bufferBytes = (int) Math.max(16L << 20, Math.min(maxBuf, heapShare));
         DefaultLoadControl load = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(15000, 50000, 1000, 2500)
