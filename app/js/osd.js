@@ -89,6 +89,7 @@
         root.className = "osd is-on" + (m === "vod" ? " osd--vod" : "");
         applySubStyle();
         document.body.classList.add("is-fullscreen");
+        try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(true); } catch (e) {}
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("landscape"); } catch (e) {}
         try {
             var pb = TV.pref ? TV.pref("playerBrightness") : null;
@@ -120,6 +121,7 @@
         scrub = null; pop = null;
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
+        try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("auto"); } catch (e) {}
         try {
             if (global.APLAndroid && global.APLAndroid.resetBrightness) global.APLAndroid.resetBrightness();

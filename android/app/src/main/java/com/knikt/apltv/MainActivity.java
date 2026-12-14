@@ -197,31 +197,56 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     private void applyFullscreen() {
         try {
+            boolean wantFs = !isMobileMode() || videoFullscreen;
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             if (windowBrightness >= 0f && windowBrightness <= 1f) {
                 lp.screenBrightness = windowBrightness;
             }
-            if (Build.VERSION.SDK_INT >= 30) {
-                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                getWindow().setAttributes(lp);
-                getWindow().setDecorFitsSystemWindows(false);
-                WindowInsetsController ic = getWindow().getInsetsController();
-                if (ic != null) {
-                    ic.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
-                    ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (wantFs) {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                if (Build.VERSION.SDK_INT >= 30) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                    getWindow().setAttributes(lp);
+                    getWindow().setDecorFitsSystemWindows(false);
+                    WindowInsetsController ic = getWindow().getInsetsController();
+                    if (ic != null) {
+                        ic.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        ic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    }
+                } else {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                        getWindow().setAttributes(lp);
+                    }
+                    getWindow().getDecorView().setSystemUiVisibility(
+                            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
                 }
             } else {
-                if (Build.VERSION.SDK_INT >= 28) {
-                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                getWindow().setStatusBarColor(Color.parseColor("#06070b"));
+                getWindow().setNavigationBarColor(Color.parseColor("#0e1018"));
+                if (Build.VERSION.SDK_INT >= 30) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
                     getWindow().setAttributes(lp);
+                    getWindow().setDecorFitsSystemWindows(true);
+                    WindowInsetsController ic = getWindow().getInsetsController();
+                    if (ic != null) {
+                        ic.show(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                        ic.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                    }
+                } else {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                        getWindow().setAttributes(lp);
+                    }
+                    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
                 }
-                getWindow().getDecorView().setSystemUiVisibility(
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
             }
         } catch (Throwable ignored) {}
     }
@@ -235,6 +260,7 @@ public class MainActivity extends Activity {
     private static final String PAGE = "file:///android_asset/app/index.html";
     private FrameLayout stage;
     private volatile float windowBrightness = -1f;
+    private volatile boolean videoFullscreen = false;
     /* The page: the WebView and its settings (made again when Android stopped the old one, pageGone) */
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private WebView makePage() {
@@ -660,7 +686,15 @@ public class MainActivity extends Activity {
                 } else {
                     setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
                 }
+                applyFullscreen();
                 fitWebView();
+            });
+        }
+        @JavascriptInterface public void setFullscreen(boolean on) {
+            videoFullscreen = on;
+            runOnUiThread(() -> {
+                applyFullscreen();
+                if (stage != null) stage.post(MainActivity.this::fitWebView);
             });
         }
         @JavascriptInterface public void setOrientation(String mode) {
