@@ -1323,6 +1323,7 @@
     function vodPlay(o) {
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
         clearBufPill();
+        if (TV.stremio && !/^(stremio:|debrid:\/\/)/i.test(String(o.url || ""))) TV.stremio._lastStreamText = "";
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
@@ -1431,9 +1432,9 @@
                 stateBox.classList.remove("is-on"); clearBufPill();
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
-                // Silent 0:00 failover #1: if libmpv failed before video started, retry the same link on ExoPlayer
+                // Silent 0:00 failover #1: if libmpv was actually used and failed before video started, retry the same link on ExoPlayer
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
-                if (playedFrames < 3 && vod === o && TV.pref("vodPlayer") === "mpv" && !popts.forceExo) {
+                if (playedFrames < 3 && vod === o && popts._usedMpv && !popts.forceExo) {
                     TV.log("osd: libmpv failed (" + e + "), falling back to ExoPlayer");
                     popts.forceExo = true;
                     playedFrames = 0;

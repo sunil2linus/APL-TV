@@ -186,29 +186,12 @@ final class MpvPlayer {
                 am.getMemoryInfo(mi);
                 totalMb = mi.totalMem >> 20;
             }
-            boolean diskCache = false;
-            try {
-                java.io.File cacheDir = new java.io.File(act.getCacheDir(), "mpv-cache");
-                if (cacheDir.exists() || cacheDir.mkdirs()) {
-                    lib.setOptionString("cache-on-disk", "yes");
-                    lib.setOptionString("cache-dir", cacheDir.getAbsolutePath());
-                    diskCache = true;
-                }
-            } catch (Throwable ignored) {}
-            if (diskCache) {
-                if (totalMb >= 3000) {
-                    lib.setOptionString("demuxer-max-bytes", "1024MiB");
-                    lib.setOptionString("demuxer-max-back-bytes", "128MiB");
-                } else {
-                    lib.setOptionString("demuxer-max-bytes", "256MiB");
-                    lib.setOptionString("demuxer-max-back-bytes", "32MiB");
-                }
-            } else if (totalMb > 0 && totalMb <= 2200) {
+            if (totalMb > 0 && totalMb <= 2200) {
                 lib.setOptionString("demuxer-max-bytes", "48MiB");
                 lib.setOptionString("demuxer-max-back-bytes", "12MiB");
             } else if (totalMb >= 3000) {
-                lib.setOptionString("demuxer-max-bytes", "150MiB");
-                lib.setOptionString("demuxer-max-back-bytes", "50MiB");
+                lib.setOptionString("demuxer-max-bytes", "256MiB");
+                lib.setOptionString("demuxer-max-back-bytes", "64MiB");
             } else {
                 lib.setOptionString("demuxer-max-bytes", "64MiB");
                 lib.setOptionString("demuxer-max-back-bytes", "20MiB");

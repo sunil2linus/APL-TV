@@ -331,20 +331,51 @@ final class Debrid {
             throw new IOException("Real-Debrid API key not configured");
         }
 
-        // Reuse an already-downloaded Real-Debrid movie torrent with the same hash instead of adding duplicates
-        if (season <= 0 && episode <= 0) {
-            JSONObject existing = findExistingRdTorrent(key, hash);
-            if (existing != null) {
-                JSONArray links = existing.optJSONArray("links");
-                String first = (links != null && links.length() > 0 && !links.isNull(0)) ? links.optString(0, "").trim() : "";
-                if (!first.isEmpty()) {
-                    try {
-                        JSONObject unrestricted = rdPostForm(RD_BASE + "/unrestrict/link", key, "link=" + urlEncode(first));
-                        String downloadUrl = optStr(unrestricted, "download");
-                        if (!downloadUrl.isEmpty()) return downloadUrl;
-                    } catch (Throwable ignored) {}
+        // Reuse an already-downloaded Real-Debrid torrent with the same hash (both movies and episodes)
+        JSONObject existing = findExistingRdTorrent(key, hash);
+        if (existing != null) {
+            try {
+                String reuseLink = "";
+                if (season <= 0 && episode <= 0) {
+                    JSONArray links = existing.optJSONArray("links");
+                    if (links != null && links.length() > 0 && !links.isNull(0)) {
+                        reuseLink = links.optString(0, "").trim();
+                    }
+                } else {
+                    String existId = optStr(existing, "id");
+                    if (!existId.isEmpty()) {
+                        JSONObject info = rdGetJson(RD_BASE + "/torrents/info/" + urlEncode(existId), key);
+                        JSONArray rawFiles = info.optJSONArray("files");
+                        JSONArray links = info.optJSONArray("links");
+                        if (rawFiles != null && links != null && links.length() > 0) {
+                            List<FileItem> selected = new ArrayList<>();
+                            for (int i = 0; i < rawFiles.length(); i++) {
+                                JSONObject f = rawFiles.optJSONObject(i);
+                                if (f != null && f.optInt("selected", 0) == 1) {
+                                    int fid = f.optInt("id", -1);
+                                    String fname = optStr(f, "path");
+                                    if (fname.isEmpty()) fname = optStr(f, "name");
+                                    if (fid >= 0) selected.add(new FileItem(fid, fname, f.optLong("bytes", 0L)));
+                                }
+                            }
+                            FileItem hit = pickVideoFile(selected, season, episode);
+                            if (hit != null) {
+                                int linkIdx = selected.indexOf(hit);
+                                if (linkIdx >= 0 && linkIdx < links.length() && !links.isNull(linkIdx)) {
+                                    reuseLink = links.optString(linkIdx, "").trim();
+                                } else if (links.length() == 1 && !links.isNull(0)) {
+                                    reuseLink = links.optString(0, "").trim();
+                                }
+                            }
+                        }
+                    }
                 }
-            }
+                if (!reuseLink.isEmpty()) {
+                    JSONObject unrestricted = rdPostForm(RD_BASE + "/unrestrict/link", key, "link=" + urlEncode(reuseLink));
+                    String downloadUrl = optStr(unrestricted, "download");
+                    if (!downloadUrl.isEmpty()) return downloadUrl;
+                }
+            } catch (Throwable ignored) {}
         }
 
         String magnet = "magnet:?xt=urn:btih:" + hash;

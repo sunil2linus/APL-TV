@@ -352,7 +352,7 @@ final class Player {
         long heapShare = highRam ? ((heapMb << 20) / 2) : ((heapMb << 20) / 4);
         int bufferBytes = (int) Math.max(16L << 20, Math.min(maxBuf, heapShare));
         DefaultLoadControl load = new DefaultLoadControl.Builder()
-            .setBufferDurationsMs(highRam ? 20000 : 15000, highRam ? 90000 : 50000, 1000, 2500)
+            .setBufferDurationsMs(15000, 50000, 1000, 2500)
             .setTargetBufferBytes(bufferBytes).build();
         meter = new DefaultBandwidthMeter.Builder(act).build();
         exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
