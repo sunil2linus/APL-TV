@@ -21,9 +21,14 @@
         if (url === bgUrl) return;
         bgUrl = url;
         TV.uncalm(bgTimer);
+        if (!url) {
+            var a0 = TV.$("bgImgA"), o0 = TV.$("bgImgB");
+            if (a0) a0.classList.remove("is-on");
+            if (o0) o0.classList.remove("is-on");
+            return;
+        }
         bgTimer = TV.calm(function () {
             var a = TV.$(bgFlip ? "bgImgA" : "bgImgB"), o = TV.$(bgFlip ? "bgImgB" : "bgImgA");
-            if (!url) { a.classList.remove("is-on"); o.classList.remove("is-on"); return; }
             var im = new Image();
             im.onload = function () {
                 var swap = function () {

@@ -67,6 +67,7 @@
         tabIndex = i;
         if (current !== id) {
             if (current && viewOf(current)) viewOf(current).hide();
+            TV.bg("");
             document.querySelectorAll(".view").forEach(function (v) { v.classList.remove("is-on"); });
             TV.$("v-" + id).classList.add("is-on");
             current = id;
@@ -94,6 +95,7 @@
     var screen = {
         key: function (code) {
             var K = TV.KEY;
+            if (!TV.isBack(code)) quitAt = 0;
             if (focusOn === "tabs") {
                 if (code === K.LEFT || code === K.RIGHT) {
                     var n = tabIndex + (code === K.LEFT ? -1 : 1);
@@ -124,8 +126,17 @@
         canHold: function () { var v = viewOf(current); return focusOn === "view" && !!v.longOk && (!v.canHold || v.canHold()); },
         longOk: function () { viewOf(current).longOk(); }
     };
+    var quitAt = 0;
     function askQuit() {
-        TV.alert({ title: T("Quit APL TV?"), buttons: [{ label: T("Quit"), run: function () { TV.player.stop(); TV.exit(); } }, { label: T("Cancel") }], focus: 1 });
+        var now = Date.now();
+        if (now - quitAt < 2500) {
+            quitAt = 0;
+            TV.player.stop();
+            TV.exit();
+            return;
+        }
+        quitAt = now;
+        TV.toast("Press Back again to exit");
     }
 
     // a media server added or removed: its tab comes or goes
