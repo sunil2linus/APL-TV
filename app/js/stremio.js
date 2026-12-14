@@ -1232,6 +1232,14 @@
             var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
                              list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
             var ordered = same ? [same].concat(list.filter(function (x) { return x !== same; })) : list.slice();
+            if (!same && sessionMaxGigs > 0) {
+                var comfy = [], heavy = [];
+                ordered.forEach(function (x) {
+                    var g = gigs(textOf(x));
+                    if (!g || g <= sessionMaxGigs * 1.25) comfy.push(x); else heavy.push(x);
+                });
+                if (comfy.length) ordered = comfy.concat(heavy);
+            }
             var nowFail = Date.now();
             var fresh = ordered.filter(function (x) {
                 var fAt = failedDebrid[x.link];
@@ -1260,17 +1268,74 @@
         });
     }
 
+    var sessionMaxGigs = 0;
+    function rememberComfort(stream) {
+        if (!stream) return;
+        var g = gigs(textOf(stream));
+        if (g > 0) sessionMaxGigs = sessionMaxGigs > 0 ? Math.min(sessionMaxGigs, g) : g;
+    }
+    function nextStepDown(stremioUrl, currentLink, listOverride) {
+        var list = listOverride;
+        if (!list) {
+            var c = stremioUrl && cache[stremioUrl];
+            if (!c && stremioUrl) {
+                // Match resolved imdb URL if cached under stremio:<src>:<type>:<imdb>
+                var keys = Object.keys(cache);
+                for (var ki = keys.length - 1; ki >= 0; ki--) {
+                    var pl = cache[keys[ki]] && cache[keys[ki]].r && cache[keys[ki]].r.playable;
+                    if (pl && pl.some(function (x) { return x.link === currentLink; })) { list = pl; break; }
+                }
+            } else if (c && c.r && c.r.playable) {
+                list = c.r.playable;
+            }
+        }
+        if (!list || list.length < 2) return null;
+        var cur = list.filter(function (x) { return x.link === currentLink; })[0] || list[0];
+        var curT = cur ? textOf(cur) : "", curQ = qualityOf(curT), curG = gigs(curT);
+        var nowF = Date.now();
+        var avail = list.filter(function (x) {
+            if (!x || !x.link || x.link === currentLink) return false;
+            var fAt = failedDebrid[x.link];
+            return !fAt || (nowF - fAt) > FAILED_DEBRID_TTL;
+        });
+        if (!avail.length) return null;
+        function pickBest(arr) { return arr && arr.length ? arr[0] : null; }
+        function makeResult(x, prefix) {
+            var sz = sizeOf(textOf(x));
+            return { stream: x, label: prefix + (sz ? " (" + sz + ")" : "") };
+        }
+        if (curQ === "2160p" || curQ === "1440p") {
+            var lighter4k = pickBest(avail.filter(function (x) {
+                var t = textOf(x), q = qualityOf(t), g = gigs(t);
+                return (q === "2160p" || q === "1440p") && g > 0 && (curG > 0 ? g <= curG * 0.65 : g <= 18);
+            }));
+            if (lighter4k) return makeResult(lighter4k, "Switch to lighter 4K");
+            var best1080 = pickBest(avail.filter(function (x) { return qualityOf(textOf(x)) === "1080p"; }));
+            if (best1080) return makeResult(best1080, "Switch to 1080p");
+        }
+        var lighter1080 = curQ === "1080p" && curG > 0 ? pickBest(avail.filter(function (x) {
+            var t = textOf(x), q = qualityOf(t), g = gigs(t);
+            return q === "1080p" && g > 0 && g <= curG * 0.65;
+        })) : null;
+        if (lighter1080) return makeResult(lighter1080, "Switch to lighter 1080p");
+        var any1080 = pickBest(avail.filter(function (x) { return qualityOf(textOf(x)) === "1080p"; }));
+        if (any1080 && curQ !== "720p") return makeResult(any1080, "Switch to 1080p");
+        var any720 = pickBest(avail.filter(function (x) { return qualityOf(textOf(x)) === "720p"; }));
+        if (any720) return makeResult(any720, "Switch to 720p");
+        return makeResult(avail[0], "Try another link");
+    }
+
     function markFailed(link) {
         if (!link) return;
         failedDebrid[link] = Date.now();
         delete resolvedDebrid[link];
     }
-    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, _lastLink: "", _lastStreamText: "",
+    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, rememberComfort: rememberComfort, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
-                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

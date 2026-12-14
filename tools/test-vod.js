@@ -110,6 +110,23 @@ var sNative = X.score(st("Torrentio\n1080p", "Terkutuk.2024.1080p.WEB-DL.Indones
 var sGeneric = X.score(st("Torrentio\n1080p", "Cursed.2024.1080p.WEB-DL"), cursedInfo);
 eq("score: native Indonesian release ranks above generic untagged", sNative > sGeneric, true);
 
+// smart step-down ladder: big 4K -> lighter 4K (<=65% size) -> 1080p -> 720p
+var stepList = [
+    { link: "u1", s: { name: "Torrentio\n4K", title: "Film.2024.2160p.REMUX.55 GB" } },
+    { link: "u2", s: { name: "Torrentio\n4K", title: "Film.2024.2160p.REMUX.48 GB" } },
+    { link: "u3", s: { name: "Torrentio\n4K", title: "Film.2024.2160p.WEB-DL.12.4 GB" } },
+    { link: "u4", s: { name: "Torrentio\n1080p", title: "Film.2024.1080p.WEB-DL.4.2 GB" } },
+    { link: "u5", s: { name: "Torrentio\n720p", title: "Film.2024.720p.WEB-DL.1.8 GB" } }
+];
+var d1 = X.nextStepDown("", "u1", stepList);
+eq("stepDown: 55GB 4K skips 48GB 4K -> picks 12.4GB 4K", d1 && d1.stream.link, "u3");
+eq("stepDown: lighter 4K label", d1 && d1.label, "Switch to lighter 4K (12.4 GB)");
+var d2 = X.nextStepDown("", "u3", stepList);
+eq("stepDown: 12.4GB 4K -> picks 1080p", d2 && d2.stream.link, "u4");
+eq("stepDown: 1080p label", d2 && d2.label, "Switch to 1080p (4.2 GB)");
+var d3 = X.nextStepDown("", "u4", stepList);
+eq("stepDown: 1080p -> picks 720p", d3 && d3.stream.link, "u5");
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),

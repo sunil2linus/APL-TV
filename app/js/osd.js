@@ -18,7 +18,8 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, K = TV.KEY;
-    var root, shade, bar, list, listClip, clock, numBox, stateBox, errBox, subsBox, popEl, nextEl;
+    var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, errBox, subsBox, popEl, nextEl;
+    var stepDownAction = null, bufTimer = null, lastSeekAt = 0;
     var mode = null, open = false, hideTimer = null, clockTimer = null;
     var ch = null, ctx = [], prevCh = null, onClose = null, onZap = null, vlist = null, zapTimer = null;
     var vod = null;            // { item, ep, prev, next, title, sub, resumeKey, art }
@@ -40,10 +41,16 @@
         clock = el("div", "osd__clock");
         numBox = el("div", "osd__num glass");
         stateBox = el("div", "osd__state glass", "<div class='osd__spin'></div>");
+        bufPill = el("div", "osd__bufpill");
+        bufPill.addEventListener("click", function (ev) {
+            if (!stepDownAction) return;
+            ev.stopPropagation();
+            stepDownAction();
+        });
         errBox = el("div", "osd__err glass");
         popEl = el("div", "osd__pop");
         nextEl = el("div", "osd__nextcard");
-        [shade, subsBox, bar, list, clock, numBox, stateBox, errBox, popEl, nextEl].forEach(function (n) { root.appendChild(n); });
+        [shade, subsBox, bar, list, clock, numBox, stateBox, bufPill, errBox, popEl, nextEl].forEach(function (n) { root.appendChild(n); });
         list.appendChild(el("div", "osd__listhead"));
         listClip = el("div", "osd__listclip");
         list.appendChild(listClip);
@@ -1297,24 +1304,70 @@
             "<div class='osd__tshint'>" + esc(T("◀ ▶ 10 s  ·  Play/Pause  ·  ▲ Back to Live")) + "</div>";
     }
 
+    function clearBufPill() {
+        clearTimeout(bufTimer);
+        bufTimer = null;
+        stepDownAction = null;
+        if (bufPill) { bufPill.classList.remove("is-on"); bufPill.textContent = ""; }
+    }
     /* ---------- movies and episodes ---------- */
     function vodPlay(o) {
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
+        clearBufPill();
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
-        var usingAlt = null, playedFrames = 0, placeholderTries = 0, triedPlaceholder = {};
+        var usingAlt = null, playedFrames = 0, placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
         o._activeUrl = o.url;
+        function offerStepDown() {
+            if (vod !== o || !stateBox.classList.contains("is-on") || playedFrames < 3) return;
+            var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
+            var badLink = o._playedUrl || (TV.stremio && TV.stremio._lastLink) || curUrl;
+            if (!/^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) || !TV.stremio || !TV.stremio.nextStepDown) return;
+            var cand = TV.stremio.nextStepDown(curUrl, badLink);
+            if (!cand || !cand.stream) return;
+            var isTouch = !!(document.body && document.body.classList.contains("is-touch"));
+            bufPill.textContent = "\u26A1 " + cand.label + (isTouch ? "" : "  \u00B7  OK");
+            bufPill.classList.add("is-on");
+            stepDownAction = function () {
+                if (vod !== o) return;
+                var resumePos = Math.max(0, TV.player.position ? TV.player.position() : 0);
+                clearBufPill();
+                if (TV.stremio.markFailed && badLink) TV.stremio.markFailed(badLink);
+                if (TV.stremio.rememberComfort) TV.stremio.rememberComfort(cand.stream);
+                if (/^stremio:/i.test(String(curUrl || "")) && TV.stremio.choose) TV.stremio.choose(curUrl, cand.stream);
+                popts.start = resumePos;
+                popts.forceExo = false;
+                playedFrames = 0;
+                bufStalls = [];
+                stateBox.classList.add("is-on");
+                errBox.classList.remove("is-on");
+                TV.toast(cand.label + "\u2026");
+                TV.player.play(/^stremio:/i.test(String(curUrl || "")) ? curUrl : cand.stream.link, popts);
+            };
+        }
         var popts = {
             // another address waiting (a replay's): the first one refused is given up at once, not after a minute of tries
             quickFail: !!(o.alts && o.alts.length),
             live: false, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
             onReconnect: function () { stateBox.classList.add("is-on"); tracksDone = false; },
-            onBuffering: function (b) { stateBox.classList.toggle("is-on", !!b); },
+            onBuffering: function (b) {
+                stateBox.classList.toggle("is-on", !!b);
+                if (!b) { clearBufPill(); return; }
+                if (playedFrames < 3 || Date.now() - lastSeekAt < 4000) return;
+                var now = Date.now();
+                bufStalls = bufStalls.filter(function (t) { return now - t < 60000; });
+                bufStalls.push(now);
+                if (bufStalls.length >= 3) {
+                    offerStepDown();
+                } else if (!bufTimer) {
+                    bufTimer = setTimeout(function () { bufTimer = null; offerStepDown(); }, 8000);
+                }
+            },
             // the picture moves: no spinner and no error left over it (a slow start had shown "timeout" first)
             onPlaying: function () {
-                stateBox.classList.remove("is-on"); errBox.classList.remove("is-on");
+                stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
                 if (!tracksDone) setTimeout(applyTrackPrefs, 600);
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
                 o._activeUrl = curUrl;
@@ -1360,15 +1413,40 @@
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; }
             },
             onTime: function () {
-                stateBox.classList.remove("is-on"); errBox.classList.remove("is-on");
+                stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
                 if (++playedFrames >= 3) popts.quickFail = false;
             },
             onSubtitle: function (s) { if (subsOn && !ext) showSub(s); },
             onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext")) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
             onError: function (e) {
-                stateBox.classList.remove("is-on");
+                stateBox.classList.remove("is-on"); clearBufPill();
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
+                // Silent 0:00 failover #1: if libmpv failed before video started, retry the same link on ExoPlayer
+                var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
+                if (playedFrames < 3 && vod === o && TV.pref("vodPlayer") === "mpv" && !popts.forceExo) {
+                    TV.log("osd: libmpv failed (" + e + "), falling back to ExoPlayer");
+                    popts.forceExo = true;
+                    playedFrames = 0;
+                    stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
+                    TV.player.play(curUrl, popts);
+                    return;
+                }
+                // Silent 0:00 failover #2: if a Stremio/Debrid link failed before playing stably, mark it failed and auto-try the next link
+                if (playedFrames < 3 && vod === o && /^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) && stremioRetries < 4 && TV.stremio) {
+                    var badLink = o._playedUrl || TV.stremio._lastLink || curUrl;
+                    stremioRetries++;
+                    if (TV.stremio.markFailed && badLink) TV.stremio.markFailed(badLink);
+                    if (/^stremio:/i.test(String(curUrl || "")) && TV.stremio.forget) {
+                        TV.stremio.forget(curUrl);
+                        popts.forceExo = false;
+                        playedFrames = 0;
+                        stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
+                        TV.toast("Link unavailable \u00B7 trying next\u2026");
+                        TV.player.play(curUrl, popts);
+                        return;
+                    }
+                }
                 // Only fall back to an alternate link if the current link failed before playing stably
                 if (playedFrames < 3 && o.alts && o.alts.length && vod === o) {
                     var a = o.alts.shift();
@@ -1553,6 +1631,7 @@
     /* Samsung's player blocks the app while it seeks (2 to 7 s on a provider's file): the spinner and the
        target time are drawn first, they stay until the picture is there, and presses meanwhile are ignored */
     function commitSeek() {
+        lastSeekAt = Date.now();
         clearTimeout(seekTimer);
         if (!scrub || scrub.pending) return;
         var s = scrub;
@@ -1655,7 +1734,7 @@
                 if (!vod.noResume) TV.save("lastWatch", r && !r.done && r.pos > 60 ? { kind: "vod", item: vod.item.id, key: vod.resumeKey, at: Date.now() } : null);
             } else if (mode === "live" && ch) TV.save("lastWatch", { kind: "live", id: ch.id, at: Date.now() });
         } catch (e) {}
-        stopExt(); clearTimeout(subTimer); putSub("");     // no subtitle line left on screen after the video
+        stopExt(); clearTimeout(subTimer); putSub(""); clearBufPill();     // no subtitle line left on screen after the video
         closeOsd();
         if (TV.pushShelf) TV.pushShelf();
         var cb = onClose; onClose = null;
@@ -1800,6 +1879,7 @@
                 openList();
                 return;
             }
+            if (mode === "vod" && stepDownAction && bufPill && bufPill.classList.contains("is-on")) { stepDownAction(); return; }
             if (zone === "next") { goEpisode(vod.next); return; }
             if (zone === "icons") { openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }
             if (zone === "tabs") {

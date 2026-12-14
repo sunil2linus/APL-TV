@@ -334,7 +334,7 @@
         try {
             av.open(url);
             if (TV.ANDROID) {
-                var wantMpv = !opts.live && TV.pref("vodPlayer") === "mpv";
+                var wantMpv = !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "mpv";
                 try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}

@@ -206,6 +206,8 @@ final class MpvPlayer {
             lib.setOptionString("force-window", "yes");
             lib.setOptionString("keep-open", "no");
             lib.setOptionString("ytdl", "no");
+            lib.setOptionString("tls-verify", "no");
+            lib.setOptionString("demuxer-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5");
             lib.setOptionString("sub-auto", "no");
             lib.setOptionString("sub-visibility", "no");
 
