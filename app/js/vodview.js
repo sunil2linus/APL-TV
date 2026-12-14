@@ -773,13 +773,14 @@
         bindHomeConfig();
         /* New titles found (or gone): redraw promptly when on the Hero, or only after a calm 15 s pause while browsing rows
            so posters finish loading and the focused card never flickers during background probing */
-        var lastKey = 0;
+        var lastKey = 0, lastBrowsingRender = 0;
         var settle = TV.debounce(function () {
             if (!dirty || !visible || TV.topNav() !== TV.shell.screen) return;
             var browsing = zone >= 0 && TV.shell.focusOn() === "view";
             if (browsing && Date.now() - lastKey < 8000) { settle(); return; }
             var st = TV.stremio && TV.stremio.hasStats ? TV.stremio.hasStats() : null;
-            if (browsing && st && (st.running || st.queue) && strips.length) { settle(); return; }
+            if (browsing && st && (st.running || st.queue) && strips.length && Date.now() - lastBrowsingRender < 15000) { settle(); return; }
+            lastBrowsingRender = Date.now();
             render();
         }, 4000);
         return {
