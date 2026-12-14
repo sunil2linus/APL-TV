@@ -288,6 +288,7 @@
         vlcVal = val;
         if (kind === "bright") {
             vlcBright = val;
+            try { if (TV.setPref) TV.setPref("playerBrightness", Math.max(0.01, val)); } catch (e) {}
             if (global.APLAndroid && global.APLAndroid.setBrightness) {
                 try { global.APLAndroid.setBrightness(Math.max(0.01, val)); } catch (e) {}
                 if (vlcDim) vlcDim.style.opacity = "0";

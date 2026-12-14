@@ -700,12 +700,23 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) { return 0.7f; }
         }
         @JavascriptInterface public void setBrightness(float level) {
+            if (level < 0f) { resetBrightness(); return; }
             final float clamped = Math.max(0.01f, Math.min(1f, level));
             windowBrightness = clamped;
             runOnUiThread(() -> {
                 try {
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
                     lp.screenBrightness = clamped;
+                    getWindow().setAttributes(lp);
+                } catch (Throwable ignored) {}
+            });
+        }
+        @JavascriptInterface public void resetBrightness() {
+            windowBrightness = -1f;
+            runOnUiThread(() -> {
+                try {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
                     getWindow().setAttributes(lp);
                 } catch (Throwable ignored) {}
             });

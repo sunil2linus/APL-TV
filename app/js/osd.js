@@ -90,6 +90,12 @@
         applySubStyle();
         document.body.classList.add("is-fullscreen");
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("landscape"); } catch (e) {}
+        try {
+            var pb = TV.pref ? TV.pref("playerBrightness") : null;
+            if (typeof pb === "number" && !isNaN(pb) && pb >= 0.01 && pb <= 1) {
+                if (global.APLAndroid && global.APLAndroid.setBrightness) global.APLAndroid.setBrightness(pb);
+            }
+        } catch (e) {}
         errBox.classList.remove("is-on");
         subsBox.innerHTML = "";
         nextEl.classList.remove("is-on");
@@ -115,6 +121,11 @@
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setOrientation) global.APLAndroid.setOrientation("auto"); } catch (e) {}
+        try {
+            if (global.APLAndroid && global.APLAndroid.resetBrightness) global.APLAndroid.resetBrightness();
+            var dimEl = document.querySelector(".vlc__dim");
+            if (dimEl) dimEl.style.opacity = "0";
+        } catch (e) {}
         TV.popNav(screen);
     }
 
