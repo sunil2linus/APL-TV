@@ -1246,6 +1246,7 @@
                 TV.log("stremio: trying " + idx + "/" + candidates.length + " " + x.label);
                 return resolveLink(x.link).then(function (resolved) {
                     TV.stremio._lastLink = x.link;
+                    TV.stremio._lastStreamText = streamFullText(x);
                     if (r.showKey && !p) remember(r.showKey, x);
                     return resolved;
                 }, function (err) {
@@ -1264,7 +1265,7 @@
         failedDebrid[link] = Date.now();
         delete resolvedDebrid[link];
     }
-    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, _lastLink: "",
+    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,

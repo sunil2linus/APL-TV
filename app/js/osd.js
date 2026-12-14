@@ -350,11 +350,67 @@
             return null;
         });
     }
+    /* Release-match scoring: match OpenSubtitles release name against the playing stream's source/service/group */
+    function streamReleaseHint(my) {
+        var bits = [];
+        if (TV.stremio && TV.stremio._lastStreamText) bits.push(TV.stremio._lastStreamText);
+        if (my && my.url) {
+            try { bits.push(decodeURIComponent(String(my.url).split("?")[0].split("/").pop() || "")); }
+            catch (e) { bits.push(String(my.url).split("?")[0].split("/").pop() || ""); }
+        }
+        return bits.join(" ");
+    }
+    function relSourceOf(s) {
+        if (/\b(blu-?ray|bd-?rip|br-?rip|remux)\b/i.test(s)) return "bluray";
+        if (/\bweb-?dl\b/i.test(s)) return "webdl";
+        if (/\bweb-?rip\b/i.test(s)) return "webrip";
+        if (/\bhdtv\b/i.test(s)) return "hdtv";
+        if (/\bdvd-?rip\b/i.test(s)) return "dvdrip";
+        return "";
+    }
+    function relServiceOf(s) {
+        var m = s.match(/\b(nf|netflix|amzn|amazon|dsnp|disney|atvp|apple|hmax|max|hulu|pcok|peacock|pmtp|paramount|viu|vidio)\b/i);
+        if (!m) return "";
+        var v = m[1].toLowerCase();
+        if (v === "netflix") return "nf";
+        if (v === "amazon") return "amzn";
+        if (v === "disney") return "dsnp";
+        if (v === "apple") return "atvp";
+        if (v === "max") return "hmax";
+        if (v === "peacock") return "pcok";
+        if (v === "paramount") return "pmtp";
+        return v;
+    }
+    function relGroupOf(s) {
+        var clean = String(s || "").replace(/\.(mkv|mp4|avi|mov|srt|sub|ass|vtt)$/i, "").trim();
+        var m = clean.match(/-([a-z0-9]{2,16})(?:\s*\[[^\]]*\])?$/i);
+        if (!m) return "";
+        var g = m[1].toLowerCase();
+        if (/^(dl|rip|ray|ddp|aac|ac3|eac3|dts|x264|x265|h264|h265|hevc|avc|10bit|hdr|dv|atmos|2160p|1080p|720p)$/i.test(g)) return "";
+        return g;
+    }
+    function releaseMatchScore(subRel, streamHint) {
+        var a = String(subRel || ""), b = String(streamHint || "");
+        if (!a || !b) return 0;
+        var score = 0;
+        var sa = relSourceOf(a), sb = relSourceOf(b);
+        if (sa && sb) score += (sa === sb ? 30 : (sa === "webdl" && sb === "webrip") || (sa === "webrip" && sb === "webdl") ? 12 : -12);
+        var va = relServiceOf(a), vb = relServiceOf(b);
+        if (va && vb) score += (va === vb ? 25 : -8);
+        var ga = relGroupOf(a), gb = relGroupOf(b);
+        if (ga && gb && ga === gb) score += 40;
+        var ra = a.match(/\b(2160p|4k|1080p|720p)\b/i), rb = b.match(/\b(2160p|4k|1080p|720p)\b/i);
+        if (ra && rb && ra[1].toLowerCase().replace("4k", "2160p") === rb[1].toLowerCase().replace("4k", "2160p")) score += 8;
+        if (/\b(cam|hdcam|ts|telesync)\b/i.test(a) && !/\b(cam|hdcam|ts|telesync)\b/i.test(b)) score -= 25;
+        return score;
+    }
+
     function findOS(autoPick) {
         if (!vod || os.state === "loading") return;
-        os = { state: "loading", list: [] };
+        os = { state: "loading", list: [], tried: {} };
         refreshPop();
         var my = vod;
+        var hint = streamReleaseHint(my);
         osTarget().then(function (url) {
             if (!url) throw new Error("no IMDb id");
             var ask = function (u) { return TV.fetchJSON(u, { timeout: 15000 }); };
@@ -368,12 +424,16 @@
             var order = [wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")), TV.pref("subLang2"), TV.lang, "en"];
             var list = (j && j.subtitles || []).map(function (s, i) {
                 var l = norm(s.lang), rank = order.indexOf(l);
-                var rel = String(s.movieReleaseName || s.subtitleFileName || "").replace(/\.(srt|sub|ass)$/i, "").replace(/[._]+/g, " ").trim();
+                var rawRel = String(s.movieReleaseName || s.subtitleFileName || "").replace(/\.(srt|sub|ass)$/i, "").trim();
+                var rel = rawRel.replace(/[._]+/g, " ").trim();
+                var rScore = releaseMatchScore(rawRel, hint);
                 return { id: s.id, url: s.url, lang: l, name: LANG_NAMES[l] || String(s.lang).toUpperCase(), release: rel.length > 52 ? rel.slice(0, 50) + "…" : rel, rank: rank < 0 ? 9 : rank, i: i,
-                         exact: s.m === "h", fps: +s.fpsMilli > 0 ? +s.fpsMilli / 1000 : 0 };
-            }).filter(function (s) { return s.url; }).sort(function (a, b) { return a.rank - b.rank || (b.exact ? 1 : 0) - (a.exact ? 1 : 0) || a.i - b.i; });
+                         exact: s.m === "h", relScore: rScore, fps: +s.fpsMilli > 0 ? +s.fpsMilli / 1000 : 0 };
+            }).filter(function (s) { return s.url; }).sort(function (a, b) {
+                return a.rank - b.rank || (b.exact ? 1 : 0) - (a.exact ? 1 : 0) || (b.relScore || 0) - (a.relScore || 0) || a.i - b.i;
+            });
             if (list.some(function (s) { return s.exact; })) TV.log("opensubtitles: " + list.filter(function (s) { return s.exact; }).length + " made for this file");
-            os = { state: list.length ? "ready" : "none", list: list };
+            os = { state: list.length ? "ready" : "none", list: list, tried: {} };
             TV.log("opensubtitles: " + list.length + " found");
             refreshPop();
             if (autoPick && !ext && !subsOn && list.length) {
@@ -384,7 +444,7 @@
         }).catch(function (e) {
             if (vod !== my) return;
             TV.log("opensubtitles: " + e.message);
-            os = { state: "error", list: [] };
+            os = { state: "error", list: [], tried: {} };
             refreshPop();
         });
     }
@@ -412,9 +472,10 @@
             TV.player.subtitlesOff(true); subsOn = false;
             var k = o.exact ? 1 : speedOf(o, cues);
             if (k !== 1) cues.forEach(function (c) { c.s = Math.round(c.s * k); c.e = Math.round(c.e * k); });
-            ext = { id: o.id, cues: cues, name: o.name, at: 0 };
+            ext = { id: o.id, lang: o.lang, cues: cues, name: o.name, at: 0 };
+            if (os && os.tried) os.tried[o.id] = 1;
             startExt();
-            TV.toast(T("Subtitles: {name}", { name: o.name + " · OpenSubtitles" }) + (o.exact ? " · " + T("made for this file") : k !== 1 ? " · " + T("set to this video's speed") : ""));
+            TV.toast(T("Subtitles: {name}", { name: o.name + " · OpenSubtitles" }) + (o.exact ? " · " + T("made for this file") : o.relScore >= 25 ? " · Release match" : k !== 1 ? " · " + T("set to this video's speed") : ""));
             closePop();
         }).catch(function (e) { os.loadingId = null; TV.log("opensubtitles download: " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
     }
@@ -454,6 +515,172 @@
         }, 100);
     }
     function stopExt(keep) { clearInterval(extTimer); extTimer = null; if (!keep) ext = null; }
+    /* ---------- On-demand Audio VAD Subtitle Auto Sync ---------- */
+    function isDialogueCue(html) {
+        var txt = String(html || "").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
+        if (!txt) return false;
+        if (/^[\s\[\(♪♫\-–—]*(\[[^\]]*\]|\([^\)]*\)|♪[^♪]*♪?)[\s\[\(♪♫\-–—]*$/.test(txt)) return false;
+        if (/opensubtitles|subtitles?\s*by|synced\s*by|translated\s*by|www\.|\.com\b|\.org\b/i.test(txt)) return false;
+        // Skip short ALL-CAPS on-screen text / title cards (e.g. "JAKARTA, 1998", "3 YEARS LATER")
+        if (txt.length <= 32 && /[A-Z]/.test(txt) && !/[a-z]/.test(txt) && !/[?!]/.test(txt)) return false;
+        return true;
+    }
+    function correlateVad(vad, cues) {
+        if (!vad || !Array.isArray(vad.bins) || !cues || !cues.length) return { status: "short" };
+        var step = vad.step || 100;
+        var raw = vad.bins.filter(function (b) { return Array.isArray(b) && b.length >= 2 && b[0] >= 0; });
+        if (vad.passthrough && raw.length < 30) return { status: "passthrough" };
+        if (raw.length < 120) return { status: "short" };
+        raw.sort(function (a, b) { return a[0] - b[0]; });
+        // Keep only the latest contiguous playback segment (drop bins before a seek jump > 2 s)
+        var startIdx = raw.length - 1;
+        while (startIdx > 0 && (raw[startIdx][0] - raw[startIdx - 1][0]) <= 2000 && (raw[raw.length - 1][0] - raw[startIdx - 1][0]) <= 90000) {
+            startIdx--;
+        }
+        var seg = raw.slice(startIdx);
+        var segStart = seg[0][0], segEnd = seg[seg.length - 1][0];
+        var N = Math.floor((segEnd - segStart) / step) + 1;
+        if (N < 120) return { status: "short" };
+
+        // Dense 100 ms energy array
+        var energy = new Array(N);
+        for (var i = 0; i < N; i++) energy[i] = 0;
+        seg.forEach(function (b) {
+            var idx = Math.round((b[0] - segStart) / step);
+            if (idx >= 0 && idx < N && b[1] > energy[idx]) energy[idx] = b[1];
+        });
+
+        // Adaptive speech threshold from segment distribution
+        var sortedE = energy.slice().sort(function (a, b) { return a - b; });
+        var p25 = sortedE[Math.floor(N * 0.25)] || 0;
+        var p85 = sortedE[Math.floor(N * 0.85)] || 0;
+        var thr = Math.max(8, p25 + (p85 - p25) * 0.35);
+        var aud = new Array(N), speechBins = 0;
+        for (i = 0; i < N; i++) aud[i] = energy[i] >= thr ? 1 : 0;
+        // Fill 1-bin (100 ms) micro-gaps inside speech
+        for (i = 1; i < N - 1; i++) { if (!aud[i] && aud[i - 1] && aud[i + 1]) aud[i] = 1; }
+        var bursts = 0, lastRise = -10;
+        for (i = 0; i < N; i++) {
+            if (aud[i]) speechBins++;
+            if (aud[i] && (i === 0 || !aud[i - 1]) && (i - lastRise) >= 3) { bursts++; lastRise = i; }
+        }
+        var aMean = speechBins / N;
+        if (bursts < 4 || aMean < 0.04 || aMean > 0.96) return { status: "quiet", bursts: bursts };
+
+        // Build binary subtitle timeline over [segStart - MAX_SHIFT, segEnd + MAX_SHIFT]
+        var MAX_SHIFT = 30000, pad = Math.floor(MAX_SHIFT / step);
+        var subLen = N + pad * 2, subStart = segStart - pad * step;
+        var sub = new Array(subLen);
+        for (i = 0; i < subLen; i++) sub[i] = 0;
+        var dlgCount = 0;
+        for (var ci = 0; ci < cues.length; ci++) {
+            var c = cues[ci];
+            if (c.e < subStart || c.s > subStart + subLen * step) continue;
+            if (!isDialogueCue(c.h)) continue;
+            dlgCount++;
+            var b0 = Math.max(0, Math.floor((c.s - subStart) / step));
+            var b1 = Math.min(subLen - 1, Math.ceil((c.e - subStart) / step));
+            for (var k = b0; k <= b1; k++) sub[k] = 1;
+        }
+        if (dlgCount < 3) return { status: "mismatch", score: 0, z: 0 };
+
+        // Precompute audio variance
+        var denA = 0;
+        for (i = 0; i < N; i++) { var da = aud[i] - aMean; denA += da * da; }
+        if (denA < 1e-6) return { status: "quiet", bursts: bursts };
+
+        // Prefix sums of sub for O(1) window mean
+        var pref = new Array(subLen + 1);
+        pref[0] = 0;
+        for (i = 0; i < subLen; i++) pref[i + 1] = pref[i] + sub[i];
+
+        // Evaluate delay d = shift * step (positive delay = subtitles appear later, so aud[t] matches sub[t - d])
+        var scores = [], bestScore = -2, bestShift = 0;
+        for (var sh = -pad; sh <= pad; sh++) {
+            var off = pad - sh;
+            var sSum = pref[off + N] - pref[off];
+            if (sSum < 3 || sSum > N - 3) { scores.push({ sh: sh, sc: 0 }); continue; }
+            var sMean = sSum / N;
+            var dot = 0;
+            for (i = 0; i < N; i++) { if (aud[i] && sub[off + i]) dot++; }
+            var num = dot - N * aMean * sMean;
+            var denS = sSum * (1 - sMean);
+            var sc = denS > 1e-6 ? num / Math.sqrt(denA * denS) : 0;
+            scores.push({ sh: sh, sc: sc });
+            if (sc > bestScore) { bestScore = sc; bestShift = sh; }
+        }
+
+        // Baseline mean & std outside +/- 2.5 s of best peak
+        var excl = Math.round(2500 / step), sum = 0, sum2 = 0, cnt = 0;
+        for (i = 0; i < scores.length; i++) {
+            if (Math.abs(scores[i].sh - bestShift) <= excl) continue;
+            var v = scores[i].sc;
+            sum += v; sum2 += v * v; cnt++;
+        }
+        var mean = cnt ? sum / cnt : 0;
+        var std = cnt > 1 ? Math.sqrt(Math.max(0, sum2 / cnt - mean * mean)) : 0;
+        var z = std > 1e-6 ? (bestScore - mean) / std : 0;
+        var delay = bestShift * step;
+        if (bestScore >= 0.22 && z >= 3.0) {
+            return { status: "ok", delayMs: delay, score: bestScore, z: z };
+        }
+        return { status: "mismatch", delayMs: delay, score: bestScore, z: z };
+    }
+    function tryNextOS() {
+        if (!os || !os.list || !os.list.length) { TV.toast("No other subtitles available"); return; }
+        var curLang = (ext && ext.lang) || wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")) || "en";
+        var tried = os.tried || {};
+        var next = os.list.filter(function (o) { return o.lang === curLang && !tried[o.id]; })[0] ||
+                   os.list.filter(function (o) { return !tried[o.id]; })[0];
+        if (!next) { TV.toast("No more subtitles to try"); return; }
+        setDelay(0);
+        useOS(next);
+    }
+    function autoSyncSubs() {
+        if (!ext || !ext.cues || !ext.cues.length) {
+            TV.toast("Load an OpenSubtitles track first to Auto Sync");
+            return;
+        }
+        if (!global.APLAndroid || !global.APLAndroid.audioVad) {
+            TV.toast("Auto Sync requires the latest APK update — use Sync to a Line");
+            return;
+        }
+        var vad = null;
+        try { vad = JSON.parse(global.APLAndroid.audioVad() || "{}"); } catch (e) {}
+        var res = correlateVad(vad, ext.cues);
+        TV.log("subtitles auto-sync: " + JSON.stringify(res));
+        if (res.status === "ok") {
+            setDelay(res.delayMs);
+            closePop();
+            TV.toast(T("Subtitles synced ({d})", { d: fmtDelay() }));
+            return;
+        }
+        if (res.status === "passthrough") {
+            TV.toast("Auto Sync unavailable with HDMI passthrough — use Sync to a Line");
+            return;
+        }
+        if (res.status === "short") {
+            TV.toast("Play for ~15 seconds first, then tap Auto Sync");
+            return;
+        }
+        if (res.status === "quiet") {
+            TV.toast("Not enough dialogue yet — try Auto Sync during a talking scene");
+            return;
+        }
+        closePop();
+        var btns = [];
+        var curLang = (ext && ext.lang) || "en";
+        var hasOther = os && os.list && os.list.some(function (o) { return o.lang === curLang && !(os.tried && os.tried[o.id]); });
+        if (hasOther) btns.push({ label: "Try Next Subtitle", run: tryNextOS });
+        btns.push({ label: T("Sync to a Line"), run: function () { openPop("line"); } });
+        btns.push({ label: T("Cancel"), run: function () {} });
+        TV.alert({
+            title: "Subtitle May Not Match",
+            message: "Auto Sync couldn't match this subtitle to the video's audio. It may be for a different release or movie.",
+            buttons: btns
+        });
+    }
+
     function setDelay(d) {
         delayMs = Math.max(-60000, Math.min(60000, d));
         TV.log("subtitle delay " + delayMs + " ms" + (ext ? " (OpenSubtitles)" : subsOn ? " (the video's own)" : ""));   // to follow it on the LG
@@ -482,13 +709,18 @@
                 // your languages first (8 at most); the others behind "Other Languages"
                 var mine = os.list.filter(function (o) { return o.rank < 9; }), others = os.list.length - Math.min(mine.length, 8);
                 (os.expanded ? os.list.slice(0, 80) : mine.slice(0, 8)).forEach(function (o) {
-                    items.push({ label: o.name, sub: os.loadingId === o.id ? T("Downloading…") : o.exact ? T("Made for this file") + (o.release ? " · " + o.release : "") : o.release, check: ext && ext.id === o.id, keep: true, run: function () { useOS(o); } });
+                    var badge = o.exact ? T("Made for this file") : (o.relScore >= 25 ? "Release match" : "");
+                    var subTxt = os.loadingId === o.id ? T("Downloading…") : badge ? (badge + (o.release ? " · " + o.release : "")) : o.release;
+                    items.push({ label: o.name, sub: subTxt, check: ext && ext.id === o.id, keep: true, run: function () { useOS(o); } });
                 });
                 if (!os.expanded && others > 0) items.push({ label: T("Other Languages ({n})", { n: others }), keep: true, run: function () { os.expanded = true; } });
             }
         }
         items.push({ head: T("Settings") });
         items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
+        if (ext && ext.cues.length && global.APLAndroid && global.APLAndroid.audioVad) {
+            items.push({ label: "Auto Sync (Audio)", sub: "Match subtitles to speech automatically", keep: true, run: autoSyncSubs });
+        }
         if (ext && ext.cues.length) items.push({ label: T("Sync to a Line"), sub: T("OK the moment you hear it"), keep: true, run: function () { openPop("line"); } });
         items.push({ label: T("Subtitle Style"), run: function () { closePop(); styleMenu(); } });
         return items;
@@ -1616,6 +1848,6 @@
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice
     };
-    TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs };
+    TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs, releaseMatchScore: releaseMatchScore, correlateVad: correlateVad };
     TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "te", "ta", "kn", "ml"] };   // fork: Telugu, Tamil, Kannada, Malayalam
 })(window);

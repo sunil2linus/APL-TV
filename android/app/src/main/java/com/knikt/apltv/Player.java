@@ -68,6 +68,118 @@ final class Player {
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
     static volatile long audioOffsetUs = 0;
+    /* Speech-energy ring buffer (100 ms buckets, 120 s history = ~9.6 KB) for on-demand subtitle Auto Sync. */
+    private static final int VAD_STEP_MS = 100;
+    private static final int VAD_CAP = 1200;
+    private final Object vadLock = new Object();
+    private final long[] vadTime = new long[VAD_CAP];
+    private final int[] vadVal = new int[VAD_CAP];
+    private int vadHead = 0, vadCount = 0;
+    private volatile boolean vadPassthrough = false;
+    private long vadLastPtsUs = Long.MIN_VALUE;
+    private float vadPrevSample = 0f;
+
+    private void vadReset() {
+        synchronized (vadLock) {
+            vadHead = 0;
+            vadCount = 0;
+            vadPassthrough = false;
+            vadLastPtsUs = Long.MIN_VALUE;
+            vadPrevSample = 0f;
+        }
+    }
+
+    private void vadRecord(long bucketMs, int energy) {
+        synchronized (vadLock) {
+            if (vadCount > 0) {
+                int lastIdx = (vadHead + VAD_CAP - 1) % VAD_CAP;
+                if (vadTime[lastIdx] == bucketMs) {
+                    if (energy > vadVal[lastIdx]) vadVal[lastIdx] = energy;
+                    return;
+                }
+            }
+            vadTime[vadHead] = bucketMs;
+            vadVal[vadHead] = energy;
+            vadHead = (vadHead + 1) % VAD_CAP;
+            if (vadCount < VAD_CAP) vadCount++;
+        }
+    }
+
+    private void vadTapPcm(java.nio.ByteBuffer buf, long ptsUs, int pcmEnc, int ch) {
+        if (buf == null || ptsUs < 0 || ptsUs == vadLastPtsUs) return;
+        vadLastPtsUs = ptsUs;
+        int pos = buf.position(), lim = buf.limit();
+        if (lim <= pos) return;
+        int channels = Math.max(1, ch);
+        double sumSq = 0.0;
+        int n = 0;
+        float prev = vadPrevSample;
+        if (pcmEnc == C.ENCODING_PCM_16BIT) {
+            int frameBytes = channels * 2;
+            int step = frameBytes * 4;
+            for (int off = pos; off + 1 < lim; off += step) {
+                float s = buf.getShort(off) / 32768.0f;
+                float hp = s - prev;
+                prev = s;
+                sumSq += hp * hp;
+                n++;
+            }
+        } else if (pcmEnc == C.ENCODING_PCM_FLOAT) {
+            int frameBytes = channels * 4;
+            int step = frameBytes * 4;
+            for (int off = pos; off + 3 < lim; off += step) {
+                float s = buf.getFloat(off);
+                float hp = s - prev;
+                prev = s;
+                sumSq += hp * hp;
+                n++;
+            }
+        } else {
+            return;
+        }
+        vadPrevSample = prev;
+        if (n <= 0) return;
+        double rms = Math.sqrt(sumSq / n);
+        int energy = (int) Math.min(255, Math.round(rms * 900.0));
+        long bucketMs = (ptsUs / (VAD_STEP_MS * 1000L)) * VAD_STEP_MS;
+        vadRecord(bucketMs, energy);
+    }
+
+    String audioVadJson() {
+        long[] ts;
+        int[] vs;
+        int cnt;
+        boolean pt;
+        synchronized (vadLock) {
+            cnt = vadCount;
+            pt = vadPassthrough;
+            ts = new long[cnt];
+            vs = new int[cnt];
+            int start = (vadHead + VAD_CAP - cnt) % VAD_CAP;
+            for (int i = 0; i < cnt; i++) {
+                int idx = (start + i) % VAD_CAP;
+                ts[i] = vadTime[idx];
+                vs[i] = vadVal[idx];
+            }
+        }
+        try {
+            JSONObject o = new JSONObject();
+            o.put("step", VAD_STEP_MS);
+            o.put("passthrough", pt);
+            o.put("posMs", (long) positionMs);
+            JSONArray bins = new JSONArray();
+            for (int i = 0; i < cnt; i++) {
+                JSONArray pair = new JSONArray();
+                pair.put(ts[i]);
+                pair.put(vs[i]);
+                bins.put(pair);
+            }
+            o.put("bins", bins);
+            return o.toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
     /* fork: downmix 3/4/5/6(5.1)/7(6.1)/8(7.1) decoded PCM to 2ch Stereo when headphones are the active output —
        pass 1ch/2ch (mono/stereo) and any unsupported PCM format straight through instead of throwing ConfigurationException */
     private static final class SafeStereoDownmixer implements androidx.media3.common.audio.AudioProcessor {
@@ -117,7 +229,7 @@ final class Player {
         @Override public void flush() { if (active) inner.flush(); }
         @Override public void reset() { active = false; inner.reset(); }
     }
-    private static final class SyncedRenderers extends DefaultRenderersFactory {
+    private final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
@@ -132,6 +244,22 @@ final class Player {
                 : super.buildAudioSink(c, floatOut, params);
             if (sink == null) return null;
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
+                private int curPcmEnc = C.ENCODING_INVALID;
+                private int curChannels = 2;
+                private boolean curIsRaw = false;
+                @Override public void configure(Format inputFormat, int specifiedBufferSize, int[] outputChannels) throws ConfigurationException {
+                    if (inputFormat != null) {
+                        curIsRaw = MimeTypes.AUDIO_RAW.equals(inputFormat.sampleMimeType);
+                        curPcmEnc = inputFormat.pcmEncoding;
+                        curChannels = Math.max(1, inputFormat.channelCount);
+                        vadPassthrough = !curIsRaw;
+                    }
+                    super.configure(inputFormat, specifiedBufferSize, outputChannels);
+                }
+                @Override public boolean handleBuffer(java.nio.ByteBuffer buffer, long presentationTimeUs, int encodedAccessUnitCount) throws InitializationException, WriteException {
+                    if (curIsRaw) vadTapPcm(buffer, presentationTimeUs, curPcmEnc, curChannels);
+                    return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount);
+                }
                 @Override public boolean supportsFormat(Format format) {
                     if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.getCached(ctx).isHeadphones) return false;
                     return super.supportsFormat(format);
@@ -376,6 +504,7 @@ final class Player {
                 if (view != null) view.setPlayer(null);
             }
             ensure();
+            vadReset();
             url = u; prepared = false; wantPlay = true; durationMs = 0; positionMs = 0; lastSummary = "";
             initialStartMs = 0L;
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
@@ -406,6 +535,7 @@ final class Player {
     void close() {
         ui.post(() -> {
             wantPlay = false; url = null; prepared = false;
+            vadReset();
             resetSurfaceAfr();
             if (exo != null) { exo.stop(); exo.clearMediaItems(); }
             if (view != null) view.setVisibility(View.GONE);
@@ -636,6 +766,7 @@ final class Player {
         ui.post(() -> {
             if (exo == null) return;
             wantPlay = false; url = null; prepared = false;
+            vadReset();
             resetSurfaceAfr();
             ui.removeCallbacks(ticker);
             if (audioListener != null) {
