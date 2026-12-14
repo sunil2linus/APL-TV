@@ -456,16 +456,21 @@
     var FAILED_DEBRID_TTL = 10 * 60 * 1000;
     function pumpHas() {
         if (hasGapTimer) return;
-        var busy = (TV.player && TV.player.state && TV.player.state() === "PLAYING")
-            || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
-            || interactiveStreams > 0;
+        var isMob = !!(document.body && document.body.classList.contains("is-mobile"));
+        var busy = isMob
+            ? (interactiveStreams > 0)
+            : ((TV.player && TV.player.state && TV.player.state() === "PLAYING")
+                || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
+                || interactiveStreams > 0);
         if (busy) {
             if (!hasPlayTimer) {
-                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 3000);
+                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, isMob ? 1500 : 3000);
             }
             return;
         }
-        if (hasRunning >= 1 || !hasQueue.length) { scheduleRetries(); return; }
+        var maxRun = isMob ? 3 : 1;
+        var gap = isMob ? 150 : HAS_GAP;
+        if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
         var j = hasQueue.shift();
         hasRunning++;
         (function (j) {
@@ -482,8 +487,8 @@
                 pumpHas();
             });
         })(j);
-        if (hasRunning < 2 && hasQueue.length) {
-            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, HAS_GAP);
+        if (hasRunning < maxRun && hasQueue.length) {
+            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
         }
     }
     /* Ask in the background (once); cb(true|false) when known. first: before the others (what is on the screen) */

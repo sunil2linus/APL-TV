@@ -784,9 +784,10 @@ public class MainActivity extends Activity {
         if (web == null) return;
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
-        web.onPause();
+        // On mobile, keep WebView JS timers running in background so VOD addon probing finishes even when switching apps
+        if (!isMobileMode()) web.onPause();
     }
-    @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); }
+    @Override protected void onResume() { super.onResume(); if (web != null && !isMobileMode()) web.onResume(); }
     @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (mpvPlayer != null) mpvPlayer.suspend(); }
     @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); if (mpvPlayer != null) mpvPlayer.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
