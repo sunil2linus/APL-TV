@@ -186,7 +186,24 @@ final class MpvPlayer {
                 am.getMemoryInfo(mi);
                 totalMb = mi.totalMem >> 20;
             }
-            if (totalMb > 0 && totalMb <= 2200) {
+            boolean diskCache = false;
+            try {
+                java.io.File cacheDir = new java.io.File(act.getCacheDir(), "mpv-cache");
+                if (cacheDir.exists() || cacheDir.mkdirs()) {
+                    lib.setOptionString("cache-on-disk", "yes");
+                    lib.setOptionString("cache-dir", cacheDir.getAbsolutePath());
+                    diskCache = true;
+                }
+            } catch (Throwable ignored) {}
+            if (diskCache) {
+                if (totalMb >= 3000) {
+                    lib.setOptionString("demuxer-max-bytes", "1024MiB");
+                    lib.setOptionString("demuxer-max-back-bytes", "128MiB");
+                } else {
+                    lib.setOptionString("demuxer-max-bytes", "256MiB");
+                    lib.setOptionString("demuxer-max-back-bytes", "32MiB");
+                }
+            } else if (totalMb > 0 && totalMb <= 2200) {
                 lib.setOptionString("demuxer-max-bytes", "48MiB");
                 lib.setOptionString("demuxer-max-back-bytes", "12MiB");
             } else if (totalMb >= 3000) {
@@ -198,18 +215,11 @@ final class MpvPlayer {
             }
             lib.setOptionString("cache", "yes");
             lib.setOptionString("demuxer-readahead-secs", "30");
-            try {
-                java.io.File cacheDir = new java.io.File(act.getCacheDir(), "mpv-cache");
-                if (cacheDir.exists() || cacheDir.mkdirs()) {
-                    lib.setOptionString("cache-on-disk", "yes");
-                    lib.setOptionString("cache-dir", cacheDir.getAbsolutePath());
-                }
-            } catch (Throwable ignored) {}
 
             lib.setOptionString("vo", "null");
             lib.setOptionString("gpu-context", "android");
             lib.setOptionString("opengl-es", "yes");
-            lib.setOptionString("hwdec", "mediacodec");
+            lib.setOptionString("hwdec", "mediacodec,mediacodec-copy");
             lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
             lib.setOptionString("force-window", "yes");

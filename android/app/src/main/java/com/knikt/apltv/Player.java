@@ -64,6 +64,7 @@ final class Player {
     private volatile String afrMode = "off";
     private boolean afrApplied = false;
     private volatile long initialStartMs = 0L;
+    private volatile boolean forcePcmDecode = false;
     private static final String UA = "APL TV (Android)";
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
@@ -267,15 +268,15 @@ final class Player {
                     return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount);
                 }
                 @Override public boolean supportsFormat(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.getCached(ctx).isHeadphones) return false;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && (AudioRouter.getCached(ctx).isHeadphones || forcePcmDecode)) return false;
                     return super.supportsFormat(format);
                 }
                 @Override public int getFormatSupport(Format format) {
-                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && AudioRouter.getCached(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
+                    if (format != null && !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && (AudioRouter.getCached(ctx).isHeadphones || forcePcmDecode)) return androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED;
                     return super.getFormatSupport(format);
                 }
                 @Override public androidx.media3.exoplayer.audio.AudioOffloadSupport getFormatOffloadSupport(Format format) {
-                    if (AudioRouter.getCached(ctx).isHeadphones) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
+                    if (AudioRouter.getCached(ctx).isHeadphones || forcePcmDecode) return androidx.media3.exoplayer.audio.AudioOffloadSupport.DEFAULT_UNSUPPORTED;
                     return super.getFormatOffloadSupport(format);
                 }
                 @Override public long getCurrentPositionUs(boolean sourceEnded) {
@@ -374,7 +375,22 @@ final class Player {
                 } else if (s == androidx.media3.common.Player.STATE_ENDED) event("ended", null);
             }
             @Override public void onPlayerError(PlaybackException e) {
-                event("error", JSONObject.quote(e.getErrorCodeName() + (e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : "")));
+                // Automatic passthrough -> in-app PCM decode fallback (e.g. Atmos/DTS-HD over eARC failing to init AudioTrack)
+                String codeName = e != null ? e.getErrorCodeName() : "";
+                if (!forcePcmDecode && url != null && exo != null && codeName.contains("AUDIO_TRACK")) {
+                    forcePcmDecode = true;
+                    long resumePos = Math.max(0, exo.getCurrentPosition());
+                    MediaItem.Builder b = new MediaItem.Builder().setUri(Uri.parse(url));
+                    String l = url.toLowerCase();
+                    if (l.contains(".m3u8") || l.contains("/hls/") || l.contains("format=m3u8")) b.setMimeType(MimeTypes.APPLICATION_M3U8);
+                    else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
+                    if (resumePos > 0) exo.setMediaItem(b.build(), resumePos);
+                    else exo.setMediaItem(b.build());
+                    exo.setPlayWhenReady(wantPlay);
+                    exo.prepare();
+                    return;
+                }
+                event("error", JSONObject.quote(codeName + (e != null && e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : "")));
             }
             @Override public void onTracksChanged(Tracks t) { readTracks(); }
             @Override public void onCues(CueGroup g) {
@@ -522,6 +538,7 @@ final class Player {
             }
             ensure();
             vadReset();
+            forcePcmDecode = false;
             url = u; prepared = false; wantPlay = true; durationMs = 0; positionMs = 0; lastSummary = "";
             initialStartMs = 0L;
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
