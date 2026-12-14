@@ -65,36 +65,54 @@
         return !!(s && s.scrapers && (s.rd || s.tb));
     }
     var tmdbMeta = {};
+    function isLatinTitle(s) {
+        return !!s && /[a-z]/i.test(s) && !/[^\u0000-\u024F\u1E00-\u1EFF]/.test(s);
+    }
+    function mergeMeta(prev, title, year, origTitle, lang) {
+        prev = prev || {};
+        return {
+            title: title ? String(title) : (prev.title || ""),
+            year: parseInt(year, 10) || prev.year || 0,
+            origTitle: origTitle ? String(origTitle) : (prev.origTitle || ""),
+            lang: lang ? String(lang).toLowerCase() : (prev.lang || "")
+        };
+    }
+    function scrapeTitleOf(info) {
+        if (!info) return "";
+        if (info.lang && info.lang !== "en" && info.origTitle && isLatinTitle(info.origTitle)) return info.origTitle;
+        return info.title || info.origTitle || "";
+    }
     function cacheMeta(id, m) {
         if (!id || !m || !m.name) return;
-        metaCache[id] = { title: m.name, year: yearOf(m) };
+        metaCache[id] = mergeMeta(metaCache[id], m.name, yearOf(m), "", "");
     }
-    function rememberTitle(imdb, title, year) {
-        if (!imdb || !title) return;
+    function rememberTitle(imdb, title, year, origTitle, lang) {
+        if (!imdb || (!title && !origTitle && !year && !lang)) return;
         var k = String(imdb).split(":")[0];
         if (!k) return;
-        metaCache[k] = { title: String(title), year: parseInt(year, 10) || (metaCache[k] && metaCache[k].year) || 0 };
+        metaCache[k] = mergeMeta(metaCache[k], title, year, origTitle, lang);
     }
-    function rememberTmdb(type, tmdbId, title, year) {
-        if (!tmdbId || !title) return;
+    function rememberTmdb(type, tmdbId, title, year, origTitle, lang) {
+        if (!tmdbId || (!title && !origTitle && !year && !lang)) return;
         var k = hk(type, tmdbId);
-        tmdbMeta[k] = { title: String(title), year: parseInt(year, 10) || 0 };
-        if (imdbs[k]) rememberTitle(imdbs[k], title, year);
+        tmdbMeta[k] = mergeMeta(tmdbMeta[k], title, year, origTitle, lang);
+        if (imdbs[k]) rememberTitle(imdbs[k], title, year, origTitle, lang);
     }
     function lookupTitle(type, tmdbId, imdb) {
-        var im = String(imdb || "").split(":")[0];
-        if (im && metaCache[im] && metaCache[im].title) return metaCache[im];
+        var im = String(imdb || "").split(":")[0], out = {};
+        if (im && metaCache[im]) out = mergeMeta(out, metaCache[im].title, metaCache[im].year, metaCache[im].origTitle, metaCache[im].lang);
         if (tmdbId) {
             var tm = tmdbMeta[hk(type, tmdbId)];
-            if (tm && tm.title) return tm;
+            if (tm) out = mergeMeta(out, tm.title, tm.year, tm.origTitle, tm.lang);
         }
         if (im) {
             var ks = keysOfImdb(im);
             for (var i = 0; i < ks.length; i++) {
-                if (tmdbMeta[ks[i]] && tmdbMeta[ks[i]].title) return tmdbMeta[ks[i]];
+                var m2 = tmdbMeta[ks[i]];
+                if (m2) out = mergeMeta(out, m2.title, m2.year, m2.origTitle, m2.lang);
             }
         }
-        return {};
+        return out;
     }
     function src0(id) {
         var s = TV.data.sources().filter(function (x) { return x.id === id; })[0];
@@ -421,12 +439,14 @@
             var direct = rawList.filter(function (x) { return !isSharedProxyAddon(x); });
             var list = direct.length ? direct : rawList, i = 0;
             var failed = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            var titleInfo = lookupTitle(type, tmdbId, imdb);
             function scanStreams(listStreams) {
                 var ok = false, rl = false;
                 (listStreams || []).forEach(function (st) {
                     var x = { s: st };
                     if (!linkOf(a, st)) { if (isRateLimitText(textOf(x))) rl = true; return; }
                     if (!goodQ(x, ok720)) return;
+                    if (!matchesTitle(x, type, titleInfo)) return;
                     ok = true;
                     var b = badgeOf(textOf(x));
                     languagesOf(textOf(x)).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
@@ -462,7 +482,7 @@
                 if (job.expired || v || !hasNativeDebrid()) return v;
                 var cached = lookupTitle(type, tmdbId, imdb);
                 return auraCall(function (reqId) {
-                    global.APLAndroid.scrapeAsync(reqId, type, imdb, cached.title || "", cached.year || 0, type === "series" ? 1 : 0, type === "series" ? 1 : 0);
+                    global.APLAndroid.scrapeAsync(reqId, type, imdb, scrapeTitleOf(cached), cached.year || 0, type === "series" ? 1 : 0, type === "series" ? 1 : 0);
                 }, 15000).then(function (arr) {
                     return scanStreams(Array.isArray(arr) ? arr : []).ok;
                 }, function () { failed = true; return false; });
@@ -841,7 +861,7 @@
                     : Promise.resolve(cached);
                 return titleReady.then(function (info) {
                     return auraCall(function (reqId) {
-                        global.APLAndroid.scrapeAsync(reqId, type, imdb, (info && info.title) || "", (info && info.year) || 0, season, ep);
+                        global.APLAndroid.scrapeAsync(reqId, type, imdb, scrapeTitleOf(info), (info && info.year) || 0, season, ep);
                     }, 25000);
                 }).then(function (arr) {
                     if (!Array.isArray(arr)) incomplete = true;
@@ -935,10 +955,78 @@
     }
     function sizeOf(t) { var m = t.match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)\b/i); return m ? m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB") : ""; }
     function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
+    var ORIG_LANG_CODES = {
+        en: ["EN", "US", "GB"], id: ["ID"], ko: ["KO", "KR"], ja: ["JA", "JP"], th: ["TH"],
+        te: ["TEL"], ta: ["TAM"], hi: ["HIN"], kn: ["KAN"], ml: ["MAL"], bn: ["BEN"],
+        es: ["ES", "LAT"], fr: ["FR", "VF", "VFF", "VOSTFR"], de: ["DE"], it: ["IT"],
+        pt: ["PT", "BR"], pl: ["PL"], ru: ["RU"], zh: ["CN", "ZH"]
+    };
+    var EN_CODES = { EN: 1, US: 1, GB: 1 };
+    var SUB_ONLY_RE = /\b((?:eng(?:lish)?|ind(?:onesian)?|kor(?:ean)?|jpn|japanese|spa(?:nish)?|fre(?:nch)?|multi|e)[\s._-]*subs?|e-?subs?|msubs?|hc[\s._-]*eng|subbed|vostfr|legendado)\b/ig;
+    var MOVIE_EP_RE = /\bS\d{1,2}E\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:season\s*\d{1,2}|complete\s+series|s\d{1,2}\s*-\s*s\d{1,2}|episode\s*\d{1,3})\b|\[(?:subsplease|erai-raws|horriblesubs|judas|ember|asw)\]/i;
+    function streamFullText(x) {
+        var t = textOf(x);
+        var fn = (x && x.s && x.s.behaviorHints && x.s.behaviorHints.filename) || "";
+        return fn ? (fn + " " + t) : t;
+    }
+    function extractYears(s) {
+        var out = [], re = /(?:^|[^\d])((?:19[5-9]\d|20[0-3]\d))(?=$|[^\dp])/g, m;
+        while ((m = re.exec(s)) !== null) {
+            var y = parseInt(m[1], 10);
+            if (out.indexOf(y) < 0) out.push(y);
+        }
+        return out;
+    }
+    function hasOrigTitleMatch(full, info) {
+        if (!info || !info.origTitle || !isLatinTitle(info.origTitle)) return false;
+        var fo = foldT(info.origTitle);
+        if (fo.length < 4 || fo === foldT(info.title)) return false;
+        return foldT(full).indexOf(fo) >= 0;
+    }
+    function matchesTitle(x, type, info) {
+        if (!x || !x.s) return true;
+        var full = streamFullText(x);
+        if (!full) return true;
+        // 1. Movies must not match TV series or anime episode releases
+        if (type === "movie" && MOVIE_EP_RE.test(full)) return false;
+        if (!info || (!info.year && !info.lang && !info.origTitle)) return true;
+        // 2. Reject streams that explicitly name a different release year (outside year +/- 1)
+        if (info.year && info.year >= 1950) {
+            var titleYears = extractYears((info.title || "") + " " + (info.origTitle || ""));
+            var foundYears = extractYears(full).filter(function (y) { return titleYears.indexOf(y) < 0; });
+            if (foundYears.length && !foundYears.some(function (y) { return Math.abs(y - info.year) <= 1; })) return false;
+        }
+        // 3. Reject streams explicitly tagged with a conflicting language (never rejecting untagged/default or MULTI)
+        if (info.lang && info.lang !== "en") {
+            var want = ORIG_LANG_CODES[info.lang] || [];
+            if (want.length) {
+                var langs = languagesOf(full.replace(SUB_ONLY_RE, " "));
+                if (langs.length && langs.indexOf("MULTI") < 0 && !langs.some(function (c) { return want.indexOf(c) >= 0; })) {
+                    if (!hasOrigTitleMatch(full, info)) {
+                        var hasOtherNonEn = langs.some(function (c) { return !EN_CODES[c]; });
+                        if (hasOtherNonEn) return false;
+                        // For short/generic English titles that differ from a non-English original title (e.g. "Cursed" vs "Terkutuk"),
+                        // an explicitly English-tagged stream without the native title or expected language is almost always another film.
+                        var words = String(info.title || "").trim().split(/\s+/).filter(Boolean);
+                        if (info.origTitle && foldT(info.origTitle) !== foldT(info.title) && words.length <= 2) return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
     var FOREIGN_DUB = /\b(lektor|dublado|dublaj|only polish|polish audio|pl ?dub|rus|russian|ukr|ukrainian|lat(?:ino)?\.?dub|latino|castellano|truefrench|vff|vf2|ita(?:lian)? ?dub|german ?dl|deutsch)\b/i;   // fork
-    function score(x) {
-        var t = textOf(x), tAudio = t.replace(/\b(eng(?:lish)?[\s._-]*subs?|e-?subs?|multi[\s._-]*subs?|msubs?|hc[\s._-]*eng)\b/ig, " "), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
+    function score(x, info) {
+        var t = textOf(x), full = streamFullText(x), tAudio = full.replace(SUB_ONLY_RE, " "), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
         if (L.strong.test(tAudio)) n += 30; else if (L.weak.test(tAudio)) n += TV.lang === "en" ? 5 : 15;
+        if (info) {
+            if (hasOrigTitleMatch(full, info)) n += 45;
+            if (info.lang && info.lang !== "en") {
+                var want = ORIG_LANG_CODES[info.lang] || [];
+                if (want.length && languagesOf(tAudio).some(function (c) { return want.indexOf(c) >= 0; })) n += 35;
+            }
+            if (info.year && info.year >= 1950 && extractYears(full).indexOf(info.year) >= 0) n += 8;
+        }
         var pq = TV.pref ? (TV.pref("preferredQuality") || "highest") : "highest";
         var qMap = pq === "1080p"
             ? { "2160p": 14, "1440p": 16, "1080p": 26, "720p": 12, "576p": 3, "480p": 2, "360p": 0 }
@@ -998,8 +1086,10 @@
     function hqOnly(l, ok720) { return (l || []).filter(function (x) { return goodQ(x, ok720); }); }
     function finish(r, type, id, src) {
         var im = String(id || "").split(":")[0], ok720 = type === "series" || !!(TV.stremio.allow720 && (TV.stremio.allow720("", im) || keysOfImdb(im).some(function (k) { return TV.stremio.allow720(k, im); })));   // fork: 720p allowed for all series + Indonesian movies
+        var titleInfo = lookupTitle(type, "", im);
         var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
-        var origP = r.playable || [], origO = r.others || [];
+        var origP = (r.playable || []).filter(function (x) { return matchesTitle(x, type, titleInfo); });
+        var origO = (r.others || []).filter(function (x) { return matchesTitle(x, type, titleInfo); });
         r.playable = hqOnly(origP, ok720); r.others = hqOnly(origO, ok720);
         // fork: if a preferred-language stream (e.g. Telugu series) is only available in 720p/WEB-DL while other dubs are 1080p, keep those preferred-language streams too
         if (!ok720 && TV.stremio.bonus && !r.playable.some(function (x) { return bonus(textOf(x), id) > 0; })) {
@@ -1008,9 +1098,9 @@
             var extraO = hqOnly(origO, true).filter(function (x) { return bonus(textOf(x), id) > 0 && r.others.indexOf(x) < 0; });
             if (extraO.length) r.others = r.others.concat(extraO);
         }
-        r.playable.forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
+        r.playable.forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x, titleInfo) + x.te; x.label = describe(x); });
         r.playable.sort(function (a, b) { return b.score - a.score || a.order - b.order; });
-        (r.others || []).forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x) + x.te; x.label = describe(x); });
+        (r.others || []).forEach(function (x) { x.te = bonus(textOf(x), id); x.score = score(x, titleInfo) + x.te; x.label = describe(x); });
         (r.others || []).sort(function (a, b) { return b.score - a.score || a.order - b.order; });
         r.showKey = type === "series" ? id.split(":")[0] : "";
         r.noServer = !serverOf(src);
@@ -1181,5 +1271,5 @@
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
-                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

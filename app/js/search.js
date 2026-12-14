@@ -92,7 +92,7 @@
             var soon = TV.debounce(mergeRemote, 250);
             list.forEach(function (x) {
                 var tp = x.kind === "series" ? "series" : "movie";
-                if (TV.stremio.rememberTmdb) TV.stremio.rememberTmdb(tp, x.id, x.t || x.o || x.title || x.name || "", x.y || x.year || 0);
+                if (TV.stremio.rememberTmdb) TV.stremio.rememberTmdb(tp, x.id, x.t || x.o || x.title || x.name || "", x.y || x.year || 0, x.o || "", x.l || "");
                 TV.stremio.wantHas(tp, x.id, function (v) { if (v) soon(); }, true);
             });
             mergeRemote();

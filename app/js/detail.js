@@ -534,15 +534,17 @@
     function stremioFor(it, m, my) {
         if (!TV.stremio || !TV.stremio.account() || it !== item) return;
         if (TV.teluguMark) TV.teluguMark(it, m);   // fork: a Telugu title's Telugu streams first (js/telugu.js)
-        var dTitle = (m && (m.title || m.origTitle)) || (it._ref && (it._ref.t || it._ref.o)) || it.title || it.name || "";
+        var dTitle = (m && (m.title || m.original)) || (it._ref && (it._ref.t || it._ref.o)) || it.title || it.name || "";
+        var dOrig = (m && m.original) || (it._ref && it._ref.o) || "";
+        var dLang = (m && (m.olang || m.lang)) || (it._ref && it._ref.l) || it.wLang || "";
         var dYear = (m && m.year) || (it._ref && it._ref.y) || it.year || 0;
         if (TV.stremio.rememberTmdb && (it.tmdb || (it._ref && it._ref.id))) {
-            TV.stremio.rememberTmdb(it.kind === "series" ? "series" : "movie", it.tmdb || it._ref.id, dTitle, dYear);
+            TV.stremio.rememberTmdb(it.kind === "series" ? "series" : "movie", it.tmdb || it._ref.id, dTitle, dYear, dOrig, dLang);
         }
-        if (m && m.imdbId && TV.stremio.rememberTitle) TV.stremio.rememberTitle(m.imdbId, dTitle, dYear);
+        if (m && m.imdbId && TV.stremio.rememberTitle) TV.stremio.rememberTitle(m.imdbId, dTitle, dYear, dOrig, dLang);
         if (it.kind === "series") {
             var sid = it.seriesId && /^tt\d+$/.test(it.seriesId) && isStremioSrc(it) ? it.seriesId : (m && m.imdbId) || "";
-            if (sid && TV.stremio.rememberTitle) TV.stremio.rememberTitle(sid, dTitle, dYear);
+            if (sid && TV.stremio.rememberTitle) TV.stremio.rememberTitle(sid, dTitle, dYear, dOrig, dLang);
             if (sid && it._imdb !== sid) { it._imdb = sid; if (Object.keys(seasons).length) addStremioEps(it, my); }
             return;
         }
@@ -793,7 +795,7 @@
                 var sUrl = it._sUrl || (m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "");
                 if (!sUrl) { go(); return; }
                 it._sUrl = sUrl;
-                if (TV.stremio.rememberTitle && m && m.imdbId) TV.stremio.rememberTitle(m.imdbId, (m && m.title) || it.title || it.name || "", (m && m.year) || it.year || 0);
+                if (TV.stremio.rememberTitle && m && m.imdbId) TV.stremio.rememberTitle(m.imdbId, (m && m.title) || it.title || it.name || "", (m && m.year) || it.year || 0, (m && m.original) || (it._ref && it._ref.o) || "", (m && (m.olang || m.lang)) || (it._ref && it._ref.l) || "");
                 TV.stremio.versions(sUrl, function (r) {
                     it._streams = (r && r.playable) || [];
                     it._others = (r && r.others) || [];

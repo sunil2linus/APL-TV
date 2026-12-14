@@ -95,6 +95,21 @@ eq("describe: 4K DV + Korean + EN Sub", X.describe(st("AIOStreams\n[TB\u26A1]", 
 eq("describe: 1080p SDR + EN Sub ?", X.describe(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL.2.1 GB")).indexOf("1080p \u00b7 SDR \u00b7 EN Sub ? \u00b7 2.1 GB") === 0, true);
 eq("describe: No EN Sub on Legendado", X.describe(st("Torrentio\n1080p", "Film.2026.1080p.WEBRip.Legendado")).indexOf("No EN Sub") > 0, true);
 
+// title mismatch filtering & native-title ranking (e.g. Indonesian "Terkutuk" / "Cursed" 2024)
+var cursedInfo = { title: "Cursed", origTitle: "Terkutuk", year: 2024, lang: "id" };
+eq("mismatch: rejects wrong year (2005)", X.matchesTitle(st("Torrentio", "Cursed.2005.1080p.BluRay.x264"), "movie", cursedInfo), false);
+eq("mismatch: rejects anime episode on movie", X.matchesTitle(st("Torrentio", "[SubsPlease] Cursed - Episode 01 (1080p)"), "movie", cursedInfo), false);
+eq("mismatch: rejects S01E01 on movie", X.matchesTitle(st("Torrentio", "Cursed.S01E01.1080p.NF.WEB-DL"), "movie", cursedInfo), false);
+eq("mismatch: rejects Japanese stream on Indonesian movie", X.matchesTitle(st("Torrentio", "Cursed.2024.1080p.Japanese.WEB-DL"), "movie", cursedInfo), false);
+eq("mismatch: rejects explicit English-tagged stream for generic short title", X.matchesTitle(st("Torrentio", "Cursed.2024.1080p.English.WEB-DL"), "movie", cursedInfo), false);
+eq("mismatch: allows untagged/default stream with matching year", X.matchesTitle(st("Torrentio", "Cursed.2024.1080p.WEB-DL.Eng.Subs"), "movie", cursedInfo), true);
+eq("mismatch: allows native Indonesian title", X.matchesTitle(st("Torrentio", "Terkutuk.2024.1080p.NF.WEB-DL.Indonesian.EngSub"), "movie", cursedInfo), true);
+eq("mismatch: allows MULTI stream", X.matchesTitle(st("Torrentio", "Cursed.2024.1080p.MULTI.WEB-DL"), "movie", cursedInfo), true);
+eq("mismatch: allows year inside title (Blade Runner 2049)", X.matchesTitle(st("Torrentio", "Blade.Runner.2049.2017.2160p.BluRay"), "movie", { title: "Blade Runner 2049", origTitle: "Blade Runner 2049", year: 2017, lang: "en" }), true);
+var sNative = X.score(st("Torrentio\n1080p", "Terkutuk.2024.1080p.WEB-DL.Indonesian"), cursedInfo);
+var sGeneric = X.score(st("Torrentio\n1080p", "Cursed.2024.1080p.WEB-DL"), cursedInfo);
+eq("score: native Indonesian release ranks above generic untagged", sNative > sGeneric, true);
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),
