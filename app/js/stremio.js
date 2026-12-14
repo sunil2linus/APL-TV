@@ -327,14 +327,14 @@
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
     var cacheVersion = TV.load("stremioHasV", 0) || 0;
-    if (cacheVersion < 7) {
+    if (cacheVersion < 8) {
         if (cacheVersion < 6) has = {};
         else {
-            // Older scraper replies could turn a cooldown into a definitive miss. Keep verified hits.
+            // Re-check prior misses with all real video addons (e.g. KissKiss, X-KH) while keeping verified hits.
             Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2]) delete has[k]; });
         }
         TV.save("stremioHas", has);
-        TV.save("stremioHasV", 7);
+        TV.save("stremioHasV", 8);
     }
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
@@ -371,18 +371,11 @@
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
         return /\b(local files|imdb ratings?|ratings?|watch ?next|trakt|rpdb|mdblist|letterboxd|simkl|opensubtitles|subdl|subsource|hanime)\b|watch-next\./i.test(u + " " + n);
     }
-    // Primary debrid/torrent stream addons: when present, focus background probing on these so niche/auxiliary addons don't burn the request budget
-    function isPrimaryStreamAddon(ad) {
-        var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
-        return /\b(torrentio|torbox|debridio|knightcrawler|sootio|orion|easynews)\b/i.test(u + " " + n);
-    }
     function probeAddonsOf(rawList) {
         var video = (rawList || []).filter(function (x) { return !isNonVideoAddon(x); });
         if (!video.length) video = rawList || [];
         var direct = video.filter(function (x) { return !isSharedProxyAddon(x); });
-        var pool = direct.length ? direct : video;
-        var primary = pool.filter(isPrimaryStreamAddon);
-        return primary.length ? primary : pool;
+        return direct.length ? direct : video;
     }
     function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
     function paceShared(ad, fn, job) {
