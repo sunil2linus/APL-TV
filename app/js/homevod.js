@@ -1069,6 +1069,16 @@
 
                     rowsSnap.forEach(function (d) {
                         var all = rowItems(d, by);
+                        var uniqListed;
+                        if (d.feeds.length) {
+                            var seenL = {}, cntL = 0;
+                            d.feeds.forEach(function (k) {
+                                (lists[k] || []).forEach(function (x) {
+                                    if (x && x.id && !seenL[x.id]) { seenL[x.id] = 1; cntL++; }
+                                });
+                            });
+                            uniqListed = cntL;
+                        }
                         rows.push({
                             title: d.title,
                             sub: d.kind === "series" ? T("Series") : T("Movies"),
@@ -1076,7 +1086,7 @@
                             items: all.slice(0, ROW_MAX),
                             all: all,
                             def: d.feeds.length ? d : null,
-                            listed: d.feeds.length ? d.feeds.reduce(function (n, k) { return n + (lists[k] || []).length; }, 0) : undefined
+                            listed: uniqListed
                         });
                     });
 

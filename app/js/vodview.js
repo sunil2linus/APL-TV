@@ -638,6 +638,7 @@
                 g.src.forEach(function (x) { have[x.id] = 1; });
                 (list || []).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.src.push(x); } });
                 if (g.src.length === n0) return;
+                if (g.row) g.row.all = g.src.slice();
                 var cur = g.items[g.i], plain = !g.f.kind && !g.f.year && !g.f.k4 && !g.f.top;
                 if (plain) { g.items = g.src.slice(); addCards(g); focusGrid(g.i); }
                 else refill(g, cur && cur.id);
@@ -722,12 +723,24 @@
                 "<span style='margin-left:24px;font-size:22px;color:rgba(255,255,255,0.6)'>Back: close</span>");
             diag.el.innerHTML = h.join("");
         }
+        var diagRefreshing = false;
+        function refreshDiagRows() {
+            if (!diag || diagRefreshing || !cfg.data) return;
+            diagRefreshing = true;
+            cfg.data().then(function (d) {
+                diagRefreshing = false;
+                if (!diag) return;
+                if (d && d.rows) lastRows = d.rows;
+                drawDiag();
+            }, function () { diagRefreshing = false; });
+        }
         function openDiag() {
             diag = { el: el("div", "wdiag") };
             diag.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;box-sizing:border-box;padding:70px 96px;z-index:21;background:#06070b;color:#fff;overflow:hidden;";
             root.appendChild(diag.el);
             drawDiag();
-            diag.timer = setInterval(drawDiag, 2000);
+            refreshDiagRows();
+            diag.timer = setInterval(function () { drawDiag(); refreshDiagRows(); }, 2500);
             TV.pushNav(diagScreen);
         }
         function closeDiag() {
