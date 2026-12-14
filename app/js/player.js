@@ -334,7 +334,10 @@
         try {
             av.open(url);
             if (TV.ANDROID) {
-                var wantMpv = !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "mpv";
+                var streamHint = String(url || "") + " " + String((TV.stremio && TV.stremio._lastStreamText) || "");
+                var isHdrOrDv = !opts.live && /\b(dolby ?vision|dovi|dv|hdr10\+?|hdr)\b/i.test(streamHint);
+                var wantMpv = !opts.live && !opts.forceExo && !isHdrOrDv && TV.pref("vodPlayer") === "mpv";
+                if (isHdrOrDv && TV.pref("vodPlayer") === "mpv") TV.log("player: HDR/DV stream -> auto-routing to ExoPlayer");
                 try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}

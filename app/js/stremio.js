@@ -1033,7 +1033,11 @@
             ? { "2160p": 14, "1440p": 16, "1080p": 26, "720p": 12, "576p": 3, "480p": 2, "360p": 0 }
             : { "2160p": 24, "1440p": 18, "1080p": 15, "720p": 8, "576p": 3, "480p": 2, "360p": 0 };
         n += qMap[q] || 4;
-        if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) n += 4; else if (/\bhdr(10\+?)?\b/i.test(t)) n += 2;
+        var isDv = /\b(dolby ?vision|dovi|dv)\b/i.test(t);
+        var isDvP7 = isDv && (/\b(profile[\s._-]*7|dv[\s._-]*p7|p7|fel|mel)\b/i.test(t) || /\bremux\b/i.test(t)) && !/\b(profile[\s._-]*[58]|dv[\s._-]*p[58]|p[58])\b/i.test(t);
+        if (isDvP7) n -= 8;
+        else if (isDv) n += 4;
+        else if (/\bhdr(10\+?)?\b/i.test(t)) n += 2;
         if (x.s.url && (TV.ANDROID || !(x.s.behaviorHints || {}).proxyHeaders)) n += 20;    // plays at once (a debrid service's cached link…)
         if (/⚡|\[TB ⚡\]|\bcached\b/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n += 8;    // verified instant cached stream over unverified
         if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first

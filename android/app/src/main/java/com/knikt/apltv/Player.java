@@ -340,8 +340,19 @@ final class Player {
            enough to close the app: a quarter of what the app may use instead, 16 to 128 MB (about 20 s of 4K at 256 MB). */
         android.app.ActivityManager am = (android.app.ActivityManager) act.getSystemService(android.content.Context.ACTIVITY_SERVICE);
         long heapMb = am != null ? am.getLargeMemoryClass() : 256;
-        int bufferBytes = (int) Math.max(16L << 20, Math.min(Crash.small(act) ? 32L << 20 : 128L << 20, (heapMb << 20) / 4));   // little memory: 32 MB (about 50 s of a 1080p channel)
-        DefaultLoadControl load = new DefaultLoadControl.Builder().setBufferDurationsMs(15000, 50000, 1000, 2500).setTargetBufferBytes(bufferBytes).build();
+        long totalMb = 0;
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            totalMb = mi.totalMem >> 20;
+        }
+        boolean highRam = !Crash.small(act) && totalMb >= 3000;
+        long maxBuf = Crash.small(act) ? (32L << 20) : (highRam ? (256L << 20) : (128L << 20));
+        long heapShare = highRam ? ((heapMb << 20) / 2) : ((heapMb << 20) / 4);
+        int bufferBytes = (int) Math.max(16L << 20, Math.min(maxBuf, heapShare));
+        DefaultLoadControl load = new DefaultLoadControl.Builder()
+            .setBufferDurationsMs(highRam ? 20000 : 15000, highRam ? 90000 : 50000, 1000, 2500)
+            .setTargetBufferBytes(bufferBytes).build();
         meter = new DefaultBandwidthMeter.Builder(act).build();
         exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
             .setTrackSelector(selector)
