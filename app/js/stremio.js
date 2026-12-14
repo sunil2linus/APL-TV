@@ -467,9 +467,10 @@
             }
             return;
         }
-        // Keep background probing gentle (1 at a time, spaced apart) so movie loads and Debrid/addon rate limits are never congested
-        var gap = isMob ? 500 : HAS_GAP;
-        if (hasRunning >= 1 || !hasQueue.length) { scheduleRetries(); return; }
+        // Mobile: 2 gentle concurrent probes (250ms stagger) while idle; TV: 1 at a time (350ms). Always pauses on detail/buffering.
+        var maxRun = isMob ? 2 : 1;
+        var gap = isMob ? 250 : HAS_GAP;
+        if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
         var j = hasQueue.shift();
         hasRunning++;
         (function (j) {
@@ -484,12 +485,15 @@
                 }
                 if (v) told();
                 if (hasQueue.length) {
-                    hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
+                    if (!hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
                 } else {
                     scheduleRetries();
                 }
             });
         })(j);
+        if (hasRunning < maxRun && hasQueue.length && !hasGapTimer) {
+            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
+        }
     }
     /* Ask in the background (once); cb(true|false) when known. first: before the others (what is on the screen) */
     function wantHas(type, tmdbId, cb, first, imdb) {

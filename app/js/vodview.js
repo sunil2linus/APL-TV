@@ -740,7 +740,11 @@
             root.appendChild(diag.el);
             drawDiag();
             refreshDiagRows();
-            diag.timer = setInterval(function () { drawDiag(); refreshDiagRows(); }, 2500);
+            var diagTicks = 0;
+            diag.timer = setInterval(function () {
+                drawDiag();
+                if (++diagTicks % 3 === 0) refreshDiagRows();
+            }, 1000);
             TV.pushNav(diagScreen);
         }
         function closeDiag() {
