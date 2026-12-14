@@ -159,6 +159,7 @@
         this.step = opts.step; this.viewW = opts.viewW || 1728;
         this.render = opts.render; this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
+        this.anchorIdx = 0; this.anchorId = "";
         this.onWindow = opts.onWindow || null;
         this.inner._hlist = this;
     }
@@ -389,6 +390,7 @@
         this.make = opts.make;
         this.onFocus = opts.onFocus || function () {};
         this.items = []; this.index = 0; this.scroll = 0; this.active = false; this.cards = {}; this.marked = -1; this.spare = null;
+        this.anchorIdx = 0; this.anchorId = "";
         this.syncMetrics();
         this.inner._grid = this;
     }
@@ -423,12 +425,17 @@
     };
     Grid.prototype.relayout = function () {
         var oldCols = this.cols || 1, oldCh = this.ch || 440, oldScroll = this.scroll || 0;
-        var visIdx = Math.min(Math.max(0, this.items.length - 1), Math.floor(oldScroll / oldCh) * oldCols);
+        var visIdx = this.anchorIdx > 0 ? this.anchorIdx : Math.min(Math.max(0, this.items.length - 1), Math.floor(oldScroll / oldCh) * oldCols);
+        if (this.anchorId && this.items.length) {
+            for (var ai = 0; ai < this.items.length; ai++) {
+                if (this.items[ai] && this.items[ai].id === this.anchorId) { visIdx = ai; break; }
+            }
+        }
         this.syncMetrics();
         if (!this.items.length) return;
         this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
-        if (oldScroll > 0) {
+        if (oldScroll > 0 || visIdx > 0) {
             var rows = Math.ceil(this.items.length / this.cols);
             var max = Math.max(0, rows * this.ch - this.viewH + 120);
             this.scroll = TV.clamp(Math.floor(visIdx / this.cols) * this.ch, 0, max);
@@ -445,6 +452,9 @@
         var max = Math.max(0, rows * this.ch - this.viewH + 120);
         y = TV.clamp(y, 0, max);
         this.scroll = y;
+        var topIdx = Math.min(this.items.length - 1, Math.max(0, Math.floor((y + this.ch * 0.25) / this.ch) * this.cols));
+        this.anchorIdx = topIdx;
+        this.anchorId = (this.items[topIdx] && this.items[topIdx].id) || "";
         var seeFirst = Math.max(0, Math.floor(y / this.ch) - 1), seeLast = Math.ceil((y + this.viewH) / this.ch) + 2;
         this.fill(seeFirst, seeLast, true);
         this.inner.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
@@ -453,6 +463,8 @@
     Grid.prototype.set = function (items, index) {
         this.syncMetrics();
         this.items = items || []; this.index = TV.clamp(index || 0, 0, Math.max(0, this.items.length - 1));
+        this.anchorIdx = this.index;
+        this.anchorId = (this.items[this.index] && this.items[this.index].id) || "";
         this.scroll = 0; this.inner.innerHTML = ""; this.cards = {}; this.marked = -1;     // as VList and HList do (#4)
         this.inner.style.height = Math.ceil(this.items.length / this.cols) * this.ch + "px";
         this.draw();

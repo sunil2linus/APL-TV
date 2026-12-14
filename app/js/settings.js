@@ -1192,8 +1192,9 @@
                 return false;
             });
         }
+        var rdSent = !!String(rdKey || "").trim(), tbSent = !!String(tbKey || "").trim();
         return Promise.all([verifyAndSave("rd", "Real-Debrid", rdKey), verifyAndSave("tb", "TorBox", tbKey)]).then(function (rs) {
-            return !!(rs && (rs[0] || rs[1]));
+            return !!(rs && (rdSent || tbSent) && (!rdSent || rs[0]) && (!tbSent || rs[1]));
         });
     }
     var phoneGen = 0;

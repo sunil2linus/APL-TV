@@ -454,12 +454,25 @@
                 });
                 return { ok: ok, rl: rl };
             }
+            var isMobCheck = !!(document.body && document.body.classList.contains("is-mobile"));
             function next() {
                 if (job.expired || i >= list.length) return Promise.resolve(false);
-                var ad = list[i++], shared = isSharedProxyAddon(ad);
+                var adIdx = i++, ad = list[adIdx], shared = isSharedProxyAddon(ad);
                 if (TV.vodBudget.wait(ad.url)) { rateLimited = true; failed = true; return next(); }
                 var req = function () { return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000, false, job); };
-                return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
+                var run = function () { return shared ? paceShared(ad, req, job) : req(); };
+                // Enforce per-request budget on fallback addon endpoints so multi-endpoint hosts cannot exceed the request cap
+                var gate = (adIdx > 0 && isMobCheck)
+                    ? (function () {
+                        var w = TV.vodBudget.reserve();
+                        if (!w) return Promise.resolve();
+                        return Promise.race([new Promise(function (r) { setTimeout(r, Math.min(w, 5000)); }), job.stop]);
+                    })()
+                    : Promise.resolve();
+                return gate.then(function () {
+                    if (job.expired || TV.vodBudget.wait(ad.url)) return { skipped: true };
+                    return run();
+                }).then(function (r) {
                     if (job.expired) return false;
                     if (r && r.skipped) { rateLimited = true; failed = true; return next(); }
                     var res = scanStreams(r && r.streams);
@@ -565,23 +578,32 @@
         var maxRun = isMob ? 2 : 1;
         var gap = isMob ? 250 : HAS_GAP;
         if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
-        // Defer before external ID lookup if all eligible providers are cooling down.
-        var head = hasQueue[0], a = account(), eligible = ((a && a.addons) || []).filter(function (ad) {
-            return gives(ad, "stream", head.type, head.imdb || "");
-        });
-        var direct = eligible.filter(function (ad) { return !isSharedProxyAddon(ad); });
-        if (direct.length) eligible = direct;
-        var delay = !head.imdb && !imdbs[head.k] ? TV.vodBudget.wait("https://api.themoviedb.org") : 0;
-        if (eligible.length && !hasNativeDebrid()) {
-            var soonest = Math.min.apply(null, eligible.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
-            delay = Math.max(delay, soonest);
+        // Pick the first ready job in hasQueue so one parked job (e.g. missing IMDb during TMDB cooldown) never blocks ready jobs behind it.
+        var a = account(), allAddons = (a && a.addons) || [];
+        var pickIdx = -1, minDelay = Infinity;
+        function jobDelayOf(item) {
+            var eligible = allAddons.filter(function (ad) { return gives(ad, "stream", item.type, item.imdb || ""); });
+            var direct = eligible.filter(function (ad) { return !isSharedProxyAddon(ad); });
+            if (direct.length) eligible = direct;
+            var d = !item.imdb && !imdbs[item.k] ? TV.vodBudget.wait("https://api.themoviedb.org") : 0;
+            if (eligible.length) {
+                var soonest = Math.min.apply(null, eligible.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
+                d = Math.max(d, soonest);
+            }
+            return d;
         }
-        if (!delay && isMob) delay = TV.vodBudget.reserve();
+        var scanLimit = Math.min(hasQueue.length, 60);
+        for (var qi = 0; qi < scanLimit; qi++) {
+            var d0 = jobDelayOf(hasQueue[qi]);
+            if (d0 === 0) { pickIdx = qi; minDelay = 0; break; }
+            if (d0 < minDelay) minDelay = d0;
+        }
+        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? TV.vodBudget.reserve() : 0);
         if (delay) {
             hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
             return;
         }
-        var j = hasQueue.shift();
+        var j = hasQueue.splice(pickIdx, 1)[0];
         hasRunning++;
         (function (j) {
             boundedCheck(j).then(function (res) {

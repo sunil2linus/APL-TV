@@ -679,15 +679,49 @@
         if (c && c.list && !lists[f.key]) lists[f.key] = c.list;
         if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
         loading[f.key] = true;
-        fetchFeed(f).then(function (list) {
-            loading[f.key] = false;
-            writeCache(f.key, list, pageCount(f));
+        var base = feedUrl(f), maxP = pageCount(f), seen = {}, acc = [];
+        function addPage(results) {
+            var added = 0;
+            (results || []).forEach(function (x) {
+                if (x && x.id && !seen[x.id] && (x.poster_path || x.backdrop_path)) {
+                    seen[x.id] = 1;
+                    acc.push(ref(x));
+                    added++;
+                }
+            });
+            return added;
+        }
+        // Fetch page 1 first and publish immediately so a later page's 429/delay never hides page-1 movies
+        tmdb(base + "&page=1").then(function (j1) {
+            if (!j1) throw new Error("TMDB did not answer");
+            addPage(j1.results);
+            var out1 = acc.slice();
+            writeCache(f.key, out1, 1);
             if (byKey[f.key]) {
-                lists[f.key] = list;
-                morePage[f.key] = pageCount(f);
+                lists[f.key] = out1;
+                morePage[f.key] = 1;
                 changed();
             }
-        }, function (e) { loading[f.key] = false; TV.log("homevod: " + f.key + ": " + e.message); });
+            var totalP = (j1 && j1.total_pages) || maxP;
+            var limitP = Math.min(maxP, totalP);
+            var p = 2;
+            function nextPage() {
+                if (p > limitP || !byKey[f.key]) { loading[f.key] = false; return; }
+                var curP = p++;
+                tmdb(base + "&page=" + curP).then(function (jn) {
+                    var added = addPage(jn && jn.results);
+                    var snap = acc.slice();
+                    writeCache(f.key, snap, curP);
+                    if (byKey[f.key]) {
+                        lists[f.key] = snap;
+                        morePage[f.key] = curP;
+                        if (added) changed();
+                    }
+                    nextPage();
+                }, function () { nextPage(); });
+            }
+            nextPage();
+        }, function (e) { loading[f.key] = false; TV.log("homevod: " + f.key + ": " + (e && e.message || e)); });
     }
     function loadAll(changed) { FEEDS.forEach(function (f) { load(f, changed); }); }
     function refresh(changed) {
@@ -1070,10 +1104,10 @@
             changed();
         }, function (e) { recBusy = false; TV.log("homevod: recommendations: " + e.message); });
     }
-    function recItems() {
+    function recItems(readOnly) {
         var order = {}, c = readRec();
         ((c && c.list) || []).forEach(function (r, i) { order[r.k + r.id] = i; });
-        return Promise.all([itemsOf({ key: "recm", kind: "movies" }), itemsOf({ key: "recs", kind: "series" })]).then(function (l) {
+        return Promise.all([itemsOf({ key: "recm", kind: "movies" }, 0, false, !!readOnly), itemsOf({ key: "recs", kind: "series" }, 0, false, !!readOnly)]).then(function (l) {
             function rank(x) { var id = (x._ref && x._ref.id) || x.tmdb, k = (x.kind === "series" ? "s" : "m") + id; return order[k] === undefined ? 999 : order[k]; }
             noteSeen();
             return l[0].concat(l[1]).filter(notWatched).sort(function (a, b) { return rank(a) - rank(b); });
@@ -1124,13 +1158,13 @@
         }
         D.seriesInfo(it).then(function (info) { keep(epAfter(it, r, info && info.seasons)); }, function () { keep(null); });
     }
-    function newEpisodes(found) {
+    function newEpisodes(found, readOnly) {
         var out = [], now = Date.now(), store = newEpStore();
         D.recentlyWatched("series").slice(0, 20).forEach(function (it, idx) {
             var r = D.resumeOf(it.id);
             if (!r || !r.series || !r.done || r.upNext || r.manual || now - r.at > NEW_DAYS * 864e5) return;
             var c = store[it.id], ttl = idx < 10 ? NEW_FAST : NEW_TTL;
-            if (!c || c.last !== r.at || now - c.at > ttl) checkNew(it, r, found);
+            if (!readOnly && (!c || c.last !== r.at || now - c.at > ttl)) checkNew(it, r, found);
             if (c && c.last === r.at && c.ep) out.push({ item: it, resume: r, newEp: c.ep });
         });
         return out;
@@ -1168,7 +1202,7 @@
                 pending = 0;
                 var cfg = getCfg(), feedsSnap = FEEDS.slice(), rowsSnap = ROWDEFS.slice();
                 var tasks = feedsSnap.map(function (f) { return itemsOf(f, (lists[f.key] || []).length, false, !!readOnly); });
-                var recPromise = cfg.showRecommended ? recItems() : Promise.resolve([]);
+                var recPromise = cfg.showRecommended ? recItems(!!readOnly) : Promise.resolve([]);
                 return Promise.all(tasks.concat([recPromise])).then(function (l) {
                     var by = {}, rec = l[feedsSnap.length] || [];
                     feedsSnap.forEach(function (f, i) { by[f.key] = l[i]; });
@@ -1177,7 +1211,7 @@
                         {
                             title: "New Episodes",
                             kind: "wide",
-                            items: newEpisodes(function () { probed(); }),
+                            items: newEpisodes(function () { probed(); }, !!readOnly),
                             make: function (x) {
                                 var e = x.newEp;
                                 return TV.card.wide(x.item, {

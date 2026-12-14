@@ -142,7 +142,7 @@
                 // a helper from before 1.0.7 answers its own "not found"; any other 404 is the server's
                 if (r.status === 404 && /^\s*\{\s*"error"\s*:\s*"not found"\s*\}\s*$/.test(r.text || "")) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status >= 200 && r.status < 300) return r.text;
-                var e = new Error("HTTP " + r.status); e.status = r.status; e.body = r.text; throw e;
+                var e = new Error("HTTP " + r.status); e.status = r.status; e.retryAfter = r.retryAfter || ""; e.body = r.text; throw e;
             });
         },
         /* A Stalker portal's movie through the helper, asked with the portal's headers (#30: its server refused the TV's
@@ -169,7 +169,7 @@
         fetch: function (url, timeout) {
             return call("/fetch?u=" + encodeURIComponent(url) + "&t=" + (timeout || 120000), { timeout: (timeout || 120000) + 5000 }).then(function (r) {
                 if (r.status >= 200 && r.status < 300) return r.text;
-                var e = new Error("HTTP " + r.status); e.status = r.status; e.body = r.text; throw e;
+                var e = new Error("HTTP " + r.status); e.status = r.status; e.retryAfter = r.retryAfter || ""; e.body = r.text; throw e;
             });
         },
         epg: function (url, ids, from, to, names) {

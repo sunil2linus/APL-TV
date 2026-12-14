@@ -293,7 +293,8 @@ final class Helper {
         StringBuilder hd = new StringBuilder("HTTP/1.1 ").append(g.status).append(" ").append(g.status == 200 ? "OK" : "Status").append("\r\n");
         String o = allowOrigin(r);
         if (o != null) hd.append("Access-Control-Allow-Origin: ").append(o).append("\r\nVary: Origin\r\n");
-        hd.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n");
+        hd.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nAccess-Control-Expose-Headers: Retry-After\r\n");
+        if (g.retryAfter != null && !g.retryAfter.isEmpty()) hd.append("Retry-After: ").append(g.retryAfter).append("\r\n");
         hd.append("Content-Type: ").append(type).append("\r\nCache-Control: no-store\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n");
         OutputStream bo = new BufferedOutputStream(out, 65536 + 16);
         r.sent = true;
@@ -776,7 +777,7 @@ final class Helper {
 
     /* ---------- outgoing requests (redirects, gzip, providers with a broken certificate) ---------- */
     private static final class Got implements AutoCloseable {
-        int status; String type = ""; InputStream in; HttpURLConnection conn;
+        int status; String type = "", retryAfter = ""; InputStream in; HttpURLConnection conn;
         @Override public void close() { try { if (in != null) in.close(); } catch (IOException ignored) {} if (conn != null) conn.disconnect(); }
     }
     private Got get(String target, int timeoutMs) throws IOException { return get(target, timeoutMs, 0, false, null); }
@@ -813,6 +814,7 @@ final class Helper {
         }
         Got g = new Got();
         g.conn = c; g.status = status; g.type = c.getContentType() == null ? "" : c.getContentType();
+        g.retryAfter = c.getHeaderField("Retry-After") == null ? "" : c.getHeaderField("Retry-After").trim();
         InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
         if (in == null) in = new java.io.ByteArrayInputStream(new byte[0]);
         String enc = c.getContentEncoding() == null ? "" : c.getContentEncoding().toLowerCase(Locale.US);
