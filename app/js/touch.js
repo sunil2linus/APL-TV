@@ -272,11 +272,27 @@
             document.body.appendChild(vlcDim);
         }
     }
+    function vlcIconSvg(kind, pct) {
+        if (kind === "bright") {
+            return "<svg viewBox='0 0 24 24' width='28' height='28' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" +
+                "<circle cx='12' cy='12' r='4'/>" +
+                "<path d='M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41'/></svg>";
+        }
+        if (pct === 0) {
+            return "<svg viewBox='0 0 24 24' width='28' height='28' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" +
+                "<polygon points='11 5 6 9 2 9 2 15 6 15 11 19 11 5'/>" +
+                "<line x1='22' y1='9' x2='16' y2='15'/><line x1='16' y1='9' x2='22' y2='15'/></svg>";
+        }
+        return "<svg viewBox='0 0 24 24' width='28' height='28' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" +
+            "<polygon points='11 5 6 9 2 9 2 15 6 15 11 19 11 5'/>" +
+            "<path d='M15.54 8.46a5 5 0 0 1 0 7.07'/>" +
+            (pct > 50 ? "<path d='M19.07 4.93a10 10 0 0 1 0 14.14'/>" : "") + "</svg>";
+    }
     function showVlcHud(kind, val) {
         ensureVlcHud();
         if (!vlcHud) return;
         var pct = Math.round(Math.max(0, Math.min(1, val)) * 100);
-        vlcHud.innerHTML = "<div class='vlc__icon'>" + (kind === "bright" ? "☀" : (pct === 0 ? "🔇" : "🔊")) + "</div>" +
+        vlcHud.innerHTML = "<div class='vlc__icon'>" + vlcIconSvg(kind, pct) + "</div>" +
             "<div class='vlc__bar'><i style='width:" + pct + "%'></i></div>" +
             "<div class='vlc__pct'>" + pct + "%</div>";
         vlcHud.classList.add("is-on");

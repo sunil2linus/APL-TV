@@ -965,7 +965,7 @@ body.is-portrait .osd__pop { left: 16px !important; right: 16px !important; widt
     opacity: 0; pointer-events: none; transition: opacity 160ms ease;
 }
 .vlc__hud.is-on { opacity: 1; }
-.vlc__icon { font-size: 30px; line-height: 1; }
+.vlc__icon { display: flex; align-items: center; justify-content: center; color: #fff; line-height: 1; }
 .vlc__bar { width: 180px; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.22); overflow: hidden; }
 .vlc__bar i { display: block; height: 100%; background: #fff; border-radius: 4px; }
 .vlc__pct { font-size: 24px; font-weight: 700; min-width: 62px; text-align: right; font-variant-numeric: tabular-nums; }
