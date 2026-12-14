@@ -65,43 +65,36 @@
     var GENRE_MAP = {};
     GENRES.forEach(function (g) { GENRE_MAP[g.id] = g; });
 
-    var DEFAULT_GENRE_CATS = [
-        { id: 27, type: "movies" },
-        { id: 53, type: "movies" },
-        { id: 28, type: "movies" }
-    ];
     var DEFAULT = {
-        groupBy: "language",
-        languages: [
-            { code: "en", type: "both", genres: [] },
-            { code: "te", type: "both", genres: [] },
-            { code: "hi", type: "both", genres: [] }
+        categories: [
+            { kind: "lang", code: "en", type: "both", genres: [] },
+            { kind: "lang", code: "te", type: "both", genres: [] },
+            { kind: "lang", code: "hi", type: "both", genres: [] }
         ],
-        genreCategories: DEFAULT_GENRE_CATS,
         showMyList: true,
         showRecommended: true
     };
 
+    function cloneCat(c) {
+        if (c.kind === "genre") return { kind: "genre", id: c.id, type: c.type || "both" };
+        return { kind: "lang", code: c.code, type: c.type || "both", genres: (c.genres || []).slice() };
+    }
     function cloneConfig(c) {
+        var cats = (c.categories || DEFAULT.categories).map(cloneCat);
         return {
-            groupBy: c.groupBy === "genre" ? "genre" : "language",
-            languages: (c.languages || []).map(function (l) {
-                return { code: l.code, type: l.type, genres: (l.genres || []).slice() };
-            }),
-            genreCategories: (c.genreCategories || DEFAULT_GENRE_CATS).map(function (g) {
-                return { id: g.id, type: g.type || "movies" };
-            }),
+            categories: cats,
+            languages: cats.filter(function (x) { return x.kind === "lang"; }),
             showMyList: c.showMyList !== false,
             showRecommended: c.showRecommended !== false
         };
     }
 
     function normalizeConfig(raw) {
-        if (!raw || typeof raw !== "object" || !Array.isArray(raw.languages)) return cloneConfig(DEFAULT);
-        var seen = {}, langs = [];
-        raw.languages.forEach(function (l) {
-            if (!l || !l.code || !LANG_MAP[l.code] || seen[l.code]) return;
-            seen[l.code] = 1;
+        if (!raw || typeof raw !== "object") return cloneConfig(DEFAULT);
+        var seenLang = {}, seenGenre = {}, cats = [];
+        function addLang(l) {
+            if (!l || !l.code || !LANG_MAP[l.code] || seenLang[l.code]) return;
+            seenLang[l.code] = 1;
             var tp = (l.type === "movies" || l.type === "series" || l.type === "both") ? l.type : "both";
             var gs = [];
             if (Array.isArray(l.genres)) {
@@ -111,25 +104,32 @@
                     if (GENRE_MAP[n] && !gSeen[n]) { gSeen[n] = 1; gs.push(n); }
                 });
             }
-            langs.push({ code: l.code, type: tp, genres: gs });
-        });
-        var gCats = [], gcSeen = {};
-        if (Array.isArray(raw.genreCategories)) {
-            raw.genreCategories.forEach(function (gc) {
-                var gid = typeof gc === "object" && gc ? +gc.id : +gc;
-                if (!GENRE_MAP[gid] || gcSeen[gid]) return;
-                gcSeen[gid] = 1;
-                var gtp = (gc && (gc.type === "movies" || gc.type === "series" || gc.type === "both")) ? gc.type : "movies";
-                gCats.push({ id: gid, type: gtp });
-            });
+            cats.push({ kind: "lang", code: l.code, type: tp, genres: gs });
         }
-        if (!gCats.length) {
-            gCats = DEFAULT_GENRE_CATS.map(function (g) { return { id: g.id, type: g.type }; });
+        function addGenre(g) {
+            var gid = typeof g === "object" && g ? +g.id : +g;
+            if (!GENRE_MAP[gid] || seenGenre[gid]) return;
+            seenGenre[gid] = 1;
+            var gtp = (g && (g.type === "movies" || g.type === "series" || g.type === "both")) ? g.type : "both";
+            cats.push({ kind: "genre", id: gid, type: gtp });
+        }
+        if (Array.isArray(raw.categories)) {
+            raw.categories.forEach(function (c) {
+                if (!c || typeof c !== "object") return;
+                if (c.kind === "genre") addGenre(c);
+                else addLang(c);
+            });
+        } else if (Array.isArray(raw.languages)) {
+            raw.languages.forEach(addLang);
+            if (raw.groupBy === "genre" && Array.isArray(raw.genreCategories)) {
+                raw.genreCategories.forEach(addGenre);
+            }
+        } else {
+            return cloneConfig(DEFAULT);
         }
         return {
-            groupBy: raw.groupBy === "genre" ? "genre" : "language",
-            languages: langs,
-            genreCategories: gCats,
+            categories: cats,
+            languages: cats.filter(function (x) { return x.kind === "lang"; }),
             showMyList: raw.showMyList !== false,
             showRecommended: raw.showRecommended !== false
         };
@@ -148,8 +148,16 @@
         return cloneConfig(currentCfg);
     }
     function findLangEntry(cfg, code) {
-        for (var i = 0; i < cfg.languages.length; i++) {
-            if (cfg.languages[i].code === code) return cfg.languages[i];
+        var list = cfg.categories || cfg.languages || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].kind !== "genre" && list[i].code === code) return list[i];
+        }
+        return null;
+    }
+    function findGenreEntry(cfg, gid) {
+        var id = +gid, list = cfg.categories || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].kind === "genre" && list[i].id === id) return list[i];
         }
         return null;
     }
@@ -162,23 +170,24 @@
         save: saveCfg,
         reset: function () { return saveCfg(cloneConfig(DEFAULT)); },
         move: function (idx, delta) {
-            var cfg = getCfg(), to = idx + delta;
-            if (idx < 0 || idx >= cfg.languages.length || to < 0 || to >= cfg.languages.length || to === idx) return cfg;
-            var item = cfg.languages.splice(idx, 1)[0];
-            cfg.languages.splice(to, 0, item);
+            var cfg = getCfg(), list = cfg.categories || [], to = idx + delta;
+            if (idx < 0 || idx >= list.length || to < 0 || to >= list.length || to === idx) return cfg;
+            var item = list.splice(idx, 1)[0];
+            list.splice(to, 0, item);
+            cfg.categories = list;
             return saveCfg(cfg);
         },
         add: function (code) {
             var cfg = getCfg();
             if (!LANG_MAP[code] || findLangEntry(cfg, code)) return cfg;
-            cfg.languages.push({ code: code, type: "both", genres: [] });
+            cfg.categories.push({ kind: "lang", code: code, type: "both", genres: [] });
             return saveCfg(cfg);
         },
         remove: function (code) {
             var cfg = getCfg();
-            var next = cfg.languages.filter(function (l) { return l.code !== code; });
-            if (next.length === cfg.languages.length) return cfg;
-            cfg.languages = next;
+            var next = cfg.categories.filter(function (c) { return !(c.kind === "lang" && c.code === code); });
+            if (next.length === cfg.categories.length) return cfg;
+            cfg.categories = next;
             return saveCfg(cfg);
         },
         setType: function (code, type) {
@@ -202,49 +211,29 @@
             entry.genres = [];
             return saveCfg(cfg);
         },
-        setFlag: function (k, v) {
-            var cfg = getCfg();
-            cfg[k] = !!v;
-            return saveCfg(cfg);
-        },
-        setGroupBy: function (mode) {
-            var m = mode === "genre" ? "genre" : "language";
-            var cfg = getCfg();
-            if (cfg.groupBy === m) return cfg;
-            cfg.groupBy = m;
-            if (m === "genre" && (!cfg.genreCategories || !cfg.genreCategories.length)) {
-                cfg.genreCategories = DEFAULT_GENRE_CATS.map(function (g) { return { id: g.id, type: g.type }; });
-            }
-            return saveCfg(cfg);
-        },
-        moveGenre: function (idx, delta) {
-            var cfg = getCfg(), list = cfg.genreCategories || [], to = idx + delta;
-            if (idx < 0 || idx >= list.length || to < 0 || to >= list.length || to === idx) return cfg;
-            var item = list.splice(idx, 1)[0];
-            list.splice(to, 0, item);
-            cfg.genreCategories = list;
-            return saveCfg(cfg);
-        },
         addGenreCategory: function (gid) {
-            var id = +gid, cfg = getCfg(), list = cfg.genreCategories || [];
-            if (!GENRE_MAP[id] || list.some(function (g) { return g.id === id; })) return cfg;
-            list.push({ id: id, type: "movies" });
-            cfg.genreCategories = list;
+            var id = +gid, cfg = getCfg();
+            if (!GENRE_MAP[id] || findGenreEntry(cfg, id)) return cfg;
+            cfg.categories.push({ kind: "genre", id: id, type: "both" });
             return saveCfg(cfg);
         },
         removeGenreCategory: function (gid) {
-            var id = +gid, cfg = getCfg(), list = cfg.genreCategories || [];
-            var next = list.filter(function (g) { return g.id !== id; });
-            if (!next.length || next.length === list.length) return cfg;
-            cfg.genreCategories = next;
+            var id = +gid, cfg = getCfg();
+            var next = cfg.categories.filter(function (c) { return !(c.kind === "genre" && c.id === id); });
+            if (next.length === cfg.categories.length) return cfg;
+            cfg.categories = next;
             return saveCfg(cfg);
         },
         setGenreType: function (gid, type) {
             if (type !== "both" && type !== "movies" && type !== "series") return getCfg();
-            var id = +gid, cfg = getCfg(), list = cfg.genreCategories || [];
-            var entry = list.filter(function (g) { return g.id === id; })[0];
+            var cfg = getCfg(), entry = findGenreEntry(cfg, gid);
             if (!entry || entry.type === type) return cfg;
             entry.type = type;
+            return saveCfg(cfg);
+        },
+        setFlag: function (k, v) {
+            var cfg = getCfg();
+            cfg[k] = !!v;
             return saveCfg(cfg);
         },
         onChange: function (fn) {
@@ -256,14 +245,9 @@
             if (TV.load("auraHomeSetupV1", 0)) return;
             TV.alert({
                 title: "Welcome to Aura TV",
-                message: "How would you like your Home categories organized? By Language (English, Telugu, Hindi\u2026) or by Genre (Horror, Thriller, Action\u2026 across your chosen languages)?",
+                message: "Your Home screen starts with English \u2192 Telugu \u2192 Hindi. Keep this or customize your languages, genre categories (like Horror, Thriller, Action), and their order now?",
                 buttons: [
-                    { label: "By Language (Default)", run: function () { TV.save("auraHomeSetupV1", 1); } },
-                    { label: "By Genre", run: function () {
-                        TV.save("auraHomeSetupV1", 1);
-                        TV.homeConfig.setGroupBy("genre");
-                        if (TV.settings && TV.settings.openHomeConfig) TV.settings.openHomeConfig();
-                    } },
+                    { label: "Keep Default", run: function () { TV.save("auraHomeSetupV1", 1); } },
                     { label: "Customize", run: function () {
                         TV.save("auraHomeSetupV1", 1);
                         if (TV.settings && TV.settings.openHomeConfig) TV.settings.openHomeConfig();
@@ -489,88 +473,82 @@
         FEEDS = [];
         ROWDEFS = [];
         byKey = {};
-        if (cfg.groupBy === "genre" && cfg.genreCategories && cfg.genreCategories.length && cfg.languages && cfg.languages.length) {
-            var allLangs = cfg.languages;
-            var movieLangs = allLangs.filter(function (l) { return l.type !== "series"; });
-            if (!movieLangs.length) movieLangs = allLangs;
-            var seriesLangs = allLangs.filter(function (l) { return l.type !== "movies"; });
-            if (!seriesLangs.length) seriesLangs = allLangs;
+        var allLangs = cfg.languages || [];
+        var movieLangs = allLangs.filter(function (l) { return l.type !== "series"; });
+        if (!movieLangs.length) movieLangs = allLangs;
+        var seriesLangs = allLangs.filter(function (l) { return l.type !== "movies"; });
+        if (!seriesLangs.length) seriesLangs = allLangs;
 
-            cfg.genreCategories.forEach(function (gc, gIdx) {
-                var gDef = GENRE_MAP[gc.id];
-                if (!gDef) return;
-                var gName = gDef.name, tp = gc.type || "movies";
-                var heroCount = gIdx === 0 ? 4 : gIdx === 1 ? 3 : gIdx === 2 ? 2 : 0;
-                var mvExclude = withoutGenresParam([99, 10762, 10764, 10767], [gc.id]);
-                var tvExclude = withoutGenresParam([99, 10762, 10763, 10764, 10767], [gc.id]);
-                var mvWith = movieGenresParam([gc.id]);
-                var tvWith = seriesGenresParam([gc.id]);
+        (cfg.categories || []).forEach(function (cat, idx) {
+            var heroCount = idx === 0 ? 4 : idx === 1 ? 3 : idx === 2 ? 2 : 0;
+            if (cat.kind === "genre") {
+                var gDef = GENRE_MAP[cat.id];
+                if (!gDef || !allLangs.length) return;
+                var gName = gDef.name, gtp = cat.type || "both";
+                var gMvExclude = withoutGenresParam([99, 10762, 10764, 10767], [cat.id]);
+                var gTvExclude = withoutGenresParam([99, 10762, 10763, 10764, 10767], [cat.id]);
+                var gMvWith = movieGenresParam([cat.id]);
+                var gTvWith = seriesGenresParam([cat.id]);
 
-                if (tp === "movies" || tp === "both") {
-                    var mFeeds = [];
+                if (gtp === "both" || gtp === "movies") {
+                    var gmFeeds = [];
                     movieLangs.forEach(function (langCfg) {
-                        var code = langCfg.code;
-                        var mvVotes = MOVIE_VOTES[code] !== undefined ? MOVIE_VOTES[code] : 2;
-                        var kGm = "gm_" + gc.id + "_" + code;
-                        mFeeds.push(kGm);
+                        var c = langCfg.code;
+                        var votes = MOVIE_VOTES[c] !== undefined ? MOVIE_VOTES[c] : 2;
+                        var kGm = "gm_" + cat.id + "_" + c;
+                        gmFeeds.push(kGm);
                         FEEDS.push({
-                            key: kGm, kind: "movies", lang: code, pages: code === "en" ? 2 : 3,
-                            q: (function (c, votes, w, ex) {
+                            key: kGm, kind: "movies", lang: c, pages: c === "en" ? 2 : 3,
+                            q: (function (lc, v, w, ex) {
                                 return function () {
-                                    var extra = c === "en" ? "&release_date.gte=" + day(365) + "&primary_release_date.gte=" + day(1095) : "";
-                                    return "sort_by=primary_release_date.desc" + homeOut(c) + extra + "&vote_count.gte=" + votes + w + ex;
+                                    var extra = lc === "en" ? "&release_date.gte=" + day(365) + "&primary_release_date.gte=" + day(1095) : "";
+                                    return "sort_by=primary_release_date.desc" + homeOut(lc) + extra + "&vote_count.gte=" + v + w + ex;
                                 };
-                            })(code, mvVotes, mvWith, mvExclude)
+                            })(c, votes, gMvWith, gMvExclude)
                         });
                     });
                     ROWDEFS.push({
-                        title: tp === "both" ? (gName + " Movies") : gName,
+                        title: "Latest " + gName + " Movies",
                         kind: "movies",
-                        genre: gc.id,
-                        feeds: mFeeds,
+                        genre: cat.id,
+                        feeds: gmFeeds,
                         hero: heroCount,
                         byDate: true
                     });
                 }
 
-                if (tp === "series" || tp === "both") {
-                    var sFeeds = [];
+                if (gtp === "both" || gtp === "series") {
+                    var gsFeeds = [];
                     seriesLangs.forEach(function (langCfg) {
-                        var code = langCfg.code;
-                        var tvVotes = SERIES_VOTES[code] !== undefined ? SERIES_VOTES[code] : 2;
-                        var kGs = "gs_" + gc.id + "_" + code;
-                        sFeeds.push(kGs);
+                        var c = langCfg.code;
+                        var votes = SERIES_VOTES[c] !== undefined ? SERIES_VOTES[c] : 2;
+                        var kGs = "gs_" + cat.id + "_" + c;
+                        gsFeeds.push(kGs);
                         FEEDS.push({
-                            key: kGs, kind: "series", lang: code, pages: 2,
-                            q: (function (votes, w, ex) {
+                            key: kGs, kind: "series", lang: c, pages: 2,
+                            q: (function (v, w, ex) {
                                 return function () {
-                                    return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + votes + w + ex;
+                                    return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + v + w + ex;
                                 };
-                            })(tvVotes, tvWith, tvExclude)
+                            })(votes, gTvWith, gTvExclude)
                         });
                     });
                     ROWDEFS.push({
-                        title: gName + " Series",
+                        title: "Latest " + gName + " Series",
                         kind: "series",
-                        genre: gc.id,
-                        feeds: sFeeds,
-                        hero: tp === "series" ? heroCount : 0,
+                        genre: cat.id,
+                        feeds: gsFeeds,
+                        hero: gtp === "series" ? heroCount : 0,
                         byDate: true
                     });
                 }
-            });
-            FEEDS.forEach(function (f) { byKey[f.key] = f; });
-            Object.keys(lists).forEach(function (k) {
-                if (k !== "recm" && k !== "recs" && !byKey[k]) delete lists[k];
-            });
-            Object.keys(morePage).forEach(function (k) { if (!byKey[k]) delete morePage[k]; });
-            return;
-        }
-        cfg.languages.forEach(function (langCfg, idx) {
+                return;
+            }
+
+            var langCfg = cat;
             var code = langCfg.code, tp = langCfg.type || "both", genres = langCfg.genres || [];
             var gSig = genres.length ? genres.slice().sort(function (a, b) { return a - b; }).join("_") : "all";
             var lName = LANG_MAP[code] || code;
-            var heroCount = idx === 0 ? 4 : idx === 1 ? 3 : idx === 2 ? 2 : 0;
             var mvExclude = withoutGenresParam([99, 10762, 10764, 10767], genres);
             var tvExclude = withoutGenresParam([99, 10762, 10763, 10764, 10767], genres);
             var mvWith = movieGenresParam(genres);

@@ -63,12 +63,12 @@
         rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
         if (TV.homeConfig) {
             var hc = TV.homeConfig, hcCfg = hc.get() || {};
-            var hcSummary = hcCfg.groupBy === "genre"
-                ? "By Genre: " + (hcCfg.genreCategories || []).map(function (g) { return hc.genreName(g.id); }).join(", ")
-                : (hcCfg.languages || []).map(function (l) { return hc.langName(l.code); }).join(", ");
+            var hcSummary = (hcCfg.categories || hcCfg.languages || []).map(function (c) {
+                return c.kind === "genre" ? hc.genreName(c.id) : hc.langName(c.code);
+            }).join(", ");
             rows.push({ section: "Home Screen" });
             rows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary,
-                desc: "Choose whether Home rows are grouped by Language or by Genre, and sort their order.",
+                desc: "Add languages and genre categories (like Horror, Thriller, Action), choose Movies or Series, and sort their order.",
                 run: function () { push(homeConfigPage()); } });
         }
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.debridStatus) {
@@ -384,80 +384,48 @@
                 rebuild: homeConfigPage
             };
         }
-        var cfg = hc.get() || {}, langs = cfg.languages || [], gCats = cfg.genreCategories || [], isGenreMode = cfg.groupBy === "genre", rows = [];
-        rows.push({ section: "Category Type" });
-        rows.push({
-            label: "Group Home Rows By",
-            value: isGenreMode ? "Genre" : "Language",
-            acc: "chevron",
-            desc: "Show one category per Language (e.g. English, Telugu, Hindi) or one category per Genre (e.g. Horror, Thriller, Action) across your chosen languages.",
-            run: function () {
-                TV.menu("Group Home Rows By", [
-                    { label: "Language (e.g. Latest English, Korean\u2026)", check: !isGenreMode, run: function () { hc.setGroupBy("language"); redraw(); } },
-                    { label: "Genre (e.g. Horror, Thriller, Action\u2026)", check: isGenreMode, run: function () { hc.setGroupBy("genre"); redraw(); } }
-                ]);
-            }
-        });
-        if (isGenreMode) {
-            rows.push({ section: "Genre Categories (in Home order)" });
-            gCats.forEach(function (gc, idx) {
-                var gName = hc.genreName(gc.id) || ("Genre " + gc.id);
+        var cfg = hc.get() || {}, cats = cfg.categories || [], langs = cfg.languages || [], rows = [];
+        rows.push({ section: "Home Categories (in display order)" });
+        cats.forEach(function (c, idx) {
+            if (c.kind === "genre") {
+                var gName = hc.genreName(c.id) || ("Genre " + c.id);
                 rows.push({
-                    label: (idx + 1) + ". " + gName,
-                    value: hcTypeLabel(gc.type || "movies"),
+                    label: (idx + 1) + ". " + gName + " (Genre)",
+                    value: hcTypeLabel(c.type || "both") + " \u00B7 All Selected Languages",
                     acc: "chevron",
-                    desc: "Reorder this genre category, choose Movies or Series, or remove it from Home.",
+                    desc: "Reorder this genre category anywhere in Home, choose Movies or Series, or remove it.",
                     run: function () {
                         var items = [];
-                        if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.moveGenre(idx, -1); redraw(); } });
-                        if (idx < gCats.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.moveGenre(idx, 1); redraw(); } });
-                        items.push({ label: "Movies Only", check: !gc.type || gc.type === "movies", run: function () { hc.setGenreType(gc.id, "movies"); redraw(); } });
-                        items.push({ label: "Movies & Series", check: gc.type === "both", run: function () { hc.setGenreType(gc.id, "both"); redraw(); } });
-                        items.push({ label: "Series Only", check: gc.type === "series", run: function () { hc.setGenreType(gc.id, "series"); redraw(); } });
-                        if (gCats.length > 1) items.push({ label: "Remove Genre", icon: "trash", danger: true, run: function () { hc.removeGenreCategory(gc.id); redraw(); } });
-                        TV.menu(gName, items);
+                        if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.move(idx, -1); redraw(); } });
+                        if (idx < cats.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
+                        items.push({ label: "Movies & Series", check: !c.type || c.type === "both", run: function () { hc.setGenreType(c.id, "both"); redraw(); } });
+                        items.push({ label: "Movies Only", check: c.type === "movies", run: function () { hc.setGenreType(c.id, "movies"); redraw(); } });
+                        items.push({ label: "Series Only", check: c.type === "series", run: function () { hc.setGenreType(c.id, "series"); redraw(); } });
+                        items.push({ label: "Remove Genre", icon: "trash", danger: true, run: function () { hc.removeGenreCategory(c.id); redraw(); } });
+                        TV.menu(gName + " (Genre)", items);
                     }
                 });
-            });
-            rows.push({
-                label: "+ Add Genre Category",
-                icon: "plus",
-                acc: "chevron",
-                desc: "Add another genre category row to the Home screen.",
-                run: function () {
-                    var used = {};
-                    gCats.forEach(function (g) { used[g.id] = true; });
-                    var avail = (hc.GENRES || []).filter(function (g) { return !used[g.id]; });
-                    if (!avail.length) { TV.toast("All genres are already added"); return; }
-                    TV.menu("Add Genre Category", avail.map(function (g) {
-                        return { label: g.name, run: function () { hc.addGenreCategory(g.id); redraw(); } };
-                    }));
-                }
-            });
-        }
-        rows.push({ section: isGenreMode ? "Languages (included in Genre rows)" : "Languages (in Home order)" });
-        langs.forEach(function (l, idx) {
-            var gList = l.genres || [];
+                return;
+            }
+            var gList = c.genres || [];
             var gSummary = gList.length
                 ? gList.slice(0, 3).map(function (gid) { return hc.genreName(gid); }).join(", ") + (gList.length > 3 ? " +" + (gList.length - 3) : "")
                 : "All Genres";
             rows.push({
-                label: (idx + 1) + ". " + hc.langName(l.code),
-                value: isGenreMode ? hcTypeLabel(l.type) : (hcTypeLabel(l.type) + " \u00B7 " + gSummary),
+                label: (idx + 1) + ". " + hc.langName(c.code),
+                value: hcTypeLabel(c.type) + " \u00B7 " + gSummary,
                 acc: "chevron",
-                desc: isGenreMode
-                    ? "Choose whether this language feeds Genre categories, reorder priority, or remove it."
-                    : "Reorder this language, choose Movies or Series, filter genres, or remove it from Home.",
+                desc: "Reorder this language anywhere in Home, choose Movies or Series, filter genres, or remove it.",
                 run: function () {
                     var items = [];
                     if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.move(idx, -1); redraw(); } });
-                    if (idx < langs.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
-                    items.push({ label: "Movies & Series", check: !l.type || l.type === "both", run: function () { hc.setType(l.code, "both"); redraw(); } });
-                    items.push({ label: "Movies Only", check: l.type === "movies", run: function () { hc.setType(l.code, "movies"); redraw(); } });
-                    items.push({ label: "Series Only", check: l.type === "series", run: function () { hc.setType(l.code, "series"); redraw(); } });
-                    if (!isGenreMode) items.push({ label: "Choose Genres\u2026", run: function () { push(homeGenresPage(l.code)); } });
-                    if (langs.length > 1) items.push({ label: "Remove Language", icon: "trash", danger: true, run: function () { hc.remove(l.code); redraw(); } });
-                    TV.menu(hc.langName(l.code), items);
+                    if (idx < cats.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
+                    items.push({ label: "Movies & Series", check: !c.type || c.type === "both", run: function () { hc.setType(c.code, "both"); redraw(); } });
+                    items.push({ label: "Movies Only", check: c.type === "movies", run: function () { hc.setType(c.code, "movies"); redraw(); } });
+                    items.push({ label: "Series Only", check: c.type === "series", run: function () { hc.setType(c.code, "series"); redraw(); } });
+                    items.push({ label: "Choose Genres\u2026", run: function () { push(homeGenresPage(c.code)); } });
+                    if (langs.length > 1) items.push({ label: "Remove Language", icon: "trash", danger: true, run: function () { hc.remove(c.code); redraw(); } });
+                    TV.menu(hc.langName(c.code), items);
                 }
             });
         });
@@ -465,7 +433,7 @@
             label: "+ Add Language",
             icon: "plus",
             acc: "chevron",
-            desc: "Add another language row to the Home screen.",
+            desc: "Add another language category to the Home screen.",
             run: function () {
                 var used = {};
                 langs.forEach(function (l) { used[l.code] = true; });
@@ -477,6 +445,21 @@
                 if (!avail.length) { TV.toast("All languages are already added"); return; }
                 TV.menu("Add Language", avail.map(function (item) {
                     return { label: item.name, run: function () { hc.add(item.code); redraw(); } };
+                }));
+            }
+        });
+        rows.push({
+            label: "+ Add Genre Category",
+            icon: "plus",
+            acc: "chevron",
+            desc: "Add a cross-language genre category (e.g. Latest Thriller Movies & Series across your selected languages).",
+            run: function () {
+                var used = {};
+                cats.forEach(function (c) { if (c.kind === "genre") used[c.id] = true; });
+                var avail = (hc.GENRES || []).filter(function (g) { return !used[g.id]; });
+                if (!avail.length) { TV.toast("All genre categories are already added"); return; }
+                TV.menu("Add Genre Category", avail.map(function (g) {
+                    return { label: g.name, run: function () { hc.addGenreCategory(g.id); redraw(); } };
                 }));
             }
         });
