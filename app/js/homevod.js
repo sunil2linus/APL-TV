@@ -559,6 +559,20 @@
 
             if (tp === "both" || tp === "movies") {
                 var mFeeds = [];
+                // For non-English languages, include recent popular releases first (matches world.js tm_id / tm_ko)
+                // so widely-available streaming hits from the last 2 years are discovered and probed ahead of 0-vote theatrical listings.
+                if (code !== "en") {
+                    var kTm = "tm_" + code + "_" + gSig;
+                    mFeeds.push(kTm);
+                    FEEDS.push({
+                        key: kTm, kind: "movies", lang: code, pages: code === "id" ? 4 : 3,
+                        q: (function (c, w, ex) {
+                            return function () {
+                                return "sort_by=popularity.desc&primary_release_date.gte=" + day(730) + homeOut(c) + "&vote_count.gte=2" + w + ex;
+                            };
+                        })(code, mvWith, mvExclude)
+                    });
+                }
                 var kLm = "lm_" + code + "_" + gSig;
                 mFeeds.push(kLm);
                 FEEDS.push({

@@ -1122,7 +1122,7 @@
     function sizeOf(t) { var m = t.match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)\b/i); return m ? m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB") : ""; }
     function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
     var ORIG_LANG_CODES = {
-        en: ["EN", "US", "GB"], id: ["ID"], ko: ["KO", "KR"], ja: ["JA", "JP"], th: ["TH"],
+        en: ["EN", "US", "GB"], id: ["ID", "MY"], ko: ["KO", "KR"], ja: ["JA", "JP"], th: ["TH"],
         te: ["TEL"], ta: ["TAM"], hi: ["HIN"], kn: ["KAN"], ml: ["MAL"], bn: ["BEN"],
         es: ["ES", "LAT"], fr: ["FR", "VF", "VFF", "VOSTFR"], de: ["DE"], it: ["IT"],
         pt: ["PT", "BR"], pl: ["PL"], ru: ["RU"], zh: ["CN", "ZH"]
