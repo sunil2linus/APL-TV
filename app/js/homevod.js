@@ -467,6 +467,7 @@
 
     var FEEDS = [], ROWDEFS = [], byKey = {};
     var lists = {}, loading = {}, morePage = {}, moreBusy = null, view = null, probed = function () {};
+    var inFlightPage = {}, donePages = {}, failedPages = {}, totalPagesOf = {};
 
     function rebuildFeeds() {
         var cfg = getCfg();
@@ -636,21 +637,60 @@
     }
     // Preserve normal feed depth. Light Mode still starts at page one.
     function pageCount(f) { return TV.SMALL ? 1 : (f.pages || 2); }
-    function fetchFeed(f) {
-        var base = feedUrl(f), pages = [], maxP = pageCount(f);
-        for (var p = 1; p <= maxP; p++) pages.push(p);
-        return Promise.all(pages.map(function (n) {
-            return tmdb(base + "&page=" + n).then(function (j) { return (j && j.results) || []; }, function () { return null; });
-        })).then(function (r) {
-            if (r[0] === null) throw new Error("TMDB did not answer");
-            var seen = {}, out = [];
-            r.forEach(function (l) {
-                (l || []).forEach(function (x) {
-                    if (x && x.id && !seen[x.id] && (x.poster_path || x.backdrop_path)) { seen[x.id] = 1; out.push(ref(x)); }
-                });
-            });
-            return out;
+    function contiguousDone(k) {
+        var d = donePages[k] || {}, p = 0;
+        while (d[p + 1]) p++;
+        return p;
+    }
+    function appendFeedItems(k, results) {
+        var cur = lists[k] || [], have = {}, add = 0;
+        cur.forEach(function (x) { if (x && x.id) have[x.id] = 1; });
+        var next = cur.slice();
+        (results || []).forEach(function (x) {
+            if (x && x.id && !have[x.id] && (x.poster_path || x.backdrop_path)) {
+                have[x.id] = 1;
+                next.push(ref(x));
+                add++;
+            }
         });
+        lists[k] = next;
+        return add;
+    }
+    function fetchFeedPage(f, n) {
+        var pk = f.key + ":" + n;
+        if (inFlightPage[pk]) return inFlightPage[pk];
+        var pr = tmdb(feedUrl(f) + "&page=" + n).then(function (j) {
+            delete inFlightPage[pk];
+            if (!j) throw new Error("TMDB did not answer");
+            if (j.total_pages) totalPagesOf[f.key] = j.total_pages;
+            donePages[f.key] = donePages[f.key] || {};
+            donePages[f.key][n] = 1;
+            if (failedPages[f.key]) delete failedPages[f.key][n];
+            var added = appendFeedItems(f.key, j.results);
+            var contig = contiguousDone(f.key);
+            morePage[f.key] = (totalPagesOf[f.key] && contig >= totalPagesOf[f.key]) ? -1 : contig;
+            writeCache(f.key, lists[f.key] || [], contig);
+            return { ok: true, added: added, total: j.total_pages || 0 };
+        }, function (err) {
+            delete inFlightPage[pk];
+            failedPages[f.key] = failedPages[f.key] || {};
+            failedPages[f.key][n] = 1;
+            throw err;
+        });
+        inFlightPage[pk] = pr;
+        return pr;
+    }
+    function nextMissingPage(k) {
+        if (morePage[k] === -1) return 0;
+        var fp = failedPages[k] || {}, fKeys = Object.keys(fp).map(Number).filter(Boolean).sort(function (a, b) { return a - b; });
+        for (var i = 0; i < fKeys.length; i++) {
+            if (fKeys[i] <= 10) return fKeys[i];
+        }
+        var d = donePages[k] || {}, maxP = totalPagesOf[k] ? Math.min(10, totalPagesOf[k]) : 10;
+        for (var p = 1; p <= maxP; p++) {
+            if (!d[p]) return p;
+        }
+        return 0;
     }
     function fetchMore(keys) {
         if (moreBusy) return moreBusy;
@@ -658,65 +698,36 @@
         return moreBusy = Promise.all(keys.map(function (k) {
             var f = byKey[k];
             if (!f) return false;
-            var n = (morePage[k] || pageCount(f)) + 1;
-            if (n > 10 || morePage[k] === -1) return false;
-            return tmdb(feedUrl(f) + "&page=" + n).then(function (j) {
-                var res = (j && j.results) || [], have = {}, add = 0;
-                (lists[k] || []).forEach(function (x) { have[x.id] = 1; });
-                res.forEach(function (x) {
-                    if (x && x.id && !have[x.id] && (x.poster_path || x.backdrop_path)) {
-                        have[x.id] = 1; (lists[k] = lists[k] || []).push(ref(x)); add++;
-                    }
-                });
-                morePage[k] = n < ((j && j.total_pages) || 0) ? n : -1;
-                return add > 0;
-            }, function () { return false; });
+            var n = nextMissingPage(k);
+            if (!n) return false;
+            return fetchFeedPage(f, n).then(function (r) { return !!(r && r.added > 0); }, function () { return false; });
         })).then(function (r) { moreBusy = null; return r.some(function (x) { return x; }); });
     }
     function load(f, changed) {
         var c = readCache(f.key);
-        if (c && c.list && !lists[f.key]) morePage[f.key] = c.pages || 1;
-        if (c && c.list && !lists[f.key]) lists[f.key] = c.list;
+        if (c && c.list && !lists[f.key]) {
+            lists[f.key] = c.list;
+            var cp = c.pages || 1;
+            morePage[f.key] = cp;
+            donePages[f.key] = donePages[f.key] || {};
+            for (var ci = 1; ci <= cp; ci++) donePages[f.key][ci] = 1;
+        }
         if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
         loading[f.key] = true;
-        var base = feedUrl(f), maxP = pageCount(f), seen = {}, acc = [];
-        function addPage(results) {
-            var added = 0;
-            (results || []).forEach(function (x) {
-                if (x && x.id && !seen[x.id] && (x.poster_path || x.backdrop_path)) {
-                    seen[x.id] = 1;
-                    acc.push(ref(x));
-                    added++;
-                }
-            });
-            return added;
-        }
+        donePages[f.key] = {};
+        failedPages[f.key] = {};
+        var maxP = pageCount(f);
         // Fetch page 1 first and publish immediately so a later page's 429/delay never hides page-1 movies
-        tmdb(base + "&page=1").then(function (j1) {
-            if (!j1) throw new Error("TMDB did not answer");
-            addPage(j1.results);
-            var out1 = acc.slice();
-            writeCache(f.key, out1, 1);
-            if (byKey[f.key]) {
-                lists[f.key] = out1;
-                morePage[f.key] = 1;
-                changed();
-            }
-            var totalP = (j1 && j1.total_pages) || maxP;
-            var limitP = Math.min(maxP, totalP);
+        fetchFeedPage(f, 1).then(function (r1) {
+            if (byKey[f.key]) changed();
+            var limitP = Math.min(maxP, (r1 && r1.total) || maxP);
             var p = 2;
             function nextPage() {
                 if (p > limitP || !byKey[f.key]) { loading[f.key] = false; return; }
                 var curP = p++;
-                tmdb(base + "&page=" + curP).then(function (jn) {
-                    var added = addPage(jn && jn.results);
-                    var snap = acc.slice();
-                    writeCache(f.key, snap, curP);
-                    if (byKey[f.key]) {
-                        lists[f.key] = snap;
-                        morePage[f.key] = curP;
-                        if (added) changed();
-                    }
+                if (donePages[f.key] && donePages[f.key][curP]) { nextPage(); return; }
+                fetchFeedPage(f, curP).then(function (rn) {
+                    if (byKey[f.key] && rn && rn.added) changed();
                     nextPage();
                 }, function () { nextPage(); });
             }
@@ -726,7 +737,11 @@
     function loadAll(changed) { FEEDS.forEach(function (f) { load(f, changed); }); }
     function refresh(changed) {
         feedWave = {};
-        FEEDS.forEach(function (f) { try { global.localStorage.removeItem(CACHE + f.key); } catch (e) {} });
+        donePages = {};
+        failedPages = {};
+        totalPagesOf = {};
+        morePage = {};
+        FEEDS.forEach(function (f) { delete lists[f.key]; try { global.localStorage.removeItem(CACHE + f.key); } catch (e) {} });
         try { global.localStorage.removeItem(REC); } catch (e) {}
         loadAll(changed);
         if (getCfg().showRecommended) loadRec(changed);

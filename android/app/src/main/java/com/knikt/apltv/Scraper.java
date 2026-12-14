@@ -121,8 +121,90 @@ final class Scraper {
         }
     }
 
+    private static final String HOLD_PREFS = "aura_scraper_holds";
+    private static volatile Context appCtx = null;
+    private static boolean holdsLoaded = false;
+    private static final Map<String, Long> HOST_HOLDS = new java.util.HashMap<>();
+
+    private static String hostOf(String urlStr) {
+        try {
+            String h = new URL(urlStr).getHost();
+            return h == null ? "" : h.toLowerCase(Locale.US);
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    private static void ensureHoldsLoaded() {
+        if (holdsLoaded || appCtx == null) return;
+        holdsLoaded = true;
+        try {
+            android.content.SharedPreferences sp = appCtx.getSharedPreferences(HOLD_PREFS, Context.MODE_PRIVATE);
+            long now = System.currentTimeMillis();
+            for (Map.Entry<String, ?> e : sp.getAll().entrySet()) {
+                if (e.getValue() instanceof Long) {
+                    long until = (Long) e.getValue();
+                    if (until > now) HOST_HOLDS.put(e.getKey(), until);
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static boolean isHostHeld(String urlStr) {
+        String h = hostOf(urlStr);
+        if (h.isEmpty()) return false;
+        synchronized (HOST_HOLDS) {
+            ensureHoldsLoaded();
+            Long until = HOST_HOLDS.get(h);
+            if (until == null) return false;
+            if (until <= System.currentTimeMillis()) {
+                HOST_HOLDS.remove(h);
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private static void noteHostCooldown(String urlStr, int code, String retryAfter) {
+        if (code != 429 && code != 503) return;
+        String h = hostOf(urlStr);
+        if (h.isEmpty()) return;
+        long now = System.currentTimeMillis();
+        long until = 0L;
+        if (retryAfter != null) {
+            String ra = retryAfter.trim();
+            if (!ra.isEmpty()) {
+                if (ra.matches("^\\d+$")) {
+                    try { until = now + Long.parseLong(ra) * 1000L; } catch (NumberFormatException ignored) {}
+                } else {
+                    try {
+                        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US);
+                        java.util.Date d = fmt.parse(ra);
+                        if (d != null) until = d.getTime();
+                    } catch (Throwable ignored) {}
+                }
+            }
+        }
+        long minMs = (code == 503 && (retryAfter == null || retryAfter.trim().isEmpty())) ? 60000L : 900000L;
+        long target = Math.max(now + minMs, until);
+        synchronized (HOST_HOLDS) {
+            ensureHoldsLoaded();
+            Long prev = HOST_HOLDS.get(h);
+            if (prev != null && prev > target) target = prev;
+            HOST_HOLDS.put(h, target);
+            if (appCtx != null) {
+                try {
+                    appCtx.getSharedPreferences(HOLD_PREFS, Context.MODE_PRIVATE).edit().putLong(h, target).apply();
+                } catch (Throwable ignored) {}
+            }
+        }
+    }
+
     static String scrapeJson(Context ctx, String type, String imdb, String title, int year, int season, int episode) {
         try {
+            if (ctx != null && appCtx == null) {
+                appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            }
             if (ctx == null || !Debrid.scrapersEnabled(ctx) || !Debrid.hasAny(ctx)) {
                 return "[]";
             }
@@ -629,6 +711,7 @@ final class Scraper {
     }
 
     private static String httpGet(String urlStr) throws IOException {
+        if (isHostHeld(urlStr)) return null;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             conn.setRequestMethod("GET");
@@ -638,6 +721,7 @@ final class Scraper {
             conn.setRequestProperty("User-Agent", UA);
             conn.setRequestProperty("Accept", "application/json");
             int code = conn.getResponseCode();
+            if (code == 429 || code == 503) noteHostCooldown(urlStr, code, conn.getHeaderField("Retry-After"));
             if (code < 200 || code >= 300) return null;
             return readBody(conn);
         } finally {
@@ -646,6 +730,7 @@ final class Scraper {
     }
 
     private static String httpPostJson(String urlStr, String jsonBody) throws IOException {
+        if (isHostHeld(urlStr)) return null;
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         try {
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
@@ -662,6 +747,7 @@ final class Scraper {
                 os.write(payload);
             }
             int code = conn.getResponseCode();
+            if (code == 429 || code == 503) noteHostCooldown(urlStr, code, conn.getHeaderField("Retry-After"));
             if (code < 200 || code >= 300) return null;
             return readBody(conn);
         } finally {
