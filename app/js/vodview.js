@@ -763,8 +763,14 @@
             if (st) {
                 h.push("<div style='font-size:26px;line-height:1.6'>Checks at your addons: <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting" +
                     (st.timeouts ? " · <b>" + st.timeouts + "</b> timed out" : "") + "</div>");
-                h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:22px'>Known: <b>" + st.yes + "</b> playable · <b>" + st.no + "</b> no good stream · <b>" +
+                h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:10px'>Known: <b>" + st.yes + "</b> playable · <b>" + st.no + "</b> no good stream · <b>" +
                     st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer</div>");
+                if ((st.addons && st.addons.length) || (st.down && st.down.length)) {
+                    var infoBits = [];
+                    if (st.addons && st.addons.length) infoBits.push("Probing: " + st.addons.map(esc).join(", "));
+                    if (st.down && st.down.length) infoBits.push("<span style='color:#ff9f0a'>Paused (failing): " + st.down.map(esc).join(", ") + "</span>");
+                    h.push("<div style='font-size:20px;color:rgba(255,255,255,0.65);margin-bottom:18px'>" + infoBits.join(" · ") + "</div>");
+                }
             }
             h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / unique TMDB titles</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
             lastRows.forEach(function (r) { if (r.listed !== undefined) h.push("<div>" + esc(r.title) + ": <b>" + (r.all || r.items || []).length + "</b> / " + r.listed + "</div>"); });

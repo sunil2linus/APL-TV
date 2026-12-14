@@ -340,6 +340,28 @@
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
     var SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
+    var addonFails = {}, addonDownUntil = {};
+    var ADDON_DOWN_MS = 10 * 60000;
+    function addonIsDown(url) {
+        if (!url) return false;
+        var until = addonDownUntil[url] || 0;
+        if (until > Date.now()) return true;
+        if (until) delete addonDownUntil[url];
+        return false;
+    }
+    function noteAddonOk(url) {
+        if (!url) return;
+        delete addonFails[url];
+        delete addonDownUntil[url];
+    }
+    function noteAddonErr(url, isRateLimit) {
+        if (!url || isRateLimit) return;
+        addonFails[url] = (addonFails[url] || 0) + 1;
+        if (addonFails[url] >= 3) {
+            addonDownUntil[url] = Date.now() + ADDON_DOWN_MS;
+            TV.log("stremio: parking failing background addon for 10m: " + url);
+        }
+    }
     function isSharedProxyAddon(ad) {
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
         return /elfhosted\.com|aiostreams|torrentsdb|mediafusion|comet|stremthru|jackettio/i.test(u + " " + n);
@@ -457,7 +479,15 @@
     }
     /* fork: VOD Diagnostics: the checks kept and under way; clearHas(): all asked again */
     function hasStats() {
-        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning, timeouts: hasTimeouts }, now = Date.now();
+        var o = { yes: 0, no: 0, noImdb: 0, failed: 0, queue: hasQueue.length + retryQueue.length, running: hasRunning, timeouts: hasTimeouts, addons: [], down: [] }, now = Date.now();
+        var a = account(), rawA = ((a && a.addons) || []).filter(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); });
+        var directA = rawA.filter(function (ad) { return !isSharedProxyAddon(ad); });
+        var probeA = directA.length ? directA : rawA;
+        probeA.forEach(function (ad) {
+            var nm = (ad.m && ad.m.name) || ad.url;
+            if (addonIsDown(ad.url)) o.down.push(nm);
+            else o.addons.push(nm);
+        });
         Object.keys(has).forEach(function (k) {
             var e = has[k];
             if (now >= hasExpires(e)) return;
@@ -466,7 +496,7 @@
         return o;
     }
     function clearHas() {
-        has = {}; cache = {}; retryQueue = [];
+        has = {}; cache = {}; retryQueue = []; addonFails = {}; addonDownUntil = {};
         clearTimeout(retryTimer); retryTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
         TV.save("stremioHas", has); told();
@@ -514,8 +544,10 @@
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
             // fork: when direct addons (e.g. Torrentio) exist, never hit shared rate-limited proxies (AIOStreams / ElfHosted / TorrentsDB) during background VOD probing
             var direct = rawList.filter(function (x) { return !isSharedProxyAddon(x); });
-            var list = direct.length ? direct : rawList, i = 0;
-            var failed = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            var baseList = direct.length ? direct : rawList;
+            var liveList = baseList.filter(function (x) { return !addonIsDown(x.url); });
+            var list = liveList.length ? liveList : baseList, i = 0;
+            var failed = false, answered = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: a "no" kept 10 minutes only
             var titleInfo = lookupTitle(type, tmdbId, imdb), deferred = false, retryAt = 0;
             function scanStreams(listStreams) {
                 var ok = false, rl = false;
@@ -546,13 +578,19 @@
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
                         if (!res.ok) { rateLimited = true; failed = true; }
                         TV.log("stremio: provider cooling down");
+                    } else if (r && Array.isArray(r.streams)) {
+                        answered = true;
+                        noteAddonOk(ad.url);
                     }
                     return res.ok || next();
                 }, function (e) {
-                    if (TV.vodBudget.wait(ad.url) || isRateLimitText(e && e.message)) {
+                    var rlErr = !!(TV.vodBudget.wait(ad.url) || isRateLimitText(e && e.message));
+                    if (rlErr) {
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
                         rateLimited = true;
                         TV.log("stremio: provider cooling down");
+                    } else {
+                        noteAddonErr(ad.url, false);
                     }
                     failed = true; return next();
                 });
@@ -574,7 +612,8 @@
                     return scanStreams(result.streams).ok;
                 }, function () { failed = true; return false; });
             }).then(function (v) {
-                return { v: v, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt, best: best, langs: langs.join(",") };
+                var effectiveFail = failed && (!answered || rateLimited);
+                return { v: v, failed: effectiveFail, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt, best: best, langs: langs.join(",") };
             });
         }).then(function (r) {
             if (job.expired) return false;
@@ -660,7 +699,11 @@
             return;
         }
         // Mobile uses a persisted rolling allowance in addition to the concurrency limit.
-        var maxRun = isMob ? 2 : 1;
+        // If only shared-proxy addons exist (serialized by SHARED_GAP), keep maxRun=1 so a second job doesn't starve behind sharedChain and trip the 45s watchdog.
+        var acc0 = account(), allA0 = (acc0 && acc0.addons) || [];
+        var hasDirectA0 = allA0.some(function (ad) { return !isSharedProxyAddon(ad) && (gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", "")); });
+        var hasAnyStreamA0 = allA0.some(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); });
+        var maxRun = (isMob && (!hasAnyStreamA0 || hasDirectA0)) ? 2 : 1;
         var gap = isMob ? 250 : HAS_GAP;
         if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
         // Pick the first ready job across the entire queue so parked jobs never block ready jobs behind them.
