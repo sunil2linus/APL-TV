@@ -533,7 +533,7 @@
     Grid.prototype.move = function (dir) {
         var i = this.index, c = this.cols;
         if (dir === "left") { if (i % c === 0) return false; i--; }
-        else if (dir === "right") { if (i % c === c - 1 || i + 1 >= this.items.length) return false; i++; }
+        else if (dir === "right") { if (i + 1 >= this.items.length) return false; i++; }
         else if (dir === "up") { if (i < c) return false; i -= c; }
         else if (dir === "down") { if (Math.floor(i / c) >= Math.floor((this.items.length - 1) / c)) return false; i = Math.min(this.items.length - 1, i + c); }
         this.focus(i); TV.sound.tick();

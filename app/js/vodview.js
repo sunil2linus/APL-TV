@@ -765,7 +765,7 @@
                 if (code === K.UP && g.i < cols) { g.inPills = true; TV.sound.tick(); if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused"); drawPills(g); return; }
                 var n = g.i + d;
                 if (code === K.DOWN && n >= g.items.length && Math.floor(g.i / cols) < Math.floor((g.items.length - 1) / cols)) n = g.items.length - 1;
-                if (n < 0 || n >= g.items.length || ((code === K.LEFT || code === K.RIGHT) && Math.floor(n / cols) !== Math.floor(g.i / cols))) { TV.sound.edge(); return; }
+                if (n < 0 || n >= g.items.length || (code === K.LEFT && Math.floor(n / cols) !== Math.floor(g.i / cols))) { TV.sound.edge(); return; }
                 TV.sound.tick();
                 focusGrid(n);
             },
