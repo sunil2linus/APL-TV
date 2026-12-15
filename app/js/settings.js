@@ -663,6 +663,7 @@
             run: function () {
                 var off = !s.off; s.off = off;
                 D.updateSource(id, { off: off });
+                if (s.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                 D.rebuild();
                 if (!off && !D.catalogOf(id)) loadWithProgress(s, function () { replaceTop(sourcePage(id)); });
                 else replaceTop(sourcePage(id));
@@ -741,6 +742,7 @@
             // asked for here: a Jellyfin or Emby server that refused the password gets one more try (even when the
             // refusal came in the background after this page was drawn)
             if (s.type === "jellyfin" || s.type === "stremio") { s.refused = false; D.updateSource(id, { refused: false }); }
+            if (s.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             loadWithProgress(s, function () { redraw(); });
         } });
         rows.push({ label: T("Delete This Playlist"), danger: true, run: function () {
@@ -974,6 +976,7 @@
     /* After a change of addons: the streams follow at once, the catalogs are loaded again in the background */
     function addonsChanged(s, msg) {
         if (msg) TV.toast(msg, true);
+        if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
         D.loadSource(s, function () {}).then(function () { D.rebuild(); }, function (e) { TV.log("stremio reload: " + e.message); });
     }
     function addonFromPhone(id, url, state) {
@@ -1145,6 +1148,7 @@
         var added = D.addSource(src);
         loadWithProgress(added, function (ok) {
             if (!ok) { pages = [mainPage(), sourcePage(added.id)]; redraw(); return; }
+            if (added.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             pages = [mainPage()];
             redraw();
             TV.toast(D.stillComing(added.id) ? T("“{name}” is ready. Its other movies and series keep coming in the background.", { name: added.name }) : T("“{name}” is ready", { name: added.name }), true);

@@ -62,6 +62,7 @@
     }
     function hostName(u) { var m = String(u || "").match(/^https?:\/\/([^\/:?#]+)/i); return m ? m[1].replace(/^www\./, "") : ""; }
     function removeSource(id) {
+        var removed = sources().filter(function (s) { return s.id === id; })[0];
         saveSources(sources().filter(function (s) { return s.id !== id; }));
         TV.idb.del("cat:" + id); TV.idb.del("catm:" + id); TV.idb.del("cats:" + id); TV.idb.del("epg:" + id);
         delete cats[id];
@@ -78,6 +79,7 @@
             var lw = TV.load("lastWatch", null);
             if (lw && (String(lw.item || "").indexOf(pfx) === 0 || String(lw.id || "").indexOf(pfx) === 0)) TV.save("lastWatch", null);
         } catch (e) {}
+        if (removed && removed.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
         rebuild();
     }
     function updateSource(id, patch) {
@@ -717,7 +719,16 @@
         if (f === "m3u8" && !TV.pref("liveFormatMine") && fm && fm.length && fm.indexOf("m3u8") < 0) f = "ts";
         return xUrl(src, "live", ch.sid, f);
     }
-    function sourceOf(x) { var id = x.src; var list = sources(); for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
+    function sourceOf(x) {
+        if (!x) return null;
+        var id = x.src, list = sources();
+        for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+        if (id === "aura-debrid" && TV.stremio && TV.stremio.account) {
+            var a = TV.stremio.account();
+            if (a && a.id === "aura-debrid") return a;
+        }
+        return null;
+    }
 
     /* ---------- favorites, recents, My List, resume points ---------- */
     function favIds() { return TV.load("favs", []) || []; }
@@ -1254,6 +1265,7 @@
     function virtualOf(kind, r, ask) {
         var S2 = TV.stremio, a = S2 && S2.account(), type = kind === "series" ? "series" : "movie";
         if (!a || !r || !r.id) return null;
+        if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0, r.o || "", r.l || "");
         var known = S2.knownHas(type, r.id);
         if (known === null && ask) S2.wantHas(type, r.id);
         if (!known) return null;
@@ -1261,6 +1273,7 @@
         if (virt[id]) return virt[id];
         var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, poster: "", cat: a.id + ":tmdb", rating: 0, added: 0,
                   tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, id: id };
+        if (r.l) x.wLang = r.l;
         if (type === "series") x.seriesId = "tmdb:" + r.id;
         else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }
         virt[id] = x;
@@ -1275,12 +1288,25 @@
         TV.save("virtItems", virtKept);
     }
     function virtualById(id) {
-        if (virt[id]) return virt[id];
-        var k = virtKept[id];
-        if (!k || !TV.stremio || !TV.stremio.account()) return null;
-        var x = {}; Object.keys(k).forEach(function (f) { x[f] = k[f]; });
-        x.id = id; x.virtual = true; x.poster = ""; x.cat = x.src + ":tmdb"; x.rating = 0; x.added = 0;
-        virt[id] = x;
+        var acc = TV.stremio && TV.stremio.account();
+        if (!acc) return null;
+        var x = virt[id];
+        if (!x) {
+            var k = virtKept[id];
+            if (!k) return null;
+            x = {}; Object.keys(k).forEach(function (f) { x[f] = k[f]; });
+            x.id = id; x.virtual = true; x.poster = ""; x.rating = 0; x.added = 0;
+            virt[id] = x;
+        }
+        var active = x.src === acc.id || sources().some(function (s) { return !s.off && s.id === x.src; });
+        if (!active) {
+            var oldSrc = x.src;
+            x.src = acc.id;
+            if (x.url && oldSrc && x.url.indexOf("stremio:" + oldSrc + ":") === 0) {
+                x.url = "stremio:" + acc.id + ":" + x.url.slice(("stremio:" + oldSrc + ":").length);
+            }
+        }
+        x.cat = x.src + ":tmdb";
         return x;
     }
     /* TMDB titles (t: title, o: original title, y: year) found in your catalog, in the same order. With a Stremio account,

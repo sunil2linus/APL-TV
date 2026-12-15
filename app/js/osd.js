@@ -1450,7 +1450,9 @@
                     return;
                 }
                 // Silent 0:00 failover #2: if a Stremio/Debrid link failed before playing stably, mark it failed and auto-try the next link
-                if (playedFrames < 3 && vod === o && /^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) && stremioRetries < 4 && TV.stremio) {
+                // Skip redundant retries when resolve() already exhausted all candidates so o.alts (e.g. IPTV) plays immediately
+                var errExhausted = /All available links were uncached|No playable stream found|found nothing that plays on a TV|only found torrents|no longer there/i.test(String(e || ""));
+                if (playedFrames < 3 && vod === o && /^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) && stremioRetries < 4 && !errExhausted && TV.stremio) {
                     var badLink = o._playedUrl || TV.stremio._lastLink || curUrl;
                     stremioRetries++;
                     if (TV.stremio.markFailed && badLink) TV.stremio.markFailed(badLink);

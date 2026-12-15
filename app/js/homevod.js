@@ -343,7 +343,10 @@
         var te = (m && m.olang === "te") || !!it.isTeluguTmdb || inTeCat;
         var lang = inTeCat ? "te" : ((m && m.olang) || it.tLang || it.wLang || (te ? "te" : ""));
         if (lang && lang !== "en") SOUND_LANG[it.id] = lang;
-        if (m && m.olang === "id" && m.imdbId) LOW[m.imdbId] = 1;
+        if (m && m.olang === "id") {
+            if (m.imdbId) LOW[m.imdbId] = 1;
+            if (m.tmdbId) LOW[(it.kind === "series" ? "s" : "m") + m.tmdbId] = 1;
+        }
         if (!te) return;
         markTe(m && m.imdbId);
         if (it.seriesId && /^tt\d+$/.test(it.seriesId)) markTe(it.seriesId);
@@ -642,7 +645,9 @@
             if (k !== "recm" && k !== "recs" && !byKey[k]) delete lists[k];
         });
         Object.keys(morePage).forEach(function (k) { if (!byKey[k]) delete morePage[k]; });
+        loading = {};
         feedWave = {};
+        mineByFeed = {};
         feedGen++;
     }
 
@@ -748,7 +753,7 @@
             var limitP = Math.min(maxP, (r1 && r1.total) || maxP);
             var p = 2;
             function nextPage() {
-                if (p > limitP || !byKey[f.key]) { loading[f.key] = false; return; }
+                if (p > limitP || byKey[f.key] !== f) { if (byKey[f.key] === f) loading[f.key] = false; return; }
                 var curP = p++;
                 if (donePages[f.key] && donePages[f.key][curP]) { nextPage(); return; }
                 fetchFeedPage(f, curP).then(function (rn) {
@@ -760,11 +765,13 @@
                 }, function () { nextPage(); });
             }
             nextPage();
-        }, function (e) { loading[f.key] = false; TV.log("homevod: " + f.key + ": " + (e && e.message || e)); });
+        }, function (e) { if (byKey[f.key] === f) loading[f.key] = false; TV.log("homevod: " + f.key + ": " + (e && e.message || e)); });
     }
     function loadAll(changed) { FEEDS.forEach(function (f) { load(f, changed); }); }
     function refresh(changed) {
+        loading = {};
         feedWave = {};
+        mineByFeed = {};
         feedGen++;
         donePages = {};
         failedPages = {};
@@ -830,15 +837,16 @@
         return null;
     }
 
-    var pending = 0, feedWave = {}, feedGen = 0;
+    var pending = 0, feedWave = {}, mineByFeed = {}, feedGen = 0;
     function queueFeedWave(f, first, mine) {
         var S2 = TV.stremio;
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
         var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie", myGen = feedGen;
+        var curMine = mine || mineByFeed[f.key];
         var cap = TV.SMALL ? 12 : 24, added = 0;
         for (var i = 0; i < refs.length && added < cap; i++) {
             var r = refs[i];
-            if (!r || !r.id || (mine && mine[r.id])) continue;
+            if (!r || !r.id || (curMine && curMine[r.id])) continue;
             var l = r.l || f.lang || "", te = l === "te";
             REFS[(type === "series" ? "s" : "m") + r.id] = r;
             if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
@@ -854,7 +862,7 @@
                     if (feedWave[f0.key] > 0) feedWave[f0.key]--;
                     if (!feedWave[f0.key]) {
                         setTimeout(function () {
-                            if (g0 === feedGen && byKey[f0.key] === f0 && lists[f0.key] && lists[f0.key].length) queueFeedWave(f0, false, mine);
+                            if (g0 === feedGen && byKey[f0.key] === f0 && lists[f0.key] && lists[f0.key].length) queueFeedWave(f0, false, mineByFeed[f0.key]);
                         }, 250);
                     }
                 }, !!first);
@@ -867,12 +875,39 @@
         if (max) refs = refs.slice(0, max);
         if (!refs.length) return Promise.resolve([]);
         return D.findTitles(f.kind, refs, true).then(null, function () { return []; }).then(function (hits) {
-            var mine = {}, used = {}, out = [];
+            var mine = {}, mineList = {}, used = {}, out = [];
             hits.forEach(function (x) {
-                if (!x._ref || mine[x._ref.id]) return;
+                if (!x._ref) return;
                 var picked = pickLangHit(x, x._ref.l || f.lang || "");
-                if (picked) mine[x._ref.id] = picked;
+                if (!picked) return;
+                var rid = x._ref.id;
+                if (!mineList[rid]) mineList[rid] = [];
+                if (mineList[rid].indexOf(picked) < 0) mineList[rid].push(picked);
             });
+            Object.keys(mineList).forEach(function (rid) {
+                var arr = mineList[rid];
+                if (arr.length === 1) { mine[rid] = arr[0]; return; }
+                arr.sort(function (a, b) {
+                    var qa = /\b(4k|2160p|uhd)\b/i.test(a.name || "") ? 2 : /\b(1080p|fhd)\b/i.test(a.name || "") ? 1 : 0;
+                    var qb = /\b(4k|2160p|uhd)\b/i.test(b.name || "") ? 2 : /\b(1080p|fhd)\b/i.test(b.name || "") ? 1 : 0;
+                    return qb - qa;
+                });
+                var best = arr[0], vs = [];
+                arr.forEach(function (v) {
+                    (v.versions && v.versions.length ? v.versions : [v]).forEach(function (u) {
+                        if (u && vs.indexOf(u) < 0) vs.push(u);
+                    });
+                });
+                if (vs.length > 1) {
+                    var copy = {};
+                    Object.keys(best).forEach(function (k) { copy[k] = best[k]; });
+                    copy.versions = vs;
+                    mine[rid] = copy;
+                } else {
+                    mine[rid] = best;
+                }
+            });
+            mineByFeed[f.key] = mine;
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             var hasUnknown = false;
             refs.forEach(function (r) {
@@ -1309,11 +1344,22 @@
                     });
 
                     var anyList = feedsSnap.some(function (f) { return (lists[f.key] || []).length; });
-                    var emptyMsg = !key() ? "Add your TMDB key in Settings to see movies and series." :
-                        !feedsSnap.length ? "No languages configured. Open Settings \u2192 Home Screen to add languages." :
-                        !anyList ? (feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.") :
-                        TV.stremio && TV.stremio.account() && pending ? "Finding the titles your scrapers & addons have in Full HD or 4K\u2026 They appear here as they are found." :
-                        "Add a Real-Debrid / TorBox key or link a Stremio account in Settings to play these titles.";
+                    var emptyMsg;
+                    if (!key()) emptyMsg = "Add your TMDB key in Settings to see movies and series.";
+                    else if (!feedsSnap.length) emptyMsg = "No languages configured. Open Settings \u2192 Home Screen to add languages.";
+                    else if (!anyList) emptyMsg = feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.";
+                    else if (TV.stremio && TV.stremio.account()) {
+                        var st0 = TV.stremio.hasStats ? TV.stremio.hasStats() : null;
+                        var holds0 = TV.vodBudget && TV.vodBudget.activeHolds ? TV.vodBudget.activeHolds() : [];
+                        if (pending || (st0 && (st0.running || st0.queue))) emptyMsg = "Finding the titles your scrapers & addons have in Full HD or 4K\u2026 They appear here as they are found.";
+                        else if ((st0 && (st0.failed || st0.nativeHoldMs)) || holds0.length) emptyMsg = "Stream providers are temporarily unavailable or cooling down. Retrying automatically\u2026";
+                        else if (st0 && !st0.native && !st0.streamAddons) emptyMsg = "No video stream addons found in Stremio. Add a stream addon or a Real-Debrid / TorBox key in Settings.";
+                        else emptyMsg = "No Full HD or 4K streams found for these languages yet. Open VOD Diagnostics or try another language.";
+                    } else if (D.sources().some(function (s) { return !s.off && s.type !== "stremio"; })) {
+                        emptyMsg = "No matching movies or series in your playlists for these languages. Customize Home languages or add Debrid / Stremio in Settings.";
+                    } else {
+                        emptyMsg = "Add a Real-Debrid / TorBox key or link a Stremio account in Settings to play these titles.";
+                    }
 
                     return { rows: rows, empty: emptyMsg };
                 });
@@ -1345,4 +1391,12 @@
         if (getCfg().showRecommended) loadRec(view.changed);
         view.changed();
     });
+    if (TV.stremio && TV.stremio.onClear) {
+        TV.stremio.onClear(function () {
+            feedWave = {};
+            mineByFeed = {};
+            feedGen++;
+            view.changed();
+        });
+    }
 })(window);

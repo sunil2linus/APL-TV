@@ -37,15 +37,19 @@ function fetchJSON(url, opts, hops) {
     return FAKE[k] ? Promise.resolve(FAKE[k]) : Promise.reject(new Error("no answer for " + k));
 }
 
-var store = {};
+var store = {}, mockSources = [], mockHttp = null, mockBridge = null;
 var TV = {
+    ANDROID: true,
     smart: {}, t: function (s) { return s; }, lang: "en",
     load: function (k, d) { return k in store ? store[k] : d; }, save: function (k, v) { store[k] = v; },
-    debounce: function (f) { return function () {}; }, fetchJSON: fetchJSON, log: function () {},
-    data: { sources: function () { return []; }, onChange: function () {} }, meta: { enabled: function () { return false; } }
+    debounce: function (f) { return function () {}; }, fetchJSON: fetchJSON, log: function () {}, toast: function () {},
+    http: function (url, opts) { return mockHttp ? mockHttp(url, opts) : Promise.reject(new Error("no mockHttp for " + url)); },
+    vodBudget: { wait: function () { return 0; }, note: function () {}, reserve: function () { return 0; }, delay: function () { return 0; }, activeHolds: function () { return []; } },
+    data: { sources: function () { return mockSources; }, onChange: function () {} }, meta: { enabled: function () { return false; } }
 };
 var sandbox = { window: { TV: TV }, console: console, setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise };
 sandbox.window.window = sandbox.window;
+Object.defineProperty(sandbox.window, "APLAndroid", { get: function () { return mockBridge; }, configurable: true });
 vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(root, "stremio.js"), "utf8"), sandbox, { filename: "stremio.js" });
 var S = TV.stremio, X = S._test;
@@ -144,9 +148,60 @@ eq("regional addon: Torrentio RD matches any language", X.addonMatchesLang({ url
 var pOrder = X.probeAddonsOf([
     { url: "https://aiostreams.elfhosted.com", m: { name: "AIOStreams | ElfHosted" } },
     { url: "https://torrentio.strem.fun", m: { name: "Torrentio RD" } },
-    { url: "https://example.com/local", m: { name: "Local Files" } }
+    { url: "https://example.com/local", m: { name: "Local Files" } },
+    { url: "https://watchhub.strem.io", m: { name: "WatchHub" } }
 ]).map(function (a) { return a.m.name; }).join(",");
-eq("probeAddonsOf: direct first, AIOStreams kept as fallback, utility excluded", pOrder, "Torrentio RD,AIOStreams | ElfHosted");
+eq("probeAddonsOf: direct first, AIOStreams kept as fallback, utility+WatchHub excluded", pOrder, "Torrentio RD,AIOStreams | ElfHosted");
+eq("probeAddonsOf: utility-only returns empty array", X.probeAddonsOf([
+    { url: "https://watchhub.strem.io", m: { name: "WatchHub" } },
+    { url: "https://example.com/local", m: { name: "Local Files" } }
+]).length, 0);
+
+// 7-mode workflow & fallback checks
+function makeJob() {
+    var cancel, j = { expired: false, limitRequests: false, fast: true, deadline: Date.now() + 45000 };
+    j.stop = new Promise(function (r) { cancel = r; });
+    j.cancel = cancel;
+    return j;
+}
+function streamAddon(url, name) { return { url: url, m: { name: name, resources: ["stream"], types: ["movie", "series"] } }; }
+function setNativeBridge(on, streamsOut, onScrape) {
+    mockBridge = on ? {
+        debridStatus: function () { return JSON.stringify({ rd: true, tb: true, scrapers: true }); },
+        scrapeWithStatusAsync: function (reqId, type, imdb) {
+            if (onScrape) onScrape(imdb);
+            setTimeout(function () {
+                if (sandbox.window.__auraCb) sandbox.window.__auraCb(reqId, JSON.stringify({ streams: streamsOut || [], incomplete: false, retryAt: 0 }));
+            }, 5);
+        }
+    } : null;
+}
+
+// Mode 1 (IPTV only): no Stremio, no RD/TB
+mockSources = [{ id: "iptv1", type: "xtream" }];
+setNativeBridge(false);
+eq("mode 1 (IPTV only): account is null", S.account(), null);
+eq("mode 1 (IPTV only): hasStats reports native=false, streamAddons=0", { n: S.hasStats().native, a: S.hasStats().streamAddons }, { n: false, a: 0 });
+
+// Mode 3/5 (RD/TB only): synthetic aura-debrid account
+setNativeBridge(true, [{ name: "Aura [TB+]", title: "Test.Movie.2025.1080p.WEB-DL", url: "debrid://tb/1111111111111111111111111111111111111111/0" }]);
+eq("mode 3/5 (RD/TB only): account is aura-debrid", S.account() && S.account().id, "aura-debrid");
+eq("mode 3/5 (RD/TB only): hasStats reports native=true and providers", S.hasStats().nativeProviders, ["Real-Debrid", "TorBox"]);
+
+// parseUrl fallback when old source ID is removed/disabled
+eq("parseUrl: falls back to active account when old source is gone", X.parseUrl("stremio:oldSrc:movie:tt1234567").src.id, "aura-debrid");
+
+// hashFailKey deduplication across RD/TB/Stremio
+eq("hashFailKey: extracts 40-hex hash with provider", X.hashFailKey("debrid://rd/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/0"), "rd:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+eq("hashFailKey: distinguishes provider namespace", X.hashFailKey("debrid://tb/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/0"), "tb:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+
+// Parking guard: does not escalate while already parked
+X.noteAddonErr("https://dead.example.com", false);
+X.noteAddonErr("https://dead.example.com", false);
+X.noteAddonErr("https://dead.example.com", false);
+eq("parking: 3 errors parks addon", X.addonIsDown("https://dead.example.com"), true);
+S.clearHas();
+eq("clearHas: resets parked addons", X.addonIsDown("https://dead.example.com"), false);
 
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
@@ -156,6 +211,65 @@ var checks = [
 if (!live) checks.push(
     S.cinemetaFind("movie", ["Parasite"], 2019, /korea/i).then(function (id) { eq("Cinemeta: exact name", id, "tt6751668"); }),
     S.cinemetaFind("movie", ["Some Film"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: another country's film is not taken", id, ""); })
+);
+
+// Async multi-mode checkHas + inflightVersions dedup checks
+checks.push(
+    // Mode 3: RD/TB only runs nativeScrape and marks playable
+    (function () {
+        var scraped = 0;
+        mockSources = [];
+        setNativeBridge(true, [{ name: "Aura [TB+]", title: "Native.Only.2025.1080p.WEB-DL", url: "debrid://tb/2222222222222222222222222222222222222222/0" }], function () { scraped++; });
+        return X.checkHas("movie", 50001, "tt5000001", makeJob()).then(function (res) {
+            eq("mode 3 (RD/TB only): checkHas hits via nativeScrape", !!(res && res.v), true);
+            eq("mode 3 (RD/TB only): nativeScrape called once", scraped, 1);
+        });
+    })().then(function () {
+        // Mode 6/7 (Torrentio misses, no AIOStreams, RD/TB present) -> falls back to nativeScrape!
+        var scraped = 0;
+        S.clearHas();
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [streamAddon("https://torrentio.strem.fun", "Torrentio RD")] }];
+        mockHttp = function () { return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [] }) }); };
+        setNativeBridge(true, [{ name: "Aura [TB+]", title: "Fallback.2025.1080p.WEB-DL", url: "debrid://tb/3333333333333333333333333333333333333333/0" }], function () { scraped++; });
+        return X.checkHas("movie", 50002, "tt5000002", makeJob()).then(function (res) {
+            eq("mode 6/7 (Torrentio miss, no AIO): falls back to nativeScrape", !!(res && res.v), true);
+            eq("mode 6/7 (Torrentio miss, no AIO): nativeScrape ran", scraped, 1);
+        });
+    }).then(function () {
+        // Mode 6/7 (Torrentio misses + AIOStreams answers cleanly with []) -> skips redundant background nativeScrape
+        var scraped = 0, calls = [];
+        S.clearHas();
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [
+            streamAddon("https://torrentio.strem.fun", "Torrentio RD"),
+            streamAddon("https://aiostreams.elfhosted.com", "AIOStreams | ElfHosted")
+        ] }];
+        mockHttp = function (u) { calls.push(u); return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [] }) }); };
+        setNativeBridge(true, [{ name: "Aura [TB+]", title: "Unused.2025.1080p.WEB-DL", url: "debrid://tb/4444444444444444444444444444444444444444/0" }], function () { scraped++; });
+        return X.checkHas("movie", 50003, "tt5000003", makeJob()).then(function (res) {
+            eq("mode 6/7 (AIO clean miss): returns v=false", !!(res && res.v), false);
+            eq("mode 6/7 (AIO clean miss): skips redundant background nativeScrape", scraped, 0);
+            eq("mode 6/7 (AIO clean miss): queried Torrentio then AIOStreams", calls.length, 2);
+        });
+    }).then(function () {
+        // Interactive versions() deduplicates concurrent calls via inflightVersions
+        var httpCount = 0;
+        S.clearHas();
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [streamAddon("https://torrentio.strem.fun", "Torrentio RD")] }];
+        setNativeBridge(false);
+        mockHttp = function () {
+            httpCount++;
+            return new Promise(function (res) {
+                setTimeout(function () {
+                    res({ status: 200, text: JSON.stringify({ streams: [{ name: "Torrentio 1080p", title: "Movie.2025.1080p.WEB-DL", url: "https://cdn.example.com/a.mkv" }] }) });
+                }, 15);
+            });
+        };
+        var u = "stremio:st1:movie:tt5000004";
+        return Promise.all([S.versions(u), S.versions(u)]).then(function (arr) {
+            eq("versions(): concurrent callers share 1 HTTP request", httpCount, 1);
+            eq("versions(): both callers receive stream", arr[0].playable.length === 1 && arr[1].playable.length === 1, true);
+        });
+    })
 );
 
 // the tab files: no comment swallowing code (a "// ..." after code that hides a call, as in stremio.js languagesOf)

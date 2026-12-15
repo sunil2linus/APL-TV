@@ -88,7 +88,13 @@
             var earlyTid = (it._ref && it._ref.id) || it.tmdb;
             TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", earlyTid).then(function (imdb) {
                 if (my !== token || !imdb || it._sUrl) return;
-                stremioFor(it, { imdbId: imdb, title: (it._ref && it._ref.t) || it.title || it.name || "", year: (it._ref && it._ref.y) || it.year || 0 }, my);
+                stremioFor(it, {
+                    imdbId: imdb,
+                    title: (it._ref && it._ref.t) || it.title || it.name || "",
+                    original: (it._ref && it._ref.o) || "",
+                    olang: (it._ref && it._ref.l) || it.tLang || it.wLang || "",
+                    year: (it._ref && it._ref.y) || it.year || 0
+                }, my);
             });
         }
         // TMDB at once: usually already known from the covers, so the page is complete in its first frame
@@ -487,7 +493,7 @@
             items.push({ header: "On-Device Scrapers (" + nativeSt.length + ")" });
             if (nativeSt.length) {
                 byQuality(nativeSt).forEach(function (x) {
-                    var on = pref && (cur ? x.link === cur : x === st[0]);
+                    var on = pref && (TV.stremio.isPick ? TV.stremio.isPick(sUrl, x) : (cur ? x.link === cur : x === st[0]));
                     items.push({ label: x.label, check: on, focus: on, run: function () {
                         TV.stremio.choose(sUrl, x);
                         if (fromPl) setSeriesPrefers(it, true);
@@ -502,7 +508,7 @@
         if (addonSt.length || others.length) {
             items.push({ header: "Stremio (" + (addonSt.length + others.length) + ")" });
             byQuality(addonSt).forEach(function (x) {
-                var on = pref && (cur ? x.link === cur : x === st[0]);
+                var on = pref && (TV.stremio.isPick ? TV.stremio.isPick(sUrl, x) : (cur ? x.link === cur : x === st[0]));
                 items.push({ label: x.label, check: on, focus: on, run: function () {
                     TV.stremio.choose(sUrl, x);
                     if (fromPl) setSeriesPrefers(it, true);
@@ -545,7 +551,11 @@
         if (it.kind === "series") {
             var sid = it.seriesId && /^tt\d+$/.test(it.seriesId) && isStremioSrc(it) ? it.seriesId : (m && m.imdbId) || "";
             if (sid && TV.stremio.rememberTitle) TV.stremio.rememberTitle(sid, dTitle, dYear, dOrig, dLang);
-            if (sid && it._imdb !== sid) { it._imdb = sid; if (Object.keys(seasons).length) addStremioEps(it, my); }
+            if (sid && it._imdb !== sid) {
+                it._imdb = sid;
+                if (Object.keys(seasons).length) addStremioEps(it, my);
+                if (my === token) drawSoon();
+            }
             return;
         }
         var vs = it.versions || [], own = isStremio(it) ? it : vs.filter(isStremio)[0];
@@ -567,7 +577,7 @@
             TV.log("stremio versions: " + e.message);
             it._streams = []; it._others = [];
             if (e.temporary) {
-                it._sUrl = ""; it._sPromise = null; it._streams = null;
+                it._sUrl = url; it._sPromise = null; it._streams = null;
                 if (my === token) TV.toast(e.message);
             }
             if (my === token) drawSoon();
@@ -671,12 +681,12 @@
         if (it._sUrl && it._streams && it._streams.length) {
             var prefQ = TV.pref("preferredQuality") || "highest";
             var plScore = bestPlaylistScore(it);
+            var bestSt = 0;
+            it._streams.forEach(function (x) { var q = textQualScore(x.label || ""); if (q > bestSt) bestSt = q; });
             if (prefQ === "1080p") {
                 var has1080Addon = it._streams.some(function (x) { var q = textQualScore(x.label || ""); return q >= 1080 && q < 2160; });
-                if (plScore >= 2160 && has1080Addon) return it._sUrl;
+                if ((plScore >= 2160 && has1080Addon) || (plScore < 1080 && bestSt >= 1080)) return it._sUrl;
             } else if (prefQ !== "auto") {
-                var bestSt = 0;
-                it._streams.forEach(function (x) { var q = textQualScore(x.label || ""); if (q > bestSt) bestSt = q; });
                 if (bestSt > plScore) return it._sUrl;
             }
         }
@@ -751,6 +761,11 @@
             var prev = D.resumeOf(it.id);
             if (prev && prev.streamUrl) {
                 var title = (meta && meta.title) || it.title || it.name;
+                if (!it._sUrl && TV.stremio && TV.stremio.account && TV.stremio.account()) {
+                    var rImdb = (meta && meta.imdbId) || "", rTid = (it._ref && it._ref.id) || it.tmdb || "";
+                    if (rImdb) it._sUrl = TV.stremio.urlFor("movie", rImdb);
+                    else if (rTid) it._sUrl = TV.stremio.urlFor("movie", "tmdb:" + rTid);
+                }
                 var fbUrl = playUrl(it);
                 var alts = [];
                 if (fbUrl && fbUrl !== prev.streamUrl) alts.push({ url: fbUrl, label: "Fallback" });
@@ -781,8 +796,11 @@
             var timer = setTimeout(go, 5000);
             var onPart = function (list) {
                 if (settled || !list || !list.length) return;
-                var has4k = list.some(function (x) { return textQualScore(x.label || "") >= 2160; });
-                if (has4k) { go(); return; }
+                var prefQ2 = TV.pref("preferredQuality") || "highest";
+                var wantHit = prefQ2 === "1080p"
+                    ? list.some(function (x) { var q = textQualScore(x.label || ""); return q >= 1080 && q < 2160; })
+                    : list.some(function (x) { return textQualScore(x.label || "") >= 2160; });
+                if (wantHit) { go(); return; }
                 if (!earlyTimer) earlyTimer = setTimeout(go, 1200);
             };
             if (it._sPromise) {
@@ -790,7 +808,14 @@
                 it._sPromise.then(go, go);
                 return;
             }
-            var lookup = (meta && meta.imdbId) ? Promise.resolve(meta) : (TV.meta && TV.meta.lookup ? TV.meta.lookup(it, (it._ref && it._ref.id) || it.tmdb) : Promise.resolve(null));
+            var knownM = (meta && meta.imdbId) ? meta : (TV.meta && TV.meta.known ? TV.meta.known(it) : null);
+            var pTid = (it._ref && it._ref.id) || it.tmdb || "";
+            var lookup = (knownM && knownM.imdbId) ? Promise.resolve(knownM)
+                : (pTid && TV.stremio.imdbOf) ? TV.stremio.imdbOf("movie", pTid, null, true).then(function (im) {
+                    return im ? { imdbId: im, title: (it._ref && it._ref.t) || it.title || it.name || "", original: (it._ref && it._ref.o) || "", olang: (it._ref && it._ref.l) || it.tLang || it.wLang || "", year: (it._ref && it._ref.y) || it.year || 0 }
+                        : (TV.meta && TV.meta.lookup ? TV.meta.lookup(it, pTid) : null);
+                })
+                : (TV.meta && TV.meta.lookup ? TV.meta.lookup(it, pTid) : Promise.resolve(null));
             lookup.then(function (m) {
                 var sUrl = it._sUrl || (m && m.imdbId ? TV.stremio.urlFor("movie", m.imdbId) : "");
                 if (!sUrl) { go(); return; }
@@ -817,6 +842,9 @@
         function label(e) { return T("S{s} E{e}", { s: e.season, e: e.episode }) + ((e._name || e.title) ? " · " + (e._name || e.title) : ""); }
         if (!start) { var r = D.resumeOf(key); if (r && !r.done && r.pos >= 10) start = r.pos; }
         var epSUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(ep) : "";
+        if (!epSUrl && TV.stremio && TV.stremio.account() && meta && meta.imdbId) {
+            epSUrl = TV.stremio.urlFor("series", meta.imdbId + ":" + ep.season + ":" + ep.episode);
+        }
         var plUrl = !ep.fromStremio && !isStremio(ep) ? D.vodUrl(it, ep) : "";
         var url = via || (ep.fromStremio || isStremio(ep) ? ep.url : seriesPrefers(it) && epSUrl) || plUrl || epSUrl;
         var alts = [];

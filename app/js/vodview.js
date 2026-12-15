@@ -236,7 +236,13 @@
                         if (!still()) return;
                         if (m) {
                             lastM = m;
-                            if (m.tmdbId && !it.tmdb) { it.tmdb = m.tmdbId; probeQuality(it, m.tmdbId, paintMeta); }
+                            if (m.tmdbId && !it.tmdb) {
+                                it.tmdb = m.tmdbId;
+                                if (TV.stremio && TV.stremio.rememberTmdb) {
+                                    TV.stremio.rememberTmdb(it.kind === "series" ? "series" : "movie", m.tmdbId, m.title || it.title || it.name || "", m.year || it.year || 0, m.original || "", m.olang || m.lang || "");
+                                }
+                                probeQuality(it, m.tmdbId, paintMeta);
+                            }
                             if (m.genres && m.genres.length) it._genres = m.genres;
                             paintMeta();
                             if (m.overview) {
@@ -355,7 +361,7 @@
             e.innerHTML = "<div class='empty__title'>" + esc(cfg.title || "Home") + "</div><div class='empty__text'>" + esc(text) + "</div>";
             var actions = [];
             if (TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
-            if (TV.settings && TV.settings.openDebrid) actions.push({ label: "Add Debrid Key", primary: false, run: TV.settings.openDebrid });
+            if (TV.settings && TV.settings.openDebrid && TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys) actions.push({ label: "Add Debrid Key", primary: false, run: TV.settings.openDebrid });
             if (TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
             if (TV.settings && TV.settings.openHomeConfig) actions.push({ label: "Customize Home", primary: false, run: TV.settings.openHomeConfig });
             if (actions.length) {
@@ -751,25 +757,40 @@
         }
         function drawDiag() {
             if (!diag || !diag.body) return;
-            var S2 = TV.stremio, st = S2 && S2.hasStats ? S2.hasStats() : null, h = [];
-            if (!S2 || !S2.account()) h.push("<div style='font-size:26px;margin-bottom:18px'>No Stremio account linked: only your playlist's copies show.</div>");
-            if (TV.isWifi && !TV.isWifi()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused on mobile data (resumes on Wi-Fi).</div>");
-            else if (TV.player && TV.player.isBuffering && TV.player.isBuffering()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused while video is buffering.</div>");
-            var holds = TV.vodBudget && TV.vodBudget.activeHolds ? TV.vodBudget.activeHolds() : [];
-            if (holds.length) {
-                h.push("<div style='font-size:23px;color:#ff9f0a;margin-bottom:14px'>Cooling down: " +
-                    holds.map(function (x) { return esc(x.host) + " (" + fmtRemain(x.ms) + ")"; }).join(" · ") + "</div>");
+            var S2 = TV.stremio, acc = S2 && S2.account ? S2.account() : null, st = S2 && S2.hasStats ? S2.hasStats() : null, h = [];
+            if (!TV.meta || !TV.meta.enabled || !TV.meta.enabled()) {
+                h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>No TMDB API key set in Settings.</div>");
             }
-            if (st) {
-                h.push("<div style='font-size:26px;line-height:1.6'>Checks at your addons: <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting" +
-                    (st.timeouts ? " · <b>" + st.timeouts + "</b> timed out" : "") + "</div>");
-                h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:10px'>Known: <b>" + st.yes + "</b> playable · <b>" + st.no + "</b> no good stream · <b>" +
-                    st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> addon did not answer</div>");
-                if ((st.addons && st.addons.length) || (st.down && st.down.length)) {
-                    var infoBits = [];
-                    if (st.addons && st.addons.length) infoBits.push("Probing: " + st.addons.map(esc).join(", "));
-                    if (st.down && st.down.length) infoBits.push("<span style='color:#ff9f0a'>Paused (failing): " + st.down.map(esc).join(", ") + "</span>");
-                    h.push("<div style='font-size:20px;color:rgba(255,255,255,0.65);margin-bottom:18px'>" + infoBits.join(" · ") + "</div>");
+            if (!acc) {
+                h.push("<div style='font-size:26px;margin-bottom:18px'>No Stremio account or Debrid key set: only your playlists' titles show.</div>");
+            } else {
+                if (TV.isWifi && !TV.isWifi()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused on mobile data (resumes on Wi-Fi).</div>");
+                else if (TV.player && TV.player.isBuffering && TV.player.isBuffering()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused while video is buffering.</div>");
+                var holds = (TV.vodBudget && TV.vodBudget.activeHolds ? TV.vodBudget.activeHolds() : []).slice();
+                if (st && st.nativeHoldMs > 0) holds.push({ host: "On-Device Scrapers", ms: st.nativeHoldMs });
+                if (holds.length) {
+                    h.push("<div style='font-size:23px;color:#ff9f0a;margin-bottom:14px'>Cooling down: " +
+                        holds.map(function (x) { return esc(x.host) + " (" + fmtRemain(x.ms) + ")"; }).join(" · ") + "</div>");
+                }
+                if (st) {
+                    var checkLbl = (st.native && !st.streamAddons) ? "Checks" : "Checks at your addons";
+                    h.push("<div style='font-size:26px;line-height:1.6'>" + checkLbl + ": <b>" + st.running + "</b> under way, <b>" + st.queue + "</b> waiting" +
+                        (st.timeouts ? " · <b>" + st.timeouts + "</b> timed out" : "") + "</div>");
+                    h.push("<div style='font-size:26px;line-height:1.6;margin-bottom:10px'>Known: <b>" + st.yes + "</b> playable · <b>" + st.no + "</b> no good stream · <b>" +
+                        st.noImdb + "</b> no IMDb id found · <b>" + st.failed + "</b> did not answer</div>");
+                    var sourcesList = (st.addons || []).slice();
+                    if (st.native) {
+                        var natName = "On-Device Scrapers" + (st.nativeProviders && st.nativeProviders.length ? " (" + st.nativeProviders.join(" + ") + ")" : "");
+                        sourcesList.push(natName);
+                    }
+                    if (!st.native && !st.streamAddons) {
+                        h.push("<div style='font-size:22px;color:#ff9f0a;margin-bottom:16px'>Stremio is linked, but no video stream addons were found.</div>");
+                    } else if (sourcesList.length || (st.down && st.down.length)) {
+                        var infoBits = [];
+                        if (sourcesList.length) infoBits.push("Probing: " + sourcesList.map(esc).join(", "));
+                        if (st.down && st.down.length) infoBits.push("<span style='color:#ff9f0a'>Paused (failing): " + st.down.map(esc).join(", ") + "</span>");
+                        h.push("<div style='font-size:20px;color:rgba(255,255,255,0.65);margin-bottom:18px'>" + infoBits.join(" · ") + "</div>");
+                    }
                 }
             }
             h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / unique TMDB titles</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
