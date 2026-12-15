@@ -203,6 +203,21 @@ eq("parking: 3 errors parks addon", X.addonIsDown("https://dead.example.com"), t
 S.clearHas();
 eq("clearHas: resets parked addons", X.addonIsDown("https://dead.example.com"), false);
 
+// Soft-429 detection: AIOStreams sub-addon warning cards must NOT ban aiostreams.elfhosted.com
+eq("soft-429: AIOStreams playable + sub-addon 429 card -> false", X.isSoftHostRateLimit("https://aiostreams.elfhosted.com/stream/movie/tt1.json", [
+    { name: "[TB] Zilean 1080p", url: "https://cdn.example.com/1.mkv" },
+    { name: "MediaFusion: 429 Too Many Requests" }
+]), false);
+eq("soft-429: AIOStreams 0 playable + sub-addon 429 card -> false", X.isSoftHostRateLimit("https://aiostreams.elfhosted.com/stream/movie/tt1.json", [
+    { name: "MediaFusion: Rate limit exceeded (429)" }
+]), false);
+eq("soft-429: AIOStreams explicit ElfHosted/AIOStreams rate limit card -> true", X.isSoftHostRateLimit("https://aiostreams.elfhosted.com/stream/movie/tt1.json", [
+    { name: "AIOStreams | ElfHosted: Rate limit exceeded" }
+]), true);
+eq("soft-429: direct addon 0 playable + 429 card -> true", X.isSoftHostRateLimit("https://torrentio.strem.fun/stream/movie/tt1.json", [
+    { name: "Too many requests (429)" }
+]), true);
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),

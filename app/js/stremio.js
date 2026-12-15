@@ -159,9 +159,7 @@
             }
             return r;
         }).then(parse).then(function (j) {
-            if (TV.vodBudget && j && Array.isArray(j.streams) && j.streams.some(function (s) {
-                return s && !s.url && !s.infoHash && isRateLimitText(textOf({ s: s }));
-            })) {
+            if (TV.vodBudget && j && Array.isArray(j.streams) && isSoftHostRateLimit(url, j.streams)) {
                 TV.vodBudget.note(url, { status: 429 }, playback);
                 j.limited = true;
             }
@@ -405,6 +403,21 @@
         return direct.concat(shared);
     }
     function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
+    // Distinguish a true host-level soft-429 card from an aggregator (AIOStreams) reporting one rate-limited sub-addon
+    function isSoftHostRateLimit(url, streams) {
+        if (!Array.isArray(streams) || !streams.length) return false;
+        // If the response contains any real stream, the host itself is healthy.
+        if (streams.some(function (s) { return s && (s.url || s.infoHash); })) return false;
+        var aio = isAioAddon({ url: url });
+        return streams.some(function (s) {
+            if (!s || s.url || s.infoHash) return false;
+            var txt = textOf({ s: s });
+            if (!isRateLimitText(txt)) return false;
+            // On AIOStreams HTTP 200, ignore sub-addon rate-limit cards (e.g. MediaFusion/Comet/TorrentsDB);
+            // real ElfHosted host rate limits return HTTP 429 or explicitly name AIOStreams/ElfHosted.
+            return !aio || /aiostreams|elfhosted/i.test(txt);
+        });
+    }
     function paceShared(ad, fn, job) {
         var run = sharedChain.then(function () {
             if (job.expired || TV.vodBudget.wait(ad.url)) return { skipped: true };
@@ -638,11 +651,11 @@
                 if (!job.deadline) return cap;
                 return Math.max(2000, Math.min(cap, job.deadline - Date.now() - 2500));
             }
-            function scanStreams(listStreams) {
-                var ok = false, rl = false;
+            function scanStreams(listStreams, srcUrl) {
+                var ok = false;
                 (listStreams || []).forEach(function (st) {
                     var x = { s: st };
-                    if (!linkOf(a, st)) { if (isRateLimitText(textOf(x))) rl = true; return; }
+                    if (!linkOf(a, st)) return;
                     if (!goodQ(x, ok720)) return;
                     if (!matchesTitle(x, type, titleInfo)) return;
                     ok = true;
@@ -650,7 +663,7 @@
                     languagesOf(textOf(x)).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
                     if (badgeRank(b) > badgeRank(best)) best = b;
                 });
-                return { ok: ok, rl: rl };
+                return { ok: ok, rl: !ok && isSoftHostRateLimit(srcUrl || "", listStreams) };
             }
             function probeOneAddon(ad, timeoutMs) {
                 if (job.expired) return Promise.resolve(false);
@@ -663,7 +676,7 @@
                 return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
                     if (job.expired) return false;
                     if (r && r.skipped) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); return false; }
-                    var res = scanStreams(r && r.streams);
+                    var res = scanStreams(r && r.streams, ad.url);
                     if (res.rl) {
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
                         if (!res.ok) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); }
@@ -1783,5 +1796,5 @@
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas,
-                   _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

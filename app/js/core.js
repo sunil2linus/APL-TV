@@ -374,14 +374,15 @@
             var name = host(url), now = Date.now(), after = String((r && r.retryAfter) || "").trim();
             if (!name || !r || (r.status !== 429 && r.status !== 503)) return;
             var until = /^\d+$/.test(after) ? now + Number(after) * 1000 : Date.parse(after);
-            var k = "h:" + name, minimum = r.status === 503 && !after ? 60000 : 900000;
+            var k = "h:" + name;
+            var minimum = (isFinite(until) && until > now) ? 30000 : (r.status === 503 ? 60000 : 180000);
             Object.keys(holds).forEach(function (h) { if (holds[h] <= now) delete holds[h]; });
             Object.keys(hard).forEach(function (h) { if (hard[h] <= now) delete hard[h]; });
-            // Honour an origin's explicit delay on every path. Damp repeated taps after a live rejection.
+            // Honour an origin's explicit Retry-After delay instead of overriding short delays with 15m.
             if (isFinite(until) && until > now) hard[k] = Math.max(hard[k] || 0, until);
             else if (playback === true) hard[k] = Math.max(hard[k] || 0, now + 30000);
             if (hard[k]) TV.save("vodRetryAfter", hard);
-            holds[k] = Math.max(holds[k] || 0, now + minimum, hard[k] || 0);
+            holds[k] = Math.max(holds[k] || 0, (isFinite(until) && until > now) ? Math.max(until, now + minimum) : (now + minimum), hard[k] || 0);
             TV.save("vodHostHolds", holds);
         }
         function bucketKey(url) { return (url && host(url)) || "_global"; }
