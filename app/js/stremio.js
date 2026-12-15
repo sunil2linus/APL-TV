@@ -327,19 +327,19 @@
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
     var cacheVersion = TV.load("stremioHasV", 0) || 0;
-    if (cacheVersion < 9) {
+    if (cacheVersion < 10) {
         if (cacheVersion < 6) has = {};
         else {
-            // Clear misses that may have been cached while a video addon was failing/parked; keep verified hits.
+            // Clear misses that may have been cached while AIOStreams/shared addons were excluded or failing; keep verified hits.
             Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2]) delete has[k]; });
         }
         TV.save("stremioHas", has);
-        TV.save("stremioHasV", 9);
+        TV.save("stremioHasV", 10);
     }
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
-    var SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
+    var SHARED_GAP = 3500, sharedChain = Promise.resolve(), lastSharedAt = 0;
     var addonFails = {}, addonDownUntil = {}, addonParkCycles = {};
     var ADDON_DOWN_MS = 10 * 60000;
     function addonIsDown(url) {
@@ -394,8 +394,11 @@
     function probeAddonsOf(rawList) {
         var video = (rawList || []).filter(function (x) { return !isNonVideoAddon(x); });
         if (!video.length) video = rawList || [];
+        // Probe direct addons first (e.g. Torrentio RD), then fall back to shared/proxy addons (e.g. AIOStreams | ElfHosted)
+        // only when direct addons miss — never drop AIOStreams from background discovery.
         var direct = video.filter(function (x) { return !isSharedProxyAddon(x); });
-        return direct.length ? direct : video;
+        var shared = video.filter(function (x) { return isSharedProxyAddon(x); });
+        return direct.concat(shared);
     }
     function isRateLimitText(t) { return /rate.?limit|too many requests|\b429\b/i.test(String(t || "")); }
     function paceShared(ad, fn, job) {
@@ -1595,5 +1598,5 @@
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
-                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

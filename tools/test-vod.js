@@ -140,6 +140,14 @@ eq("regional addon: tollywood skipped for Indonesian", X.addonMatchesLang({ url:
 eq("regional addon: tollywood skipped for Korean", X.addonMatchesLang({ url: "https://example.com", m: { name: "tollywood" } }, "ko"), false);
 eq("regional addon: Torrentio RD matches any language", X.addonMatchesLang({ url: "https://torrentio.strem.fun", m: { name: "Torrentio RD" } }, "id"), true);
 
+// Shared/proxy addons (AIOStreams | ElfHosted) are kept as fallback after direct addons, never dropped
+var pOrder = X.probeAddonsOf([
+    { url: "https://aiostreams.elfhosted.com", m: { name: "AIOStreams | ElfHosted" } },
+    { url: "https://torrentio.strem.fun", m: { name: "Torrentio RD" } },
+    { url: "https://example.com/local", m: { name: "Local Files" } }
+]).map(function (a) { return a.m.name; }).join(",");
+eq("probeAddonsOf: direct first, AIOStreams kept as fallback, utility excluded", pOrder, "Torrentio RD,AIOStreams | ElfHosted");
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),
