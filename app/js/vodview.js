@@ -614,7 +614,7 @@
             if (g.cards.length) focusGrid(j); else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
         function openGrid(row) {
-            var savedTop = !!TV.pref("seeAllSort_" + row.title);
+            var savedTop = !!TV.pref(TV.profileKey("seeAllSort_" + row.title));
             var g = grid = { row: row, src: row.all.slice(), items: [], cards: [], i: 0, step: 0, done: !row.def || !cfg.more, f: { top: savedTop }, inPills: false, p: 0 };
             g.pills = pillsOf(g);
             g.el = el("div", "wgrid");
@@ -738,7 +738,7 @@
             else if (p.k === "sort") {
                 g.f.top = !g.f.top;
                 resetTop = true;
-                if (g.row && g.row.title) TV.setPref("seeAllSort_" + g.row.title, g.f.top);
+                if (g.row && g.row.title) TV.setPref(TV.profileKey("seeAllSort_" + g.row.title), g.f.top);
             }
             drawPills(g);
             refill(g, resetTop ? null : (cur && cur.id));

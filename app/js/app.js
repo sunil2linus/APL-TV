@@ -21,7 +21,8 @@
         { id: "sports", label: T("Sports") },
         { id: "movies", label: T("Movies") },
         { id: "series", label: T("Series") },
-        { id: "settings", icon: "gear", label: T("Settings") }
+        { id: "settings", icon: "gear", label: T("Settings") },
+        { id: "profile", label: "Profile" }        // js/profiles.js: the avatar of the profile watching, OK = switch
     ];
     var TABS = BASE.slice(), mediaIds = "";
     var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null;
@@ -31,7 +32,7 @@
         var media = TV.library ? TV.library.tabs() : [];
         mediaIds = media.map(function (t) { return t.id + "=" + t.label; }).join(",");
         // Settings > Display > Sports Tab off (#25): no Sports tab, and nothing of Sports ever loads (it loads when shown)
-        var base = BASE.filter(function (t) { return t.id !== "sports" || TV.pref("sportsTab") !== false; });
+        var base = BASE.filter(function (t) { return (t.id !== "sports" || TV.pref("sportsTab") !== false) && (t.id !== "profile" || !!TV.profiles); });
         // little memory (core.js TV.SMALL): the TV guide off takes its tab away too
         if (TV.SMALL && TV.pref("tvGuide") === false) base = base.filter(function (t) { return t.id !== "guide"; });
         // Settings > Display > Guide Tab off (#48)
@@ -41,7 +42,8 @@
         var nav = TV.$("tabs");
         nav.innerHTML = "";
         tabEls = TABS.map(function (t) {
-            var e = el("div", "tab", t.icon ? TV.icon(t.icon, 30) : esc(t.label));
+            if (t.id === "profile") t.label = TV.profiles.active().name;
+            var e = el("div", "tab" + (t.id === "profile" ? " tab--profile" : ""), t.id === "profile" ? TV.profiles.avatar(null, 44) : t.icon ? TV.icon(t.icon, 30) : esc(t.label));
             e.setAttribute("data-tab-id", t.id);
             e.setAttribute("role", "tab");
             e.setAttribute("aria-label", t.label || t.id);
@@ -61,7 +63,16 @@
         return "home";
     }
 
+    /* The profile pill opens the profile picker (no page of its own). Settings from a Kids profile with a
+       parent PIN: the PIN first. */
+    function gated(id) { return id === "profile" || (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()); }
     function go(id, enter) {
+        if (id === "profile") { if (TV.profiles) TV.profiles.picker(); return; }
+        if (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()) {
+            TV.profiles.unlock(function () { go(id, enter); }, function () { paintTabs(); });
+            return;
+        }
+        if (current === "settings" && id !== "settings" && TV.profiles) TV.profiles.relock();
         var i = TABS.map(function (t) { return t.id; }).indexOf(id);
         if (i < 0) return;
         tabIndex = i;
@@ -102,10 +113,11 @@
                     if (n < 0 || n >= TABS.length) { TV.sound.edge(); return; }
                     tabIndex = n; TV.sound.tick(); paintTabs();
                     clearTimeout(switchTimer);
+                    if (gated(TABS[tabIndex].id)) return;             // opened with OK or Down only
                     switchTimer = setTimeout(function () { go(TABS[tabIndex].id); }, 110);
                     return;
                 }
-                if (code === K.DOWN) { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
+                if (code === K.DOWN) { clearTimeout(switchTimer); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
                 if (TV.isBack(code)) { clearTimeout(switchTimer); var rt = rootTab(); if (current !== rt) go(rt); else askQuit(); return; }
                 if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf("live").key(code); return; }
                 return;
@@ -120,7 +132,7 @@
             if (!handled && code === K.UP) { TV.sound.tick(); toTabs(); }
         },
         ok: function () {
-            if (focusOn === "tabs") { clearTimeout(switchTimer); if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
+            if (focusOn === "tabs") { clearTimeout(switchTimer); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
             viewOf(current).ok();
         },
         canHold: function () { var v = viewOf(current); return focusOn === "view" && !!v.longOk && (!v.canHold || v.canHold()); },

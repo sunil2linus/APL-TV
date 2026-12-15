@@ -1391,6 +1391,8 @@
         streamTextByLink[link] = String(txt).slice(0, 220);
         keepStreamMeta();
     }
+    // Another profile (js/profiles.js): its own picked versions. stremioHas / stremioImdb stay shared (never cleared here).
+    if (TV.profiles && TV.profiles.onChange) TV.profiles.onChange(function () { picks = TV.load("stremioPicks", {}) || {}; chosen = {}; });
     function remember(key, x) {
         var k = Object.keys(picks);
         if (k.length > 200) delete picks[k[0]];

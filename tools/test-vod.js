@@ -287,6 +287,104 @@ checks.push(
     })
 );
 
+// ---------- profiles & Kids mode (js/profiles.js, with core.js's TV.storeKey and a second copy of stremio.js) ----------
+(function () {
+    var pstore = {}, clears = 0;
+    var P2 = {
+        ANDROID: true, smart: {}, t: function (s) { return s; }, lang: "en",
+        storeKey: function (k) { return k; },
+        load: function (k, d) { k = P2.storeKey(k); return k in pstore ? pstore[k] : d; },
+        save: function (k, v) { pstore[P2.storeKey(k)] = v; },
+        debounce: function () { return function () {}; }, fetchJSON: fetchJSON, log: function () {}, toast: function () {},
+        http: function () { return Promise.reject(new Error("offline")); },
+        vodBudget: TV.vodBudget, data: { sources: function () { return []; }, onChange: function () {} }, meta: { enabled: function () { return false; } }
+    };
+    // an existing install: bare keys, and a Stremio title already known to play
+    pstore.resume = { m1: { pos: 10 } }; pstore.mylist = ["a"]; pstore.auraHomeConfig = { categories: [{ kind: "lang", code: "te" }] };
+    pstore.stremioHas = { m550: [1, Date.now(), 0] }; pstore.stremioHasV = 10; pstore.stremioPicks = { "t:x": { a: "A" } };
+    var box = { window: { TV: P2 }, console: console, setTimeout: setTimeout, clearTimeout: clearTimeout, Promise: Promise };
+    box.window.window = box.window;
+    vm.createContext(box);
+    vm.runInContext(fs.readFileSync(path.join(root, "profiles.js"), "utf8"), box, { filename: "profiles.js" });
+    vm.runInContext(fs.readFileSync(path.join(root, "stremio.js"), "utf8"), box, { filename: "stremio.js" });
+    var PR = P2.profiles, S2 = P2.stremio;
+    var realClear = S2.clearHas; S2.clearHas = function () { clears++; return realClear.apply(this, arguments); };
+
+    eq("profiles: starts in default", PR.activeId(), "default");
+    eq("profiles: default keeps bare keys", P2.profileKey("resume"), "resume");
+    eq("profiles: default reads legacy resume", P2.load("resume", {}), { m1: { pos: 10 } });
+    eq("profiles: default reads legacy My List", P2.load("mylist", []), ["a"]);
+    eq("profiles: Stremio has-cache warm", S2.knownHas("movie", 550), true);
+
+    var kid = PR.create({ name: "Kiddo", kids: true });
+    eq("profiles: two profiles", PR.list().length, 2);
+    eq("profiles: kids flag kept", PR.get(kid.id).kids, true);
+    PR.switchTo(kid.id);                                       // going into Kids is never PIN-locked
+    eq("profiles: switched to kids", PR.activeId(), kid.id);
+    eq("profiles: last used profile saved (zero-friction launch)", pstore.activeProfile, kid.id);
+    eq("profiles: isKids", PR.isKids(), true);
+    eq("profiles: secondary key namespaced", P2.profileKey("resume"), "p:" + kid.id + ":resume");
+    eq("profiles: storeKey scopes resume", P2.storeKey("resume"), "p:" + kid.id + ":resume");
+    eq("profiles: kids starts with empty resume", P2.load("resume", {}), {});
+    eq("profiles: kids starts with empty My List", P2.load("mylist", []), []);
+    eq("profiles: kids has no adult Home config", P2.load("auraHomeConfig", null), null);
+    P2.save("mylist", ["k1"]);
+    eq("profiles: kids My List stored under its key", pstore["p:" + kid.id + ":mylist"], ["k1"]);
+    eq("profiles: adult My List untouched", pstore.mylist, ["a"]);
+    ["stremioHas", "stremioImdb", "stremioHasV", "stremioStreamMeta", "sources", "tmdbKey", "prefs", "vodHostHolds", "vodRetryAfter", "teluguTeIds", "hostUA", "profiles", "activeProfile"]
+        .forEach(function (k) { eq("profiles: shared key " + k, P2.storeKey(k), k); });
+    ["auraHomeConfig", "resume", "resumeForgot", "lastWatch", "mylist", "favs", "recent", "hidden", "hiddenChans", "prefVersion", "stremioPicks", "stremioSeries"]
+        .forEach(function (k) { eq("profiles: per-profile key " + k, P2.storeKey(k), "p:" + kid.id + ":" + k); });
+    eq("profiles: stremioHas stays warm after switch (no re-probe)", S2.knownHas("movie", 550), true);
+    eq("profiles: switching never clears stremioHas", clears, 0);
+
+    // kids filters
+    var dm = PR.kidsDiscover("movies", "en", []), ds = PR.kidsDiscover("series", "en", []);
+    eq("kids: movies default genres", dm.withParam, "&with_genres=16%7C10751");
+    eq("kids: series default genres", ds.withParam, "&with_genres=16%7C10762%7C10751");
+    eq("kids: movies US PG cap", dm.cert, "&certification_country=US&certification.lte=PG");
+    eq("kids: no US rating on series", ds.cert, "");
+    eq("kids: movies exclude Horror/Thriller/Crime", [27, 53, 80].every(function (g) { return dm.without.indexOf(g) >= 0; }), true);
+    eq("kids: series exclude Horror/Thriller/Crime", [27, 53, 80].every(function (g) { return ds.without.indexOf(g) >= 0; }), true);
+    eq("kids: series keep the Kids genre", ds.without.indexOf(10762), -1);
+    eq("kids: blocked genre dropped from choice", PR.kidsDiscover("movies", "en", [27, 35]).genres, [35]);
+    eq("kids: non-English stays family & animation", PR.kidsDiscover("movies", "te", [35]).genres, []);
+    eq("kids: TMDB animation ok", PR.kidsTmdbOk({ genre_ids: [16, 35] }), true);
+    eq("kids: TMDB family ok", PR.kidsTmdbOk({ genre_ids: [10751] }), true);
+    eq("kids: TMDB horror animation blocked", PR.kidsTmdbOk({ genre_ids: [16, 27] }), false);
+    eq("kids: TMDB crime blocked", PR.kidsTmdbOk({ genre_ids: [80, 10751] }), false);
+    eq("kids: TMDB drama blocked", PR.kidsTmdbOk({ genre_ids: [18] }), false);
+    eq("kids: TMDB adult flag blocked", PR.kidsTmdbOk({ genre_ids: [16], adult: true }), false);
+    eq("kids: IPTV cartoon category", PR.kidsCatOk({ name: "Cartoon Network", raw: "US| Cartoon Network" }), true);
+    eq("kids: IPTV Disney category", PR.kidsCatOk({ name: "Disney Junior" }), true);
+    eq("kids: IPTV kids category", PR.kidsCatOk({ name: "IN| KIDS" }), true);
+    eq("kids: IPTV news blocked", PR.kidsCatOk({ name: "US| News" }), false);
+    eq("kids: IPTV adult blocked", PR.kidsCatOk({ name: "Kids", adult: true }), false);
+    eq("kids: IPTV horror blocked", PR.kidsCatOk({ name: "Horror Cartoons" }), false);
+    eq("kids: not safe before a kids list", PR.kidsSafe({ kind: "movie", tmdb: "862" }), false);
+    PR.markSafe("movies", 862);
+    eq("kids: safe after a kids list (movie)", PR.kidsSafe({ kind: "movie", _ref: { id: 862 } }), true);
+    eq("kids: safe is per kind", PR.kidsSafe({ kind: "series", tmdb: "862" }), false);
+
+    // PIN: leaving Kids needs the parent PIN; delete keeps default
+    PR.update("default", { pin: "1234" });
+    eq("profiles: default PIN saved", PR.get("default").pin, "1234");
+    eq("profiles: kids settings locked by parent PIN", PR.settingsLocked(), true);
+    eq("profiles: default cannot be kids", PR.update("default", { kids: true }).kids, false);
+    eq("profiles: bad PIN refused", PR.update(kid.id, { pin: "12a" }).pin, "");
+    eq("profiles: default cannot be deleted", PR.remove("default"), false);
+    pstore["p:" + kid.id + ":resume"] = { x: 1 };
+    // (switching out of Kids asks the PIN on screen; here the profile is deleted, which falls back to default)
+    var lsKeys = { "apltv.mylist": 1 };
+    lsKeys["apltv.p:" + kid.id + ":mylist"] = 1; lsKeys["p:" + kid.id + ":aura_rec_v1"] = 1;
+    box.window.localStorage = { get length() { return Object.keys(lsKeys).length; }, key: function (i) { return Object.keys(lsKeys)[i]; }, removeItem: function (k) { delete lsKeys[k]; } };
+    eq("profiles: kids deleted", PR.remove(kid.id), true);
+    eq("profiles: back to default after delete", PR.activeId(), "default");
+    eq("profiles: deleted profile's stored data gone", Object.keys(lsKeys), ["apltv.mylist"]);
+    eq("profiles: default resume intact", P2.load("resume", {}), { m1: { pos: 10 } });
+    eq("profiles: picks of default restored", Object.keys(P2.load("stremioPicks", {})), ["t:x"]);
+})();
+
 // the tab files: no comment swallowing code (a "// ..." after code that hides a call, as in stremio.js languagesOf)
 ["stremio.js", "world.js", "telugu.js"].forEach(function (f) {
     fs.readFileSync(path.join(root, f), "utf8").split("\n").forEach(function (line, i) {

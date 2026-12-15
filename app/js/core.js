@@ -111,12 +111,17 @@
     var PFX = "apltv.";
     /* Read once from the screen's storage, then from memory (favorites, resume points… are read for every card) */
     var memo = {};
+    /* Profiles (js/profiles.js): a few keys (resume, My List, favorites…) belong to the profile watching.
+       TV.storeKey maps them to "p:<id>:<key>" for any profile but the default one, which keeps the bare keys. */
+    TV.storeKey = function (key) { return key; };
     TV.load = function (key, fallback) {
+        key = TV.storeKey(key);
         if (Object.prototype.hasOwnProperty.call(memo, key)) return memo[key] === null ? fallback : memo[key];
         try { var v = global.localStorage.getItem(PFX + key); memo[key] = v === null ? null : JSON.parse(v); } catch (e) { memo[key] = null; }
         return memo[key] === null ? fallback : memo[key];
     };
     TV.save = function (key, value) {
+        key = TV.storeKey(key);
         memo[key] = value;
         var raw;
         try { raw = JSON.stringify(value); } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
@@ -147,7 +152,7 @@
             return false;
         }
     };
-    TV.drop = function (key) { delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
+    TV.drop = function (key) { key = TV.storeKey(key); delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
 
     var DEFAULTS = { guideKeep: false, tvGuide: true, sportsTab: true, guideTab: true, audioDelay: 0, pictureMode: "fit", language: "auto", sounds: true, showAdult: false, mergeQuality: true, chanOrder: "list", autoPreview: false, motion: true, startTab: "home", lastChannel: null, timeFormat: "24",
                      audioLang: "auto", audioLang2: "orig", subLang: "auto", subLang2: "off", subSize: "m", subColor: "white", subBg: "outline", subPos: "low", autoNext: false, resumePrompt: true, autoUpdate: true, screenSaver: "auto", tidyCats: true, tidyNames: true, kbLayout: "auto", timeshift: true, crashReports: "ask", lightMode: "auto" };

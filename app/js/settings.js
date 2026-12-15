@@ -61,6 +61,13 @@
         if (D.sources().length) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
             run: function () { push(editPhonePage()); } });
         rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
+        if (TV.profiles) {
+            var ap = TV.profiles.active();
+            rows.push({ section: "Profiles" });
+            rows.push({ label: "Profiles", icon: "star", acc: "chevron", value: ap.name + (ap.kids ? " (Kids)" : ""),
+                desc: "Each profile has its own Continue Watching, My List, favorites and Home categories. Kids profiles show family & animation titles only.",
+                run: function () { push(profilesPage()); } });
+        }
         if (TV.homeConfig) {
             var hc = TV.homeConfig, hcCfg = hc.get() || {};
             var hcSummary = (hcCfg.categories || hcCfg.languages || []).map(function (c) {
@@ -376,6 +383,19 @@
     /* ---------- Home screen languages & genres (Aura TV) ---------- */
     function hcTypeLabel(type) {
         return type === "movies" ? "Movies Only" : type === "series" ? "Series Only" : "Movies & Series";
+    }
+    /* Settings > Profiles (js/profiles.js): switch, add, rename, color, Kids, PIN, delete */
+    function profilesPage() {
+        var P = TV.profiles, rows = [{ section: "Profiles" }], act = P.activeId();
+        P.list().forEach(function (p) {
+            rows.push({ label: p.name, value: (p.id === act ? "Watching" : "") + (p.kids ? (p.id === act ? " · " : "") + "Kids" : "") + (p.pin ? " · PIN" : ""),
+                acc: "chevron", desc: p.kids ? "Kids profile: family, animation and kids titles only. Its PIN (or your own) is needed to leave it and to open Settings." :
+                    "Its own Continue Watching, My List, favorites and Home categories. Player and display settings are shared by every profile.",
+                run: function () { P.editMenu(p, function () { redraw(); }); } });
+        });
+        rows.push({ label: "Add a Profile", icon: "plus", acc: "chevron", desc: "An adult profile, or a Kids profile limited to family & animation titles.",
+            run: function () { P.createFlow(function () { redraw(); }); } });
+        return { title: "Profiles", icon: "star", rows: rows, rebuild: profilesPage };
     }
     function homeConfigPage() {
         var hc = TV.homeConfig;
@@ -1485,6 +1505,15 @@
         pages = [mainPage()];
         TV.shell.go("settings", true);
         push(homeConfigPage());
+    };
+    TV.settings.openProfiles = function () {
+        // a Kids profile with a parent PIN: the page opens once Settings is unlocked
+        if (TV.profiles.settingsLocked()) { TV.profiles.unlock(TV.settings.openProfiles); return; }
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        TV.shell.go("settings", true);
+        push(profilesPage());
     };
     TV.settings.openTmdb = function () {
         var cur = pages[pages.length - 1];

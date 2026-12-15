@@ -52,7 +52,14 @@
     function searchTitles(q) {
         if (!KEY || !q) return Promise.resolve([]);
         return tmdb("/search/multi", "language=" + TV.locale + "&include_adult=false&query=" + encodeURIComponent(q)).then(function (j) {
-            return ((j && j.results) || []).filter(function (r) { return r.media_type === "movie" || r.media_type === "tv"; }).slice(0, 30).map(function (r) {
+            var kids = !!(TV.profiles && TV.profiles.isKids());
+            return ((j && j.results) || []).filter(function (r) {
+                if (r.media_type !== "movie" && r.media_type !== "tv") return false;
+                // a Kids profile: family, animation and kids titles only, never Horror / Thriller / Crime or adult
+                if (kids && !TV.profiles.kidsTmdbOk(r)) return false;
+                if (kids) TV.profiles.markSafe(r.media_type, r.id);
+                return true;
+            }).slice(0, 30).map(function (r) {
                 return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0,
                          l: r.original_language || "", kind: r.media_type === "tv" ? "series" : "movies" };
             });

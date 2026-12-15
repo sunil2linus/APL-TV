@@ -660,7 +660,7 @@
         if (catId === "fav") src = favChannels();
         else if (catId === "recent") src = recentChannels();
         else if (String(catId).indexOf("grp:") === 0) { var cg = chanGroupOf(catId); src = cg ? cg.ids.map(channel).filter(Boolean) : []; }
-        else if (catId === "all") src = merged ? merged.live.chans.filter(function (c) { var ct = catOf(c); return (TV.pref("showAdult") || !ct.adult) && !ct.off; }) : [];
+        else if (catId === "all") src = merged ? merged.live.chans.filter(function (c) { var ct = catOf(c); return ((TV.pref("showAdult") && !kidsOn()) || !ct.adult) && !ct.off; }) : [];
         else src = merged && !catOf({ cat: catId }).off && merged.live.byCat[catId] || [];
         // a channel you hid: out of every list but your favorites and your own groups (you put it there)
         if (catId !== "fav" && String(catId).indexOf("grp:") !== 0 && chanHiddenIds()) { var hc = chanHiddenIds(); src = src.filter(function (c) { return !hc[c.id]; }); }
@@ -827,10 +827,15 @@
     function hiddenMap() { return TV.load("hidden", {}) || {}; }
     function hideKey(x) { if (!x._hk) x._hk = (x.kind === "series" ? "s:" : "m:") + versionKey(x); return x._hk; }
     function anyTitleHidden() { if (themeCount || themesOn().length) return true; for (var k in hiddenMap()) return true; return false; }
-    function anyHidden() { return offCount > 0 || anyTitleHidden() || !!chanHiddenIds(); }
+    function anyHidden() { return offCount > 0 || kidsOn() || anyTitleHidden() || !!chanHiddenIds(); }
     function isHidden(x) {
         if (!x) return false;
-        if (offCount && catOf(x).off) return true;
+        if (kidsOn()) {
+            // Kids: a title from a kids-filtered TMDB list shows whatever its category; else its category must be a kids one
+            var safe = !!x.kind && TV.profiles.kidsSafe(x);
+            if (!safe && (x.virtual || (offCount && catOf(x).off))) return true;
+            if (safe) { if (!anyTitleHidden()) return false; var k0 = hideKey(x); return !!(hiddenMap()[k0] || themeKeys[k0] || catHidden(x)); }
+        } else if (offCount && catOf(x).off) return true;
         if (!x.kind && chanHiddenIds() && chanHiddenIds()[x.id]) return true;      // a channel you hid
         if (!anyTitleHidden()) return false;
         var k = hideKey(x); return !!(hiddenMap()[k] || themeKeys[k] || catHidden(x));
@@ -842,17 +847,20 @@
        hiddenGroups: the countries or regions hidden ("AF"), hiddenCats: one category hidden (1) or
        shown again inside a hidden country (0), by its name in the playlist, so it stays after a refresh. */
     var offCount = 0;
+    function kidsOn() { return !!(TV.profiles && TV.profiles.isKids()); }
     function catKey(c) { return c.kind + ":" + (c.raw || c.name); }
     function applyOff() {
         offCount = 0;
         if (!merged) return;
-        var one = TV.pref("hiddenCats") || {}, groups = TV.pref("hiddenGroups") || [], n = {}, all = [];
+        var one = TV.pref("hiddenCats") || {}, groups = TV.pref("hiddenGroups") || [], n = {}, all = [], kids = kidsOn();
         ["live", "movies", "series"].forEach(function (k) { merged[k].cats.forEach(function (c) { all.push(c); n[c.group || ""] = (n[c.group || ""] || 0) + 1; }); });
         all.forEach(function (c) {
             // a code APL TV does not know, seen on a single category ("TNT| Sport"), is not a country: Other Categories
             c.grp = c.media ? c.group : c.group && (S.groupName(c.group) !== c.group || n[c.group] > 1) ? c.group : "";
             var key = catKey(c);
             c.off = key in one ? one[key] === 1 : groups.indexOf(c.grp) >= 0;
+            // a Kids profile (js/profiles.js): only the kids / family / cartoon categories
+            if (kids && !c.off && !TV.profiles.kidsCatOk(c)) c.off = true;
             if (c.off) offCount++;
         });
     }
@@ -1113,6 +1121,8 @@
        and APL TV's wins. "gone": the server has no resume point any more (reset, or started again).
        "onlyKnown" (the whole catalog): changes a title APL TV already has, never adds one. */
     function syncResumes(list) {
+        // the media server's history is the default profile's (another profile keeps its own)
+        if (TV.profiles && !TV.profiles.isDefault()) return false;
         var r = resumes(), f = forgotten(), changed = false;
         (list || []).forEach(function (s) {
             if (!s || !s.key) return;
@@ -1450,7 +1460,7 @@
     function itemsInRaw(kind, catId) {
         var part = merged && merged[kind];
         if (!part) return [];
-        var adult = TV.pref("showAdult"), hid = anyHidden();
+        var adult = TV.pref("showAdult") && !kidsOn(), hid = anyHidden();
         function ok(x) { return (adult || !catOf(x).adult) && (!hid || !isHidden(x)); }
         if (catId === "watched") return recentlyWatched(kind);
         if (catId === "recent") return preferMine(part.items.filter(ok)).slice().sort(function (a, b) { return b.added - a.added; }).slice(0, 300);
@@ -1600,6 +1610,15 @@
     }
 
     restoreThemes();            // the titles already known for your hidden themes, before anything is drawn
+    /* Another profile (js/profiles.js): its favorites, My List, hidden titles, resume points and, for Kids, its
+       categories. The catalog itself (and every Stremio / TMDB cache) is shared and stays. */
+    if (TV.profiles) TV.profiles.onChange(function () {
+        chanIdsMemo = null;
+        applyOff();
+        groupCache = {};
+        fire("catalog");
+        fire("resume");
+    });
     TV.data = {
         // the User Agent you gave a playlist (Settings), for the requests and streams of its server
         uaOfHost: function (h) {

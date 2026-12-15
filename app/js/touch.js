@@ -932,7 +932,7 @@
     }, false);
 
     /* ---------- Adaptive Mobile Viewport & Portrait Chrome (Bottom Bar + Side Drawer) ---------- */
-    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null;
+    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null, mProfile = null;
     var drawerOpen = false;
     var ICON_MENU = "<svg viewBox='0 0 24 24' width='34' height='34' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='4' y1='6' x2='20' y2='6'/><line x1='4' y1='12' x2='20' y2='12'/><line x1='4' y1='18' x2='20' y2='18'/></svg>";
     var ICON_CLOSE = "<svg viewBox='0 0 24 24' width='32' height='32' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='6' y1='6' x2='18' y2='18'/><line x1='18' y1='6' x2='6' y2='18'/></svg>";
@@ -992,7 +992,24 @@
         });
         mTop.appendChild(menuBtn);
         mTop.appendChild(mTitle);
-        mTop.appendChild(searchBtn);
+        // Search and the profile avatar (js/profiles.js) together on the right
+        var mRight = document.createElement("div");
+        mRight.className = "mtop__right";
+        mRight.appendChild(searchBtn);
+        if (TV.profiles) {
+            mProfile = document.createElement("div");
+            mProfile.className = "mtop__btn mtop__profile";
+            mProfile.setAttribute("role", "button");
+            mProfile.setAttribute("aria-label", "Profile");
+            mProfile.innerHTML = TV.profiles.avatar(null, 54);
+            mProfile.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                closeDrawer();
+                TV.profiles.picker();
+            });
+            mRight.appendChild(mProfile);
+        }
+        mTop.appendChild(mRight);
 
         mBot = document.createElement("nav");
         mBot.className = "mbot";
@@ -1036,6 +1053,7 @@
             if (tabs[i].id === cur) { curLabel = tabs[i].label || "Aura TV"; break; }
         }
         if (mTitle) mTitle.textContent = cur === "home" ? "Aura TV" : curLabel;
+        if (mProfile && TV.profiles) mProfile.innerHTML = TV.profiles.avatar(null, 54);
         if (mBot) {
             var items = mBot.querySelectorAll(".mbot__item");
             for (var j = 0; j < items.length; j++) {
@@ -1056,7 +1074,7 @@
             tabs.forEach(function (t) {
                 var row = document.createElement("div");
                 row.className = "mdrawer__item" + (t.id === cur ? " is-current" : "");
-                var ic = t.icon && TV.icon ? TV.icon(t.icon, 32) : (t.id === "home" ? ICON_HOME : t.id === "live" ? ICON_LIVE : t.id === "movies" ? ICON_FILM : t.id === "series" ? ICON_SERIES : "");
+                var ic = t.id === "profile" && TV.profiles ? TV.profiles.avatar(null, 36) : t.icon && TV.icon ? TV.icon(t.icon, 32) : (t.id === "home" ? ICON_HOME : t.id === "live" ? ICON_LIVE : t.id === "movies" ? ICON_FILM : t.id === "series" ? ICON_SERIES : "");
                 row.innerHTML = (ic ? "<span>" + ic + "</span>" : "") + "<span>" + (TV.esc ? TV.esc(t.label || t.id) : (t.label || t.id)) + "</span>";
                 row.addEventListener("click", function (ev) {
                     ev.stopPropagation();
