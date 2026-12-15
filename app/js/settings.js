@@ -388,7 +388,7 @@
     function profilesPage() {
         var P = TV.profiles, rows = [{ section: "Profiles" }], act = P.activeId();
         P.list().forEach(function (p) {
-            rows.push({ label: p.name, value: (p.id === act ? "Watching" : "") + (p.kids ? (p.id === act ? " · " : "") + "Kids" : "") + (p.pin ? " · PIN" : ""),
+            rows.push({ label: p.name, value: [p.id === act ? "Watching" : "", p.kids ? "Kids" : "", p.pin ? "PIN" : ""].filter(Boolean).join(" · "),
                 acc: "chevron", desc: p.kids ? "Kids profile: family, animation and kids titles only. Its PIN (or your own) is needed to leave it and to open Settings." :
                     "Its own Continue Watching, My List, favorites and Home categories. Player and display settings are shared by every profile.",
                 run: function () { P.editMenu(p, function () { redraw(); }); } });
