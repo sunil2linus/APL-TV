@@ -884,6 +884,7 @@
                 }, !!first);
             })(r, te, f, myGen);
         }
+        if (added && TV.vodTrace) TV.vodTrace("WAVE", "f=" + f.key + " added=" + added + " cap=" + cap + " refs=" + refs.length + " first=" + !!first);
         return added;
     }
     function itemsOf(f, max, first, readOnly) {

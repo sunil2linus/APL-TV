@@ -89,6 +89,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        VodTrace.init(this);
+        VodTrace.log("LIFECYCLE", "onCreate mobile=" + isMobileMode() + " sdk=" + Build.VERSION.SDK_INT);
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
         displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
         if (!isMobileMode()) {
@@ -835,21 +837,33 @@ public class MainActivity extends Activity {
                 }
             }, "aura-debrid-resolve").start();
         }
+        @JavascriptInterface public void vodLog(String tag, String msg) {
+            VodTrace.init(MainActivity.this);
+            VodTrace.log(tag, msg);
+        }
+        @JavascriptInterface public String exportVodLog(boolean share) {
+            return VodTrace.export(MainActivity.this, share);
+        }
+        @JavascriptInterface public void clearVodLog() {
+            VodTrace.clear(MainActivity.this);
+        }
     }
 
     @Override protected void onPause() {
         super.onPause();
+        VodTrace.log("LIFECYCLE", "onPause");
         if (web == null) return;
         // APL Launcher's Top Shelf gets what you were just watching (js/app.js pushShelf)
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
         // Keep WebView alive onPause so system settings overlays (e.g. projector/TV picture settings) never pause playback
     }
-    @Override protected void onResume() { super.onResume(); }
-    @Override protected void onStop() { super.onStop(); visible = false; if (player != null) player.suspend(); if (mpvPlayer != null) mpvPlayer.suspend(); }
-    @Override protected void onStart() { super.onStart(); visible = true; if (pageWanted) newPage(); if (player != null) player.restore(); if (mpvPlayer != null) mpvPlayer.restore(); }
+    @Override protected void onResume() { super.onResume(); VodTrace.log("LIFECYCLE", "onResume"); }
+    @Override protected void onStop() { super.onStop(); visible = false; VodTrace.log("LIFECYCLE", "onStop"); if (player != null) player.suspend(); if (mpvPlayer != null) mpvPlayer.suspend(); }
+    @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); if (mpvPlayer != null) mpvPlayer.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        VodTrace.log("LIFECYCLE", "onTrimMemory level=" + level);
         if (helper != null && (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE))
             helper.trim("Android asked to free memory (" + level + ")");
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {

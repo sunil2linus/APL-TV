@@ -389,6 +389,7 @@
             if (hard[k]) TV.save("vodRetryAfter", hard);
             holds[k] = Math.max(holds[k] || 0, (isFinite(until) && until > now) ? Math.max(until, now + minimum) : (now + minimum), hard[k] || 0);
             TV.save("vodHostHolds", holds);
+            if (TV.vodTrace) TV.vodTrace("COOLDOWN", "host=" + name + " status=" + r.status + " retryAfter=" + after + " holdSec=" + Math.round((holds[k] - now) / 1000));
         }
         function bucketKey(url) { return (url && host(url)) || "_global"; }
         function delay(url, fast) {
@@ -656,6 +657,13 @@
     };
     setTimeout(loadSounds, 400);
 
+    TV.vodTrace = function (tag, msg) {
+        try {
+            if (TV.ANDROID && global.APLAndroid && global.APLAndroid.vodLog) {
+                global.APLAndroid.vodLog(String(tag || "VOD"), String(msg || ""));
+            }
+        } catch (e) {}
+    };
     TV.isWifi = function () {
         try {
             if (global.APLAndroid && global.APLAndroid.isWifi) return !!global.APLAndroid.isWifi();

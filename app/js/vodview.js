@@ -885,6 +885,22 @@
             clBtn.style.cssText = "display:inline-block;padding:14px 30px;border-radius:40px;background:rgba(255,255,255,0.14);color:#fff;font-size:24px;font-weight:600;cursor:pointer;";
             clBtn.addEventListener("click", function (ev) { ev.stopPropagation(); closeDiag(); });
             actions.appendChild(reBtn);
+            if (TV.ANDROID && global.APLAndroid && global.APLAndroid.exportVodLog) {
+                var expBtn = el("div", "wdiag__export", "Export Log");
+                expBtn.setAttribute("role", "button");
+                expBtn.style.cssText = "display:inline-block;padding:14px 30px;border-radius:40px;background:rgba(10,132,255,0.28);color:#fff;font-size:24px;font-weight:600;cursor:pointer;";
+                expBtn.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    try {
+                        var isMob = !!(document.body && document.body.classList.contains("is-mobile"));
+                        var raw = global.APLAndroid.exportVodLog(isMob);
+                        var res = JSON.parse(raw || "{}");
+                        if (res && res.ok) TV.toast("Log saved: " + res.path + " (" + Math.round((res.bytes || 0) / 1024) + " KB)", true);
+                        else TV.toast((res && res.error) || "Could not export log");
+                    } catch (e) { TV.toast("Could not export log"); }
+                });
+                actions.appendChild(expBtn);
+            }
             actions.appendChild(clBtn);
             diag.el.appendChild(top);
             diag.el.appendChild(diag.body);

@@ -447,10 +447,13 @@ final class Scraper {
             }
 
             if (earlyHit) {
+                VodTrace.log("SCRAPE", "done imdb=" + cleanImdb + " bg=" + background + " early=true hits=" + deduped.size() + " out=" + out.length() + " ms=" + (System.currentTimeMillis() - startedAt));
                 // Early background answer: complete for "does it play?", not for Play / Versions, so not cached.
                 return new ScrapeResult(out, false, 0, "");
             }
             ScrapeResult result = progress.result(out);
+            VodTrace.log("SCRAPE", "done imdb=" + cleanImdb + " bg=" + background + " early=false hits=" + deduped.size() + " out=" + out.length()
+                    + " incomplete=" + result.incomplete + (result.holdHost.isEmpty() ? "" : " hold=" + result.holdHost) + " ms=" + (System.currentTimeMillis() - startedAt));
             if (out.length() > 0 || !result.incomplete) {
                 SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
             }
@@ -866,8 +869,15 @@ final class Scraper {
 
     private static boolean acceptResponse(String url, HttpURLConnection conn, ScrapeProgress progress) throws IOException {
         int code = conn.getResponseCode();
-        if (code == 429 || code == 503) progress.fail(noteHostCooldown(url, code, conn.getHeaderField("Retry-After")), hostOf(url));
-        else if (code == 401 || code == 403 || code == 408 || code >= 500) progress.fail(0);
+        if (code == 429 || code == 503) {
+            String ra = conn.getHeaderField("Retry-After");
+            long until = noteHostCooldown(url, code, ra);
+            VodTrace.log("SCRAPE_HTTP", "host=" + hostOf(url) + " code=" + code + " retryAfter=" + (ra == null ? "" : ra) + " holdSec=" + Math.max(0, (until - System.currentTimeMillis()) / 1000));
+            progress.fail(until, hostOf(url));
+        } else if (code == 401 || code == 403 || code == 408 || code >= 500) {
+            VodTrace.log("SCRAPE_HTTP", "host=" + hostOf(url) + " code=" + code);
+            progress.fail(0);
+        }
         return code >= 200 && code < 300;
     }
 

@@ -588,6 +588,7 @@
         clearTimeout(hasGapTimer); hasGapTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
         TV.save("stremioHas", has);
+        if (TV.vodTrace) TV.vodTrace("CLEAR_HAS", "cache wiped by clearHas");
         clearListeners.forEach(function (fn) { try { fn(); } catch (e) {} });
         var home = TV.views && TV.views.home;
         if (home && home.changed) home.changed();
@@ -875,10 +876,36 @@
     }
     var hasPlayTimer = null, nextMobileJobAt = 0, interactiveStreams = 0, failedDebrid = {}, failedHashes = {};
     var FAILED_DEBRID_TTL = 10 * 60 * 1000;
+    var lastPumpSkip = "", lastPumpSkipAt = 0;
+    function traceSkip(reason, extra) {
+        if (!TV.vodTrace) return;
+        var now = Date.now();
+        if (reason !== lastPumpSkip || now - lastPumpSkipAt > 15000) {
+            lastPumpSkip = reason; lastPumpSkipAt = now;
+            TV.vodTrace("PUMP_WAIT", "reason=" + reason + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + retryQueue.length + " run=" + hasRunning + "/" + deepRunning + (extra ? " " + extra : ""));
+        }
+    }
+    if (typeof document !== "undefined" && document.addEventListener) {
+        document.addEventListener("visibilitychange", function () {
+            if (TV.vodTrace) TV.vodTrace("VIS", "hidden=" + !!document.hidden + " q=" + hasQueue.length + "/" + deepQueue.length + " run=" + hasRunning + "/" + deepRunning);
+        });
+    }
+    if (typeof setInterval === "function") setInterval(function () {
+        if (!TV.vodTrace || !account()) return;
+        var st = hasStats();
+        if (!st.queue && !st.running && !st.failed && !st.nativeHoldMs) return;
+        var holds = (TV.vodBudget && TV.vodBudget.activeHolds ? TV.vodBudget.activeHolds() : []).map(function (h) { return h.host + ":" + Math.round(h.ms / 1000) + "s"; });
+        if (st.nativeHoldMs > 0) holds.push((st.nativeHoldHost || "native") + ":" + Math.round(st.nativeHoldMs / 1000) + "s");
+        TV.vodTrace("HEARTBEAT", "hidden=" + (typeof document !== "undefined" && !!document.hidden) + " wifi=" + (TV.isWifi ? !!TV.isWifi() : true) +
+            " run=" + hasRunning + "/" + deepRunning + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + retryQueue.length +
+            " yes=" + st.yes + " no=" + st.no + " noImdb=" + st.noImdb + " fail=" + st.failed + " to=" + st.timeouts +
+            (holds.length ? " holds=" + holds.join(",") : ""));
+    }, 30000);
     function pumpHas() {
         if (hasGapTimer) return;
         // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
         if (TV.isWifi && !TV.isWifi()) {
+            traceSkip("noWifi");
             if (!hasPlayTimer) {
                 hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 15000);
             }
@@ -891,6 +918,7 @@
             || interactiveStreams > 0
             || pState === "OPENING" || pState === "BUFFERING";
         if (busy) {
+            traceSkip("busy", "pState=" + pState + " detail=" + !!(TV.detail && TV.detail.isOpen && TV.detail.isOpen()) + " iSt=" + interactiveStreams);
             if (!hasPlayTimer) {
                 hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 3000);
             }
@@ -947,18 +975,22 @@
         var limitMob = isMob && !fastFill;
         var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (limitMob ? Math.max(TV.vodBudget.delay(pickHostUrl, false), nextMobileJobAt - Date.now()) : 0);
         if (delay) {
+            traceSkip("delay", "ms=" + delay + " pick=" + pickIdx + " host=" + pickHostUrl + " limitMob=" + limitMob);
             hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
             return;
         }
         var j = queue.splice(pickIdx, 1)[0];
-        var myGen = hasGen;
+        var myGen = hasGen, jobT0 = Date.now();
+        lastPumpSkip = "";
+        if (TV.vodTrace) TV.vodTrace("JOB_START", "k=" + j.k + " pass=" + (useDeep ? "deep" : "fast") + " imdb=" + (j.imdb || "") + " q=" + hasQueue.length + "/" + deepQueue.length + " maxRun=" + maxRun + " fastFill=" + fastFill);
         // Pace steady-state mobile maintenance without throttling initial Wi-Fi catalog fill.
         if (limitMob) nextMobileJobAt = Date.now() + 750;
         if (useDeep) deepRunning++; else hasRunning++;
-        (function (j, g, deep) {
+        (function (j, g, deep, t0) {
             boundedCheck(j, limitMob, false).then(function (res) {
                 if (deep) deepRunning--; else hasRunning--;
                 if (g !== hasGen) return;
+                if (TV.vodTrace) TV.vodTrace("JOB_DONE", "k=" + j.k + " pass=" + (deep ? "deep" : "fast") + " v=" + !!(res && res.v) + " fail=" + !!(res && res.failed) + " rl=" + !!(res && res.rateLimited) + " to=" + !!(res && res.timedOut) + " needDeep=" + !!(res && res.needDeep) + " ms=" + (Date.now() - t0) + " q=" + hasQueue.length + "/" + deepQueue.length);
                 if (res && res.needDeep) {
                     // fast pass missed: the title waits (callbacks kept, nothing cached) for the deep pass, IMDb id already found
                     deepQueue.push({ k: j.k, type: j.type, id: j.id, imdb: res.imdb || j.imdb || "", tries: j.tries || 0, pass: "deep",
@@ -979,7 +1011,7 @@
                     scheduleRetries();
                 }
             });
-        })(j, myGen, useDeep);
+        })(j, myGen, useDeep, jobT0);
         if ((hasQueue.length && hasRunning < maxRun) || (!hasQueue.length && deepQueue.length && !deepRunning)) {
             if (!hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
         }
