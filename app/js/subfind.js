@@ -52,14 +52,14 @@
         return String(base).replace(/\/+$/, "/") + type + "/" + id + (extra ? "/" + extra : "") + ".json";
     }
     function osUrl(imdb, ep, h) { return stremioUrl(OS, imdb, ep, h, ""); }
-    function subdlUrl(key, imdb, ep, langs) {
-        if (!key || !imdb) return "";
+    function subdlUrl(key, imdb, ep, langs, tmdb) {
+        if (!key || !(imdb || tmdb)) return "";
         var codes = [];
         (langs || []).forEach(function (l) {
             var c = l === "pb" ? "BR_PT" : String(l || "").toUpperCase();
             if (/^[A-Z_]{2,5}$/.test(c) && c !== "AUTO" && c !== "OFF" && c !== "NONE" && codes.indexOf(c) < 0) codes.push(c);
         });
-        var q = "api_key=" + encodeURIComponent(key) + "&imdb_id=" + encodeURIComponent(imdb) + "&type=" + (ep ? "tv" : "movie") +
+        var q = "api_key=" + encodeURIComponent(key) + (imdb ? "&imdb_id=" + encodeURIComponent(imdb) : "&tmdb_id=" + encodeURIComponent(tmdb)) + "&type=" + (ep ? "tv" : "movie") +
                 (ep ? "&season_number=" + (+ep.season) + "&episode_number=" + (+ep.episode) : "") +
                 (codes.length ? "&languages=" + codes.join(",") : "") + "&subs_per_page=30&client=other";
         return SUBDL + "?" + q;

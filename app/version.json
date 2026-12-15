@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.204",
+ "version": "1.4.17.205",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Online subtitles like Kodi: exact file-hash match (read natively in 2 small range requests), SubDL and linked Stremio subtitle addons alongside OpenSubtitles, ranked hash > release > downloads; auto-download when the video has none in your language; Replace with Online Subtitles and Try Next Subtitle in the Subtitles menu",
+ "notes": "Replace with Online Subtitles always answers: searching / found / none in your language / why it failed; lookups that never answered no longer leave it stuck; never puts a foreign-language subtitle on by itself; SubDL can search by TMDB id",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -434,6 +434,8 @@ checks.push(
     eq("subfind: OpenSubtitles episode without fingerprint", SF.osUrl("tt2", { season: 1, episode: 3 }, null), "https://opensubtitles-v3.strem.io/subtitles/series/tt2:1:3.json");
     eq("subfind: SubDL episode query", SF.subdlUrl("K", "tt2", { season: 1, episode: 3 }, ["en", "pb", "auto"]),
        "https://api.subdl.com/api/v1/subtitles?api_key=K&imdb_id=tt2&type=tv&season_number=1&episode_number=3&languages=EN,BR_PT&subs_per_page=30&client=other");
+    eq("subfind: SubDL by TMDB id when there is no IMDb id", SF.subdlUrl("K", "", null, ["en"], "1234567"),
+       "https://api.subdl.com/api/v1/subtitles?api_key=K&tmdb_id=1234567&type=movie&languages=EN&subs_per_page=30&client=other");
     eq("subfind: no SubDL without a key", SF.subdlUrl("", "tt2", null, ["en"]), "");
     eq("subfind: linked subtitle addons (not OpenSubtitles v3 again)", SF.addonBases({ addons: [
         { url: "https://opensubtitles-v3.strem.io", m: { name: "OpenSubtitles v3", resources: ["subtitles"], types: ["movie", "series"] } },
