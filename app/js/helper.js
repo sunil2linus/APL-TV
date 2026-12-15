@@ -192,6 +192,25 @@
                 return json(r).ratings || {};
             });
         },
+        /* Aura TV: OpenSubtitles' fingerprint of a video from two 64 KB Range reads ({ hash, size, ms }), and a
+           subtitle file as text (a .zip or .gz opened, the episode's .srt of a season pack). An APK from before
+           1.4.17.204 doesn't have them (e.old). */
+        subsHash: function (url, ua) {
+            return call("/subs/hash?u=" + encodeURIComponent(url) + (ua ? "&ua=" + encodeURIComponent(ua) : ""), { timeout: 20000 }).then(function (r) {
+                if (r.status === 404 && /"not found"/.test(r.text || "")) { var n = new Error("helper too old"); n.old = true; throw n; }
+                if (r.status !== 200) throw new Error("hash: " + ((function () { try { return JSON.parse(r.text).error; } catch (e) { return ""; } })() || "HTTP " + r.status));
+                var j = json(r);
+                if (!j.hash || !(+j.size > 0)) throw new Error("hash: no answer");
+                return j;
+            });
+        },
+        subsGet: function (url, ep) {
+            return call("/subs/get?u=" + encodeURIComponent(url) + (ep ? "&ep=" + encodeURIComponent(ep) : ""), { timeout: 30000 }).then(function (r) {
+                if (r.status === 404 && /"not found"/.test(r.text || "")) { var n = new Error("helper too old"); n.old = true; throw n; }
+                if (r.status !== 200) throw new Error("subtitle: HTTP " + r.status);
+                return r.text || "";
+            });
+        },
         session: function () { return call("/session", { method: "POST", body: "{}", timeout: 5000 }).then(json); },
         /* Stremio's torrent engine started by the service (Samsung): { ok, base } (an older service: not known) */
         stremioEngine: function () {

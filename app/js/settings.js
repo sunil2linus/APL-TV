@@ -339,6 +339,18 @@
                     });
                 } });
         }
+        // Aura TV: SubDL, a second online subtitle provider next to OpenSubtitles (js/subfind.js); free key at subdl.com
+        var subdlKey = TV.load("subdlKey", "");
+        rows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
+            desc: "Online subtitles from SubDL as well as OpenSubtitles, ranked together (made for this file first, then release match). Get a free key at subdl.com › Panel › API.",
+            run: function (row) {
+                edit(row, { value: subdlKey, onCancel: function () { redraw(); }, onDone: function (v) {
+                    v = String(v || "").replace(/\s+/g, "");
+                    TV.save("subdlKey", v);
+                    TV.toast(v ? "SubDL key saved" : "SubDL key removed");
+                    redraw();
+                } });
+            } });
         rows.push({ section: T("Voice") });
         var code = TV.voice ? TV.voice.relayCode() : "";
         rows.push({ label: T("Alexa Skill"), value: code ? T("On") : T("Off"), acc: "chevron",

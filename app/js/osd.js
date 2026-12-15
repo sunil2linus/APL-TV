@@ -217,6 +217,11 @@
         }
         if (audio.length) setTimeout(function () { offerVersion(audio); }, 1500);
         if (ext) return;                                   // OpenSubtitles chosen by you stays
+        if (mode === "vod" && vod && TV.subfind && TV.subfind.chosen(vod.item, vod.ep) && TV.pref("subLang") !== "off") {
+            TV.player.subtitlesOff(true); subsOn = false;      // an online subtitle you chose for this title, this session
+            findOS(false, true);
+            return;
+        }
         var sw = [TV.pref("subLang"), TV.pref("subLang2")], picked = null, heard = chosenAudio ? norm(chosenAudio.lang) : "";
         /* Forced subtitles (#45): only the lines in another language and the signs. A language asked for gets its full
            subtitles first; with none asked for, the forced ones in the language you hear (or yours) come on by themselves. */
@@ -412,48 +417,111 @@
         return score;
     }
 
-    function findOS(autoPick) {
+    /* ---------- online subtitles from several providers (js/subfind.js), Kodi a4kSubtitles style ---------- */
+    /* The file's fingerprint read by the Android helper (native, two 64 KB Range reads: no CORS, no second
+       playback connection held open): for debrid / Stremio links and the sources canReadFile() allows. Never for a
+       stream through Stremio's local torrent engine (its last piece would be downloaded first) nor HLS. */
+    var helperSubsOld = false;
+    function canHashNative() {
+        var it = vod && vod.item, url = vod && vod.url;
+        if (!TV.ANDROID || !TV.helper || !TV.helper.subsHash || helperSubsOld) return false;
+        if (!it || !url || !/^https?:/i.test(url) || /\.m3u8|\/hls\/|^https?:\/\/(127\.0\.0\.1|localhost)[:\/]/i.test(url)) return false;
+        var s = D.sourceOf ? D.sourceOf(it) : null;
+        if (s && s.type === "stremio") return true;
+        return canReadFile();
+    }
+    function hashOf(my) {
+        if (canHashNative()) {
+            return TV.helper.subsHash(my.url, TV.uaFor(my.url)).then(function (h) {
+                TV.log("subtitles: fingerprint " + h.hash + " (" + h.size + " bytes, " + h.ms + " ms, native)");
+                return h;
+            }, function (e) {
+                if (e.old) helperSubsOld = true;
+                if (!canReadFile()) throw e;
+                return fileHash(my.url);
+            });
+        }
+        if (canReadFile()) return fileHash(my.url);
+        return Promise.reject(new Error("not read for this source"));
+    }
+    function subOrder() { return [wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")), TV.pref("subLang2"), TV.lang, "en"]; }
+    function settle(p) { return p.then(function (v) { return v; }, function (e) { return { err: e }; }); }
+    /* autoPick: put the best one on by itself when nothing is on (a video without subtitles in your language);
+       replace: put the best one on even over the video's own subtitles (Replace with Online Subtitles) */
+    function findOS(autoPick, replace) {
         if (!vod || os.state === "loading") return;
         os = { state: "loading", list: [], tried: {} };
         refreshPop();
-        var my = vod;
-        var hint = streamReleaseHint(my);
+        var my = vod, SF = TV.subfind;
+        var hint = streamReleaseHint(my), ep = my.ep || null;
         osTarget().then(function (url) {
-            if (!url) throw new Error("no IMDb id");
+            var imdb = url && (String(url).match(/\/(tt\d+)/) || [])[1];
+            if (!imdb) throw new Error("no IMDb id");
+            var order = subOrder(), langs = order.filter(function (l, i) { return l && l !== "off" && l !== "auto" && order.indexOf(l) === i; });
             var ask = function (u) { return TV.fetchJSON(u, { timeout: 15000 }); };
-            if (!canReadFile()) return ask(url);
-            return fileHash(my.url).then(function (h) {
-                TV.log("opensubtitles: this file's fingerprint " + h.hash + " (" + h.size + " bytes)");
-                return ask(url.replace(/\.json$/, "/videoHash=" + h.hash + "&videoSize=" + h.size + ".json"));
-            }, function (e) { TV.log("opensubtitles: no fingerprint (" + e.message + ")"); return ask(url); });
-        }).then(function (j) {
-            if (vod !== my) return;
-            var order = [wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")), TV.pref("subLang2"), TV.lang, "en"];
-            var list = (j && j.subtitles || []).map(function (s, i) {
-                var l = norm(s.lang), rank = order.indexOf(l);
-                var rawRel = String(s.movieReleaseName || s.subtitleFileName || "").replace(/\.(srt|sub|ass)$/i, "").trim();
-                var rel = rawRel.replace(/[._]+/g, " ").trim();
-                var rScore = releaseMatchScore(rawRel, hint);
-                return { id: s.id, url: s.url, lang: l, name: LANG_NAMES[l] || String(s.lang).toUpperCase(), release: rel.length > 52 ? rel.slice(0, 50) + "…" : rel, rank: rank < 0 ? 9 : rank, i: i,
-                         exact: s.m === "h", relScore: rScore, fps: +s.fpsMilli > 0 ? +s.fpsMilli / 1000 : 0 };
-            }).filter(function (s) { return s.url; }).sort(function (a, b) {
-                return a.rank - b.rank || (b.exact ? 1 : 0) - (a.exact ? 1 : 0) || (b.relScore || 0) - (a.relScore || 0) || a.i - b.i;
+            var acct = TV.stremio && TV.stremio.account ? TV.stremio.account() : null;
+            var addons = SF.addonBases(acct, ep ? "series" : "movie", ep ? imdb + ":" + ep.season + ":" + ep.episode : imdb);
+            var subdlKey = TV.load("subdlKey", "");
+            var fname = (function () { try { return decodeURIComponent(String(my.url || "").split("?")[0].split("/").pop() || ""); } catch (e) { return ""; } })();
+            if (!/\.(mkv|mp4|avi|m4v|mov|ts|webm)$/i.test(fname)) fname = "";
+            // the fingerprint first (a few hundred ms), then every provider together
+            var gotHash = settle(hashOf(my).then(null, function (e) { TV.log("subtitles: no fingerprint (" + e.message + ")"); return null; }));
+            return gotHash.then(function (h) {
+                if (h && h.err) h = null;
+                var canZip = !!(TV.ANDROID && TV.helper && TV.helper.subsGet && !helperSubsOld);   // known after the helper answered the fingerprint
+                var jobs = [settle(ask(SF.osUrl(imdb, ep, h)).then(function (j) { return SF.fromStremio(j, "opensubtitles", "OpenSubtitles", norm); }))];
+                if (subdlKey && canZip) jobs.push(settle(ask(SF.subdlUrl(subdlKey, imdb, ep, langs)).then(function (j) { return SF.fromSubdl(j, norm); })));
+                addons.forEach(function (a) {
+                    jobs.push(settle(ask(SF.stremioUrl(a.url, imdb, ep, h, fname)).then(function (j) { return SF.fromStremio(j, "addon", a.name, norm); })));
+                });
+                return Promise.all(jobs).then(function (res) {
+                    var all = [], errs = 0;
+                    res.forEach(function (r) { if (r && r.err) { errs++; TV.log("subtitles: a provider failed (" + r.err.message + ")"); } else all = all.concat(r || []); });
+                    if (!all.length && errs === res.length) throw new Error("every provider failed");
+                    if (!canZip) all = all.filter(function (s) { return !s.zip; });
+                    return SF.rank(all, order, function (rel) { return releaseMatchScore(rel, hint); });
+                });
             });
-            if (list.some(function (s) { return s.exact; })) TV.log("opensubtitles: " + list.filter(function (s) { return s.exact; }).length + " made for this file");
+        }).then(function (ranked) {
+            if (vod !== my) return;
+            var list = ranked.map(function (s) {
+                var rel = String(s.release || "").replace(/[._]+/g, " ").trim();
+                s.name = LANG_NAMES[s.lang] || String(s.lang || "?").toUpperCase();
+                s.rawRelease = s.release;
+                s.release = rel.length > 52 ? rel.slice(0, 50) + "…" : rel;
+                return s;
+            });
+            var exact = list.filter(function (s) { return s.exact; }).length;
+            TV.log("subtitles: " + list.length + " found online" + (exact ? ", " + exact + " made for this file" : "") +
+                   " (" + ["opensubtitles", "subdl", "addon"].map(function (p) { return p + " " + list.filter(function (s) { return s.provider === p; }).length; }).join(", ") + ")");
             os = { state: list.length ? "ready" : "none", list: list, tried: {} };
-            TV.log("opensubtitles: " + list.length + " found");
             refreshPop();
-            if (autoPick && !ext && !subsOn && list.length) {
+            if (!list.length) { if (replace) TV.toast(T("None found for this video")); return; }
+            if ((autoPick && !ext && !subsOn) || replace) {
                 var want = wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")) || "en";
-                var hit = list.filter(function (s) { return s.lang === want || s.lang === "en"; })[0];
-                if (hit) useOS(hit);
+                var hit = TV.subfind.recall(my.item, my.ep, list) || TV.subfind.best(list, want) || (replace ? list[0] : null);
+                if (hit) useOS(hit, !replace);
             }
         }).catch(function (e) {
             if (vod !== my) return;
-            TV.log("opensubtitles: " + e.message);
+            TV.log("subtitles online: " + e.message);
             os = { state: "error", list: [], tried: {} };
             refreshPop();
+            if (replace) TV.toast(T("Not available right now. Try again"));
         });
+    }
+    /* Replace with Online Subtitles: the best online one over the video's own (wrong, foreign or broken) */
+    function replaceWithOnline() {
+        if (os.state === "ready" && os.list.length) {
+            var want = wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")) || "en";
+            var cur = ext && ext.id;
+            var hit = os.list.filter(function (o) { return o.id !== cur && o.lang === want && !(os.tried && os.tried[o.id]); })[0] || TV.subfind.best(os.list, want) || os.list[0];
+            useOS(hit);
+            return;
+        }
+        if (os.state === "loading") return;
+        TV.toast("Searching online subtitles…");
+        findOS(false, true);
     }
     function parseSubs(txt) {
         var cues = [], blocks = String(txt || "").replace(/\r/g, "").replace(/^﻿/, "").split(/\n\s*\n/);
@@ -468,23 +536,36 @@
         });
         return cues.sort(function (a, b) { return a.s - b.s; });
     }
-    function useOS(o) {
+    /* A subtitle file as text: through the Android helper when it is zipped (SubDL) or from another provider than
+       OpenSubtitles (the helper opens .zip/.gz and reads Windows-1252 files), else directly */
+    function subText(o) {
+        var ep = vod && vod.ep ? "S" + ("0" + vod.ep.season).slice(-2) + "E" + ("0" + vod.ep.episode).slice(-2) : "";
+        var viaHelper = TV.ANDROID && TV.helper && TV.helper.subsGet && !helperSubsOld && (o.zip || o.provider !== "opensubtitles");
+        if (!viaHelper) return TV.fetchText(o.url, { timeout: 20000 });
+        return TV.helper.subsGet(o.url, ep).catch(function (e) {
+            if (e.old) helperSubsOld = true;
+            if (o.zip) throw e;
+            return TV.fetchText(o.url, { timeout: 20000 });
+        });
+    }
+    function useOS(o, auto) {
         os.loadingId = o.id; refreshPop();
         var my = vod;
-        TV.fetchText(o.url, { timeout: 20000 }).then(function (txt) {
+        subText(o).then(function (txt) {
             if (vod !== my) return;
             var cues = parseSubs(txt);
             os.loadingId = null;
-            if (!cues.length) { TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
+            if (!cues.length) { if (os && os.tried) os.tried[o.id] = 1; TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
             TV.player.subtitlesOff(true); subsOn = false;
             var k = o.exact ? 1 : speedOf(o, cues);
             if (k !== 1) cues.forEach(function (c) { c.s = Math.round(c.s * k); c.e = Math.round(c.e * k); });
             ext = { id: o.id, lang: o.lang, cues: cues, name: o.name, at: 0 };
             if (os && os.tried) os.tried[o.id] = 1;
+            if (!auto && TV.subfind) TV.subfind.remember(my.item, my.ep, o);   // chosen for this title / episode, this session
             startExt();
-            TV.toast(T("Subtitles: {name}", { name: o.name + " · OpenSubtitles" }) + (o.exact ? " · " + T("made for this file") : o.relScore >= 25 ? " · Release match" : k !== 1 ? " · " + T("set to this video's speed") : ""));
+            TV.toast(T("Subtitles: {name}", { name: o.name + " · " + (o.label || "OpenSubtitles") }) + (o.exact ? " · " + T("made for this file") : o.relScore >= 25 ? " · Release match" : k !== 1 ? " · " + T("set to this video's speed") : ""));
             closePop();
-        }).catch(function (e) { os.loadingId = null; TV.log("opensubtitles download: " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
+        }).catch(function (e) { os.loadingId = null; if (os && os.tried) os.tried[o.id] = 1; TV.log("subtitle download (" + (o.label || o.provider) + "): " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
     }
     /* Subtitles timed on a copy at another speed drift a little more each minute: a European copy runs at 25 images
        a second, 4 % faster than the film's 23.976 or 24. OpenSubtitles says the speed each one was timed for and the
@@ -712,22 +793,27 @@
             } });
         });
         if (mode === "vod") {
-            items.push({ head: "OpenSubtitles" });
-            if (os.state === "idle") items.push({ label: T("Find Subtitles"), icon: "search", keep: true, run: findOS });
+            items.push({ head: "Online Subtitles" });
+            if (os.state === "idle") items.push({ label: T("Find Subtitles"), icon: "search", keep: true, run: function () { findOS(false); } });
             else if (os.state === "loading") items.push({ label: T("Searching…"), keep: true, run: function () {} });
             else if (os.state === "none") items.push({ label: T("None found for this video"), keep: true, run: function () {} });
-            else if (os.state === "error") items.push({ label: T("Not available right now. Try again"), keep: true, run: findOS });
+            else if (os.state === "error") items.push({ label: T("Not available right now. Try again"), keep: true, run: function () { findOS(false); } });
             else {
                 // your languages first (8 at most); the others behind "Other Languages"
                 var mine = os.list.filter(function (o) { return o.rank < 9; }), others = os.list.length - Math.min(mine.length, 8);
                 (os.expanded ? os.list.slice(0, 80) : mine.slice(0, 8)).forEach(function (o) {
                     var badge = o.exact ? T("Made for this file") : (o.relScore >= 25 ? "Release match" : "");
-                    var subTxt = os.loadingId === o.id ? T("Downloading…") : badge ? (badge + (o.release ? " · " + o.release : "")) : o.release;
+                    var subTxt = os.loadingId === o.id ? T("Downloading…") : [o.label && o.provider !== "opensubtitles" ? o.label : "", badge, o.release].filter(Boolean).join(" · ");
                     items.push({ label: o.name, sub: subTxt, check: ext && ext.id === o.id, keep: true, run: function () { useOS(o); } });
                 });
                 if (!os.expanded && others > 0) items.push({ label: T("Other Languages ({n})", { n: others }), keep: true, run: function () { os.expanded = true; } });
             }
         }
+        if (mode === "vod" && os.state !== "loading" && (subsOn || ext || os.state === "ready")) {
+            // the video's own subtitles wrong, foreign or broken: one press puts the best online match on
+            items.push({ label: "Replace with Online Subtitles", sub: ext ? "Next best match online" : "Best match for this file online", icon: "search", keep: true, run: replaceWithOnline });
+        }
+        if (ext && os.list && os.list.some(function (o) { return !(os.tried && os.tried[o.id]); })) items.push({ label: "Try Next Subtitle", sub: "The next best online match", keep: true, run: tryNextOS });
         items.push({ head: T("Settings") });
         items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
         if (ext && ext.cues.length && global.APLAndroid && global.APLAndroid.audioVad) {

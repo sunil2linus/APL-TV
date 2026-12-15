@@ -385,6 +385,83 @@ checks.push(
     eq("profiles: picks of default restored", Object.keys(P2.load("stremioPicks", {})), ["t:x"]);
 })();
 
+// Online subtitles (js/subfind.js): Exact hash match > release match > downloads, your languages first, one copy per subtitle
+(function () {
+    var box = { window: { TV: { log: function () {} } }, console: console };
+    box.window.window = box.window;
+    vm.createContext(box);
+    vm.runInContext(fs.readFileSync(path.join(root, "subfind.js"), "utf8"), box, { filename: "subfind.js" });
+    var SF = box.window.TV.subfind, order = ["en", "off", "en", "en"];
+    function norm(c) { c = String(c || "").toLowerCase(); return { eng: "en", en: "en", fre: "fr", fr: "fr", ind: "id", id: "id" }[c] || c; }
+    var hint = "Movie.2024.1080p.NF.WEB-DL.DDP5.1.x264-FLUX";
+    function rel(r) { return /flux/i.test(r) ? 40 : /web-dl/i.test(r) ? 30 : 0; }   // stands in for osd.js releaseMatchScore
+    var os = SF.fromStremio({ subtitles: [
+        { id: "1", url: "https://os/1.srt", lang: "eng", movieReleaseName: "Movie.2024.1080p.NF.WEB-DL.DDP5.1.x264-FLUX", m: "i" },
+        { id: "2", url: "https://os/2.srt", lang: "eng", movieReleaseName: "Movie.2024.BluRay.x264-OTHER", m: "h" },
+        { id: "3", url: "https://os/3.srt", lang: "fre", movieReleaseName: "Movie.2024.FRENCH-X", m: "h" },
+        { id: "4", url: "https://os/4.srt", lang: "eng", movieReleaseName: "Movie.2024.HDTV-ABC", m: "i", downloads: 900 },
+        { id: "5", url: "https://os/5.srt", lang: "eng", movieReleaseName: "Movie.2024.DVDRip-ZZZ", m: "i", downloads: 50 }
+    ] }, "opensubtitles", "OpenSubtitles", norm);
+    var sd = SF.fromSubdl({ status: true, subtitles: [
+        { release_name: "Movie.2024.1080p.NF.WEB-DL.DDP5.1.x264-FLUX", name: "SUBDL::x", lang: "english", language: "EN", url: "/subtitle/11-22.zip" },
+        { release_name: "Movie.2024.BluRay.x264-OTHER", lang: "english", language: "EN", url: "/subtitle/33-44.zip" },
+        { release_name: "Movie 2024 WEBRip", language: "ID", url: "/subtitle/55-66.zip" }
+    ] }, norm);
+    eq("subfind: SubDL address built", sd[0].url, "https://dl.subdl.com/subtitle/11-22.zip");
+    eq("subfind: SubDL language", [sd[0].lang, sd[2].lang], ["en", "id"]);
+    eq("subfind: SubDL zipped", sd[0].zip, true);
+    var ranked = SF.rank(os.concat(sd), order, rel);
+    eq("subfind: exact hash match first, then release match, then downloads",
+       ranked.map(function (s) { return s.id; }).slice(0, 4), ["opensubtitles:2", "opensubtitles:1", "opensubtitles:4", "opensubtitles:5"]);
+    eq("subfind: hash match beats a better release name", ranked[0].exact && ranked[1].relScore > ranked[0].relScore, true);
+    eq("subfind: downloads break a release tie", ranked[2].downloads > ranked[3].downloads, true);
+    eq("subfind: SubDL copies of the same release dropped", ranked.filter(function (s) { return s.provider === "subdl" && s.lang === "en"; }).length, 0);
+    eq("subfind: other languages last", ranked.slice(-2).map(function (s) { return s.lang; }).sort(), ["fr", "id"]);
+    eq("subfind: one per subtitle", ranked.length, 6);
+    // dedup keeps the exact flag of either copy, and the better copy
+    var d = SF.rank([
+        { id: "a", url: "https://a/1.srt", lang: "en", release: "Show.S01E02.1080p.WEB-DL-GRP", exact: false, downloads: 10, provider: "subdl" },
+        { id: "b", url: "https://b/1.srt", lang: "en", release: "Show.S01E02.1080p.WEB-DL-GRP.srt", exact: true, downloads: 3, provider: "opensubtitles" },
+        { id: "c", url: "https://a/1.srt", lang: "en", release: "other name", exact: false, provider: "addon" }
+    ], order, null);
+    eq("subfind: dedup by release name and address", d.map(function (s) { return s.id; }), ["b"]);
+    eq("subfind: dedup keeps exact and best downloads", [d[0].exact, d[0].downloads], [true, 10]);
+    eq("subfind: best in the language wanted", SF.best(ranked, "fr").id, "opensubtitles:3");
+    eq("subfind: best falls back to English", SF.best(ranked, "ko").id, "opensubtitles:2");
+    // addresses
+    eq("subfind: OpenSubtitles with fingerprint", SF.osUrl("tt1", null, { hash: "8e245d9679d31e12", size: 12909756 }),
+       "https://opensubtitles-v3.strem.io/subtitles/movie/tt1/videoHash=8e245d9679d31e12&videoSize=12909756.json");
+    eq("subfind: OpenSubtitles episode without fingerprint", SF.osUrl("tt2", { season: 1, episode: 3 }, null), "https://opensubtitles-v3.strem.io/subtitles/series/tt2:1:3.json");
+    eq("subfind: SubDL episode query", SF.subdlUrl("K", "tt2", { season: 1, episode: 3 }, ["en", "pb", "auto"]),
+       "https://api.subdl.com/api/v1/subtitles?api_key=K&imdb_id=tt2&type=tv&season_number=1&episode_number=3&languages=EN,BR_PT&subs_per_page=30&client=other");
+    eq("subfind: no SubDL without a key", SF.subdlUrl("", "tt2", null, ["en"]), "");
+    eq("subfind: linked subtitle addons (not OpenSubtitles v3 again)", SF.addonBases({ addons: [
+        { url: "https://opensubtitles-v3.strem.io", m: { name: "OpenSubtitles v3", resources: ["subtitles"], types: ["movie", "series"] } },
+        { url: "https://subsource.example", m: { name: "SubSource", resources: [{ name: "subtitles", types: ["movie"] }] } },
+        { url: "https://torrentio.example", m: { name: "Torrentio", resources: ["stream"] } }
+    ] }, "movie", "tt1").map(function (a) { return a.url; }), ["https://subsource.example/subtitles/"]);
+    // chosen this session, per title / episode
+    var item = { sid: "tt9" }, ep = { season: 1, episode: 2 };
+    SF.remember(item, ep, ranked[3]);
+    eq("subfind: chosen subtitle recalled for that episode", SF.recall(item, ep, ranked).id, ranked[3].id);
+    eq("subfind: not for another episode", SF.recall(item, { season: 1, episode: 3 }, ranked), null);
+    eq("subfind: chosen()", [SF.chosen(item, ep), SF.chosen(item, null)], [true, false]);
+})();
+// OpenSubtitles' fingerprint (osd.js osSum, 16-bit parts for TVs without BigInt) equals the 64-bit sum (Helper.java)
+(function () {
+    var src = fs.readFileSync(path.join(root, "osd.js"), "utf8");
+    var m = src.match(/function osSum\(size, head, tail\) \{[\s\S]*?\n    \}\n/);
+    eq("osSum found in osd.js", !!m, true);
+    if (!m) return;
+    var osSum = vm.runInNewContext("(" + m[0].replace(/^function osSum/, "function") + ")", { DataView: DataView });
+    var head = new ArrayBuffer(65536), tail = new ArrayBuffer(65536), hv = new Uint8Array(head), tv = new Uint8Array(tail);
+    for (var i = 0; i < 65536; i++) { hv[i] = (i * 31 + 7) & 255; tv[i] = (i * 17 + (i >> 8) * 13 + 3) & 255; }
+    var size = 3456789012;
+    var big = BigInt(size), mask = (BigInt(1) << BigInt(64)) - BigInt(1), dh = new DataView(head), dt = new DataView(tail);
+    for (var k = 0; k < 65536; k += 8) { big = (big + dh.getBigUint64(k, true) + dt.getBigUint64(k, true)) & mask; }
+    eq("osSum matches the 64-bit sum", osSum(size, head, tail), ("0000000000000000" + big.toString(16)).slice(-16));
+})();
+
 // the tab files: no comment swallowing code (a "// ..." after code that hides a call, as in stremio.js languagesOf)
 ["stremio.js", "world.js", "telugu.js"].forEach(function (f) {
     fs.readFileSync(path.join(root, f), "utf8").split("\n").forEach(function (line, i) {

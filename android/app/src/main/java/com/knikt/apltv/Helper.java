@@ -585,7 +585,131 @@ final class Helper {
             json(out, r, 200, sb.toString());
             return;
         }
+        /* Online subtitles (Aura TV 1.4.17.204). /subs/hash: OpenSubtitles' fingerprint of a video, read from two
+           64 KB pieces (its start and its end, HTTP Range) instead of the file; /subs/get: a subtitle file as text,
+           opened when a provider sends it zipped (SubDL) or gzipped (OpenSubtitles). */
+        if (p.equals("/subs/hash")) {
+            String u = r.q.get("u");
+            if (u == null || !u.matches("(?i)^https?://.*")) { json(out, r, 400, err("bad url")); return; }
+            long t0 = System.currentTimeMillis();
+            try {
+                String[] hs = osHash(u, r.q.get("ua"));
+                json(out, r, 200, "{\"hash\":" + JSONObject.quote(hs[0]) + ",\"size\":" + hs[1] + ",\"ms\":" + (System.currentTimeMillis() - t0) + "}");
+            } catch (Exception e) { log("subtitle fingerprint " + redact(u) + ": " + e.getMessage()); json(out, r, 502, err(e.getMessage())); }
+            return;
+        }
+        if (p.equals("/subs/get")) {
+            String u = r.q.get("u");
+            if (u == null || !u.matches("(?i)^https?://.*")) { json(out, r, 400, err("bad url")); return; }
+            try {
+                String txt = subText(u, r.q.get("ep"));
+                send(out, r, 200, "text/plain; charset=utf-8", txt.getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) { log("subtitle download " + redact(u) + ": " + e.getMessage()); json(out, r, 502, err(e.getMessage())); }
+            return;
+        }
         json(out, r, 404, err("not found"));
+    }
+
+    /* ---------- online subtitles ---------- */
+    private static final int OS_CHUNK = 65536;
+    /* One piece of a file by HTTP Range, redirects followed; the rest of the answer is never read (a server that
+       ignores Range and sends the whole movie is cut after the first 64 KB). out[0]: the file's total size. */
+    private static byte[] rangeRead(String target, long from, long to, String ua, long[] out, int hops) throws IOException {
+        URL url = new URL(target);
+        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        try {
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", ua != null && !ua.isEmpty() ? ua : UA);
+            c.setRequestProperty("Accept-Encoding", "identity");
+            c.setRequestProperty("Range", "bytes=" + from + "-" + to);
+            int st = c.getResponseCode();
+            if (st >= 300 && st < 400 && c.getHeaderField("Location") != null && hops < 6) {
+                String next = new URL(url, c.getHeaderField("Location")).toString();
+                c.disconnect();
+                return rangeRead(next, from, to, ua, out, hops + 1);
+            }
+            long total = -1;
+            String cr = c.getHeaderField("Content-Range");
+            if (st == 206 && cr != null && cr.indexOf('/') >= 0) {
+                try { total = Long.parseLong(cr.substring(cr.indexOf('/') + 1).trim()); } catch (Exception ignored) {}
+            } else if (st == 200 && from == 0) {
+                total = c.getContentLengthLong();             // no Range on this server: its size, and only the first piece read
+            } else throw new IOException("no range (HTTP " + st + ")");
+            if (out != null) out[0] = total;
+            int want = (int) (to - from + 1);
+            byte[] b = new byte[want];
+            int got = 0, n;
+            InputStream in = c.getInputStream();
+            while (got < want && (n = in.read(b, got, want - got)) > 0) got += n;
+            if (got < want) throw new IOException("short read (" + got + " bytes)");
+            return b;
+        } finally { c.disconnect(); }
+    }
+    /* OpenSubtitles' hash: the file size plus every 8 bytes (little-endian 64-bit) of its first and last 64 KB */
+    static String osHashOf(long size, byte[] head, byte[] tail) {
+        long h = size;
+        for (byte[] b : new byte[][] { head, tail })
+            for (int i = 0; i + 8 <= OS_CHUNK; i += 8) {
+                long v = 0;
+                for (int k = 7; k >= 0; k--) v = (v << 8) | (b[i + k] & 0xffL);
+                h += v;
+            }
+        String hex = Long.toHexString(h);
+        while (hex.length() < 16) hex = "0" + hex;
+        return hex;
+    }
+    private static String[] osHash(String u, String ua) throws IOException {
+        long[] total = { -1 };
+        byte[] head = rangeRead(u, 0, OS_CHUNK - 1, ua, total, 0);
+        long size = total[0];
+        if (size < OS_CHUNK * 2L) throw new IOException("no size");
+        byte[] tail = rangeRead(u, size - OS_CHUNK, size - 1, ua, null, 0);
+        return new String[] { osHashOf(size, head, tail), String.valueOf(size) };
+    }
+    /* A subtitle file as text: a .zip gives its .srt (the one of this episode when ep is "S01E02", else the largest),
+       gzip is opened by get(); UTF-8 when it reads as UTF-8, else Windows-1252 (most older .srt files) */
+    private String subText(String u, String ep) throws IOException {
+        byte[] raw;
+        try (Got g = get(u, 20000)) {
+            if (g.status >= 400) throw new IOException("HTTP " + g.status);
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            byte[] buf = new byte[65536]; int n;
+            while ((n = g.in.read(buf)) > 0) { b.write(buf, 0, n); if (b.size() > 20000000) throw new IOException("too big"); }
+            raw = b.toByteArray();
+        }
+        if (raw.length > 4 && raw[0] == 'P' && raw[1] == 'K' && raw[2] == 3 && raw[3] == 4) raw = fromZip(raw, ep);
+        if (raw.length >= 3 && (raw[0] & 0xff) == 0xef && (raw[1] & 0xff) == 0xbb && (raw[2] & 0xff) == 0xbf) raw = Arrays.copyOfRange(raw, 3, raw.length);
+        if (raw.length >= 2 && (raw[0] & 0xff) == 0xff && (raw[1] & 0xff) == 0xfe) return new String(raw, 2, raw.length - 2, StandardCharsets.UTF_16LE);
+        if (raw.length >= 2 && (raw[0] & 0xff) == 0xfe && (raw[1] & 0xff) == 0xff) return new String(raw, 2, raw.length - 2, StandardCharsets.UTF_16BE);
+        try {
+            return StandardCharsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(raw)).toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            return new String(raw, java.nio.charset.Charset.forName("windows-1252"));
+        }
+    }
+    static byte[] fromZip(byte[] zip, String ep) throws IOException {
+        String want = ep == null ? "" : ep.toLowerCase(Locale.US);
+        Pattern epRe = want.matches("s\\d+e\\d+") ? Pattern.compile("(?i)s0*" + Integer.parseInt(want.substring(1, want.indexOf('e'))) + "\\W?e0*" + Integer.parseInt(want.substring(want.indexOf('e') + 1)) + "(?!\\d)") : null;
+        byte[] best = null, bestEp = null;
+        boolean bestSrt = false;
+        try (java.util.zip.ZipInputStream z = new java.util.zip.ZipInputStream(new java.io.ByteArrayInputStream(zip))) {
+            java.util.zip.ZipEntry e;
+            while ((e = z.getNextEntry()) != null) {
+                String name = e.getName();
+                if (e.isDirectory() || !name.toLowerCase(Locale.US).matches(".*\\.(srt|vtt|sub|ass|ssa)$") || name.startsWith("__MACOSX")) continue;
+                byte[] b = readAll(z);
+                if (b.length > 8000000) continue;
+                boolean srt = name.toLowerCase(Locale.US).endsWith(".srt");
+                if (epRe != null && epRe.matcher(name).find() && (bestEp == null || srt)) bestEp = b;
+                if (best == null || (srt && !bestSrt) || (srt == bestSrt && b.length > best.length)) { best = b; bestSrt = srt; }
+            }
+        }
+        if (bestEp != null) return bestEp;
+        if (best == null) throw new IOException("no subtitle in the zip");
+        return best;
     }
 
     private static JSONObject parse(byte[] body) { try { return new JSONObject(new String(body, StandardCharsets.UTF_8)); } catch (Exception e) { return null; } }

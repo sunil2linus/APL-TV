@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.203",
+ "version": "1.4.17.204",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Profiles & Kids mode: per-profile Continue Watching, My List, favorites and Home categories; Kids profiles with family/animation filters and an optional parent PIN",
+ "notes": "Online subtitles like Kodi: exact file-hash match (read natively in 2 small range requests), SubDL and linked Stremio subtitle addons alongside OpenSubtitles, ranked hash > release > downloads; auto-download when the video has none in your language; Replace with Online Subtitles and Try Next Subtitle in the Subtitles menu",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -51,6 +51,7 @@
   "js/search.js",
   "js/settings.js",
   "js/multiview.js",
+  "js/subfind.js",
   "js/osd.js",
   "js/voice.js",
   "js/saver.js",
