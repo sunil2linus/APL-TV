@@ -436,7 +436,7 @@
         var gate = nativeChain.then(function () {
             if (job.expired) return false;
             var now = Date.now();
-            var gapMs = (nativePartialCooldownUntil > now || nativeHoldMs() > 0) ? NATIVE_GAP : 1000;
+            var gapMs = (nativePartialCooldownUntil > now || nativeHoldMs() > 0) ? NATIVE_GAP : 2000;
             var wait = Math.max(0, lastNativeAt + gapMs - now, lastSharedAt + SHARED_GAP - now);
             return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
                 if (job.expired) return false;
