@@ -220,8 +220,8 @@ final class Scraper {
                 }
             }
         }
-        long minMs = (code == 503 && (retryAfter == null || retryAfter.trim().isEmpty())) ? 60000L : 900000L;
-        long target = Math.max(now + minMs, until);
+        long minMs = (until > now) ? 30000L : (code == 503 ? 60000L : 180000L);
+        long target = (until > now) ? Math.max(until, now + minMs) : (now + minMs);
         synchronized (HOST_HOLDS) {
             ensureHoldsLoaded();
             Long prev = HOST_HOLDS.get(h);
@@ -299,7 +299,7 @@ final class Scraper {
             List<Callable<List<Hit>>> tasks = new ArrayList<>();
 
             if (validImdb) {
-                tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode, progress));
+                tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode, progress, background));
             }
             if (!primaryQuery.isEmpty()) {
                 tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
@@ -548,9 +548,31 @@ final class Scraper {
         }
     }
 
-    private static List<Hit> scrapeZilean(String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress) {
+    private static final Object ZILEAN_BG_LOCK = new Object();
+    private static long lastZileanBgAt = 0L;
+
+    private static List<Hit> scrapeZilean(String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress, boolean background) {
         List<Hit> hits = new ArrayList<>();
         try {
+            if (background) {
+                // Give Knaben/TPB/YTS/EZTV a head start so early-return hits cancel Zilean before touching ElfHosted,
+                // and pace background Zilean misses to <= 1 req / 6 s to avoid ElfHosted 429 cooldowns.
+                long waitMs;
+                synchronized (ZILEAN_BG_LOCK) {
+                    long now = System.currentTimeMillis();
+                    waitMs = Math.max(1200L, lastZileanBgAt + 6000L - now);
+                }
+                try {
+                    Thread.sleep(waitMs);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return hits;
+                }
+                if (Thread.currentThread().isInterrupted()) return hits;
+                synchronized (ZILEAN_BG_LOCK) {
+                    lastZileanBgAt = System.currentTimeMillis();
+                }
+            }
             StringBuilder url = new StringBuilder("https://zilean.elfhosted.com/dmm/filtered?ImdbId=")
                     .append(urlEncode(imdb));
             if (isSeries && season > 0) {

@@ -1,5 +1,5 @@
 {
- "version": "1.4.17.208",
+ "version": "1.4.17.209",
  "loader": 1,
  "reinstall": "1.0.1",
  "notes": "Faster discovery: Torrentio and other direct addons answer every new title first, AIOStreams and the on-device scrapers only fill in the misses; with the new APK a background scrape stops at the first cached Full HD/4K hit",
