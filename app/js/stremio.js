@@ -131,7 +131,7 @@
         if (job && job.expired) return Promise.reject(new Error("Check expired"));
         if (url && TV.vodBudget && TV.vodBudget.wait(url, playback)) return Promise.reject(new Error("Provider cooling down"));
         if (job && job.limitRequests) {
-            var delay = TV.vodBudget.reserve();
+            var delay = TV.vodBudget.reserve(url, !!job.fast);
             if (delay) {
                 var timer;
                 var wake = new Promise(function (resolve) { timer = setTimeout(resolve, Math.min(delay, 3000)); });
@@ -666,8 +666,8 @@
         });
     }
     var hasTimeouts = 0;
-    function boundedCheck(j, limitRequests) {
-        var cancel, job = { expired: false, limitRequests: limitRequests };
+    function boundedCheck(j, limitRequests, fast) {
+        var cancel, job = { expired: false, limitRequests: limitRequests, fast: !!fast };
         job.stop = new Promise(function (resolve) { cancel = resolve; });
         return new Promise(function (resolve) {
             var timer = setTimeout(function () { fail(true); }, 45000);
@@ -759,17 +759,19 @@
             if (d0 === 0) { pickIdx = qi; minDelay = 0; break; }
             if (d0 < minDelay) minDelay = d0;
         }
-        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? Math.max(TV.vodBudget.delay(), nextMobileJobAt - Date.now()) : 0);
+        var fastFill = Object.keys(has).length < 150 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
+        var firstHostUrl = pickIdx >= 0 && probeA0.length ? probeA0[0].url : "";
+        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? Math.max(TV.vodBudget.delay(firstHostUrl, fastFill), nextMobileJobAt - Date.now()) : 0);
         if (delay) {
             hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
             return;
         }
         var j = hasQueue.splice(pickIdx, 1)[0];
         // Pace title preparation without consuming the outbound request allowance.
-        if (isMob) nextMobileJobAt = Date.now() + 750;
+        if (isMob) nextMobileJobAt = Date.now() + (fastFill ? 350 : 750);
         hasRunning++;
         (function (j) {
-            boundedCheck(j, isMob).then(function (res) {
+            boundedCheck(j, isMob, fastFill).then(function (res) {
                 var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
                 hasRunning--;
                 var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];

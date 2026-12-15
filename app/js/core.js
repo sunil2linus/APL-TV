@@ -342,10 +342,22 @@
         // Store only hostname and expiry. Addon path, query and userinfo can contain secrets.
         var holds = TV.load("vodHostHolds", {}) || {};
         var hard = TV.load("vodRetryAfter", {}) || {};
-        var starts = TV.load("vodProbeStarts", []), credits = 0, validUntil = 0;
-        // Snapshots include unused credits. On a restart charge those at launch, conservatively.
+        var startsByHost = TV.load("vodProbeStartsByHost", null);
         var boot = Date.now();
-        starts = Array.isArray(starts) ? starts.map(function (t) { return Math.min(+t, boot); }) : [];
+        if (!startsByHost || typeof startsByHost !== "object" || Array.isArray(startsByHost)) {
+            var legacy = TV.load("vodProbeStarts", []);
+            startsByHost = {};
+            if (Array.isArray(legacy) && legacy.length) {
+                startsByHost._global = legacy.map(function (t) { return Math.min(+t, boot); });
+            }
+        } else {
+            Object.keys(startsByHost).forEach(function (k) {
+                var arr = startsByHost[k];
+                startsByHost[k] = Array.isArray(arr) ? arr.map(function (t) { return Math.min(+t, boot); }).filter(function (t) { return t > boot - 30000; }) : [];
+                if (!startsByHost[k].length) delete startsByHost[k];
+            });
+        }
+        var creditsByHost = {}, validByHost = {};
         function host(url) {
             try { return new URL(url).hostname.toLowerCase().replace(/\.$/, ""); }
             catch (e) {
@@ -372,25 +384,35 @@
             holds[k] = Math.max(holds[k] || 0, now + minimum, hard[k] || 0);
             TV.save("vodHostHolds", holds);
         }
-        function delay() {
-            var now = Date.now();
-            starts = starts.filter(function (t) { return t <= now && t > now - 30000; });
-            var n = starts.length;
-            return Math.max(0, n ? starts[n - 1] + 750 - now : 0, n >= 12 ? starts[0] + 30000 - now : 0);
+        function bucketKey(url) { return (url && host(url)) || "_global"; }
+        function delay(url, fast) {
+            var k = bucketKey(url), now = Date.now();
+            var list = (startsByHost[k] || []).filter(function (t) { return t <= now && t > now - 30000; });
+            startsByHost[k] = list;
+            var n = list.length, cap = fast ? 20 : 12, gap = fast ? 350 : 750;
+            return Math.max(0, n ? list[n - 1] + gap - now : 0, n >= cap ? list[0] + 30000 - now : 0);
         }
-        function reserve() {
-            var waitMs = delay(), now = Date.now(), n = starts.length;
+        function reserve(url, fast) {
+            var k = bucketKey(url), waitMs = delay(url, fast), now = Date.now();
+            var list = startsByHost[k] || [], n = list.length, cap = fast ? 20 : 12;
             if (!waitMs) {
-                // Reserve up to four starts ahead in one write. A crash cannot refill the window.
-                if (!credits || now >= validUntil) {
-                    credits = Math.min(4, 12 - n);
-                    validUntil = now + 3000;
-                    var snapshot = starts.slice();
-                    for (var i = 0; i < credits; i++) snapshot.push(validUntil);
-                    TV.save("vodProbeStarts", snapshot);
+                // Reserve up to four starts ahead per host in one write. A crash cannot refill the window.
+                if (!creditsByHost[k] || now >= (validByHost[k] || 0)) {
+                    creditsByHost[k] = Math.min(4, cap - n);
+                    validByHost[k] = now + 3000;
+                    var snap = {};
+                    Object.keys(startsByHost).forEach(function (hk) {
+                        var arr = (startsByHost[hk] || []).filter(function (t) { return t <= now && t > now - 30000; });
+                        if (arr.length) snap[hk] = arr;
+                    });
+                    var curSnap = (snap[k] || []).slice();
+                    for (var i = 0; i < creditsByHost[k]; i++) curSnap.push(validByHost[k]);
+                    snap[k] = curSnap;
+                    TV.save("vodProbeStartsByHost", snap);
                 }
-                credits--;
-                starts.push(now);
+                creditsByHost[k]--;
+                list.push(now);
+                startsByHost[k] = list;
             }
             return waitMs;
         }
