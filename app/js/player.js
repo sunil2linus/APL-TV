@@ -436,6 +436,7 @@
             try { video.pause(); video.removeAttribute("src"); while (video.firstChild) video.removeChild(video.firstChild); video.load(); } catch (e) {}
         }
         cur = null;
+        buffering = false;
         setVideoState();
     }
 
@@ -807,7 +808,7 @@
         if (document.hidden && cur) {
             if (cur.opts.onHide) emit("onHide");
             else if (useAv && TV.TIZEN) shelve();
-            else if (useAv) { try { av.suspend(); } catch (e) {} }
+            else if (useAv && !TV.ANDROID) { try { av.suspend(); } catch (e) {} }
             else if (video && TV.WEBOS) { try { video.pause(); } catch (e) {} }
         } else if (!document.hidden && cur && useAv && shelved) {
             unshelve();
@@ -823,7 +824,7 @@
     TV.player = {
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,
-        current: function () { return cur; }, isBuffering: function () { return buffering; }, FULL: FULL, native: useAv,
+        current: function () { return cur; }, isBuffering: function () { return !!(cur && buffering); }, FULL: FULL, native: useAv,
         backAt: function () { return backAt; },
         streamInfo: function () { return useAv && cur ? streamInfo() : null; },
         stats: stats, qualities: qualities, setQuality: setQuality

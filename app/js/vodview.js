@@ -29,7 +29,7 @@
 
     TV.vodView = function (cfg) {
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
+        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDotsEl = null, heroOnDots = false, heroSeed = Math.floor(Math.random() * 1e9), emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
         var info = null, infoOf = null;
         function build() {
             root = TV.$("v-" + cfg.id);
@@ -283,11 +283,24 @@
             btns.appendChild(play); btns.appendChild(more);
             heroEl.appendChild(btns);
             var dots = el("div", "hero__dots");
-            featured.forEach(function (f, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
+            featured.forEach(function (f, i) {
+                var dot = el("i", i === heroIndex ? "is-on" : "");
+                dot.style.cursor = "pointer";
+                dot.addEventListener("click", function (ev) {
+                    ev.stopPropagation();
+                    if (i === heroIndex) return;
+                    heroIndex = i;
+                    drawHero(featured[heroIndex]);
+                    rotate();
+                });
+                dots.appendChild(dot);
+            });
+            heroDotsEl = dots;
+            if (heroOnDots && zone === -1 && TV.shell.focusOn() === "view") dots.classList.add("is-focused");
             heroEl.appendChild(dots);
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], 0);
-            if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
+            if (zone !== -1 || heroOnDots || TV.shell.focusOn() !== "view") heroNav.blur();
             if (visible && zone === -1) TV.bg(item.backdrop || "");
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
@@ -303,8 +316,8 @@
                 if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
                 heroIndex = (heroIndex + 1) % featured.length;
                 drawHero(featured[heroIndex]);
-                heroNav.refocus();
-            }, 10000);
+                if (!heroOnDots && heroNav) heroNav.refocus();
+            }, 15000);
         }
 
         /* ---------- the rows ---------- */
@@ -390,8 +403,24 @@
             if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { empty(d.empty || T("Loading…")); return; }
             featured = [];
             var minHeroYear = new Date().getFullYear() - 2;
+            var resMap = TV.load ? (TV.load("resume", {}) || {}) : {};
+            function isWatched(x) {
+                if (!x || !x.id) return false;
+                var r = D.resumeOf ? D.resumeOf(x.id) : resMap[x.id];
+                if (r && (r.done || (r.dur > 0 && r.pos / r.dur >= 0.85))) return true;
+                var tid = (x._ref && x._ref.id) || x.tmdb || "";
+                if (tid) {
+                    var ks = Object.keys(resMap);
+                    for (var i = 0; i < ks.length; i++) {
+                        var e = resMap[ks[i]];
+                        if (e && (e.done || (e.dur > 0 && e.pos / e.dur >= 0.85)) &&
+                            (ks[i].indexOf("|mt" + tid) >= 0 || ks[i].indexOf("|st" + tid) >= 0)) return true;
+                    }
+                }
+                return false;
+            }
             function heroOk(x) {
-                if (!x || !x.backdrop) return false;
+                if (!x || !x.backdrop || isWatched(x)) return false;
                 var y = parseInt(x.year, 10) || (x.released ? parseInt(String(x.released).slice(0, 4), 10) : 0) || 0;
                 if (!y && TV.meta && TV.meta.known) {
                     var km = TV.meta.known(x);
@@ -399,11 +428,30 @@
                 }
                 return !y || y >= minHeroYear;
             }
-            rows.forEach(function (l) { if (l.hero) featured = featured.concat((l.items || []).filter(heroOk).slice(0, l.hero)); });
-            if (featured.length < 3) {
-                var recentAll = all.filter(heroOk).slice(0, 8);
-                featured = recentAll.length ? recentAll : all.filter(function (x) { return x.backdrop; }).slice(0, 8);
+            function heroHash(id) {
+                var s = String(id || ""), h = heroSeed;
+                for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+                return (h >>> 0);
             }
+            var heroSeen = {}, heroPool = [];
+            rows.forEach(function (l) {
+                if (!l.hero) return;
+                (l.items || []).filter(heroOk).slice(0, l.hero * 4).forEach(function (x) {
+                    var k = String((x._ref && x._ref.id) || x.tmdb || x.id);
+                    if (!heroSeen[k]) { heroSeen[k] = 1; heroPool.push(x); }
+                });
+            });
+            if (heroPool.length < 3) {
+                var recentAll = all.filter(heroOk).slice(0, 18);
+                var fallbackAll = recentAll.length ? recentAll : all.filter(function (x) { return x && x.backdrop && !isWatched(x); }).slice(0, 18);
+                fallbackAll.forEach(function (x) {
+                    var k = String((x._ref && x._ref.id) || x.tmdb || x.id);
+                    if (!heroSeen[k]) { heroSeen[k] = 1; heroPool.push(x); }
+                });
+            }
+            heroPool.sort(function (a, b) { return heroHash(a.id) - heroHash(b.id); });
+            featured = heroPool.slice(0, 9);
+            if (featured.length < 2) heroOnDots = false;
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
             heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "360px";
             drawHero(featured[heroIndex]);
@@ -491,7 +539,8 @@
             if (!page) return;
             if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
             strips.forEach(function (s, i) { s.setActive(active && i === zone); });
-            if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
+            if (heroNav) { if (active && zone === -1 && !heroOnDots) heroNav.refocus(); else heroNav.blur(); }
+            if (heroDotsEl) heroDotsEl.classList.toggle("is-focused", !!(active && zone === -1 && heroOnDots && featured.length > 1));
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
             if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
@@ -912,7 +961,7 @@
             show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
             enter: function () { paint(true); },
-            blur: function () { if (featured.length && !(page && page._touchScrollY > 0)) zone = -1; paint(false); if (dirty && visible) settle(); },
+            blur: function () { if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; heroOnDots = false; } paint(false); if (dirty && visible) settle(); },
             key: function (code) {
                 var K = TV.KEY;
                 lastKey = Date.now();
@@ -922,17 +971,67 @@
                     if (code === K.LEFT || code === K.RIGHT) { emptyNav.move(code === K.LEFT ? "left" : "right"); return true; }
                     return false;
                 }
-                if (code === K.UP) { if (zone === -1 || (zone === 0 && !featured.length)) return false; zone--; TV.sound.tick(); paint(true); return true; }
-                if (code === K.DOWN) { if (zone < strips.length - 1) { zone++; TV.sound.tick(); paint(true); } else TV.sound.edge(); return true; }
+                if (code === K.UP) {
+                    if (zone === -1) {
+                        if (heroOnDots) { heroOnDots = false; TV.sound.tick(); paint(true); return true; }
+                        return false;
+                    }
+                    if (zone === 0 && !featured.length) return false;
+                    zone--;
+                    if (zone === -1) heroOnDots = false;
+                    TV.sound.tick();
+                    paint(true);
+                    return true;
+                }
+                if (code === K.DOWN) {
+                    if (zone === -1 && !heroOnDots && featured.length > 1) {
+                        heroOnDots = true;
+                        TV.sound.tick();
+                        paint(true);
+                        return true;
+                    }
+                    if (zone < strips.length - 1) {
+                        heroOnDots = false;
+                        zone++;
+                        TV.sound.tick();
+                        paint(true);
+                    } else TV.sound.edge();
+                    return true;
+                }
                 if (code === K.LEFT || code === K.RIGHT) {
                     var d = code === K.LEFT ? -1 : 1;
-                    if (zone === -1) { if (heroNav) heroNav.move(d < 0 ? "left" : "right"); return true; }
-                    if (!strips[zone].move(d)) TV.sound.edge();
+                    if (zone === -1) {
+                        if (heroOnDots && featured.length > 1) {
+                            heroIndex = (heroIndex + d + featured.length) % featured.length;
+                            TV.sound.tick();
+                            drawHero(featured[heroIndex]);
+                            rotate();
+                            return true;
+                        }
+                        if (heroNav) heroNav.move(d < 0 ? "left" : "right");
+                        return true;
+                    }
+                    if (!strips[zone].move(d)) {
+                        if (d > 0 && zone < strips.length - 1) {
+                            zone++;
+                            strips[zone].focus(0, true);
+                            TV.sound.tick();
+                            paint(true);
+                        } else TV.sound.edge();
+                    }
                     return true;
                 }
                 return false;
             },
-            ok: function () { if (!strips.length && !heroNav && emptyNav) { emptyNav.ok(); return; } if (zone === -1) { if (heroNav) heroNav.ok(); return; } if (strips[zone]) activate(strips[zone].current()); },
+            ok: function () {
+                if (!strips.length && !heroNav && emptyNav) { emptyNav.ok(); return; }
+                if (zone === -1) {
+                    if (heroOnDots && featured[heroIndex]) { TV.detail.open(featured[heroIndex]); return; }
+                    if (heroNav) heroNav.ok();
+                    return;
+                }
+                if (strips[zone]) activate(strips[zone].current());
+            },
             canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag; },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();

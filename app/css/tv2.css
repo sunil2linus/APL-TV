@@ -857,6 +857,8 @@ body.is-portrait .hero__meta { font-size: 21px; margin-bottom: 14px; flex-wrap: 
 body.is-portrait .hero__desc { width: 100%; font-size: 22px; line-height: 1.38; margin-bottom: 22px; -webkit-line-clamp: 3; }
 body.is-portrait .hero__btns { flex-wrap: wrap; gap: 14px; }
 body.is-portrait .hero__dots { right: 24px; bottom: 20px; }
+.hero__dots { padding: 8px 14px; border-radius: 999px; transition: background 180ms ease, box-shadow 180ms ease; }
+.hero__dots.is-focused { background: rgba(255,255,255,0.16); box-shadow: 0 0 0 2px rgba(255,255,255,0.85); }
 body.is-portrait .row { padding-left: 0; margin-bottom: 20px; }
 body.is-portrait .row__title { padding-left: 24px; height: 48px; font-size: 28px; }
 body.is-portrait .row__title small { font-size: 20px; }

@@ -12,7 +12,7 @@
 
     var TV = global.TV, T = TV.t, D = TV.data;
     var ID = "home", API = "https://api.themoviedb.org/3";
-    var CACHE = "aura_cache_v1_", TTL = 6 * 3600 * 1000, ROW_MAX = 45;
+    var CACHE = "aura_cache_v1_", TTL = 6 * 3600 * 1000, ROW_MAX = 15;
 
     // Prune orphaned caches from older builds so WebView localStorage stays clean
     try {
