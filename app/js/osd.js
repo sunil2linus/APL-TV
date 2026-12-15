@@ -375,15 +375,14 @@
         var direct = it && (/^tt\d+$/.test(String(it.sid || "")) ? it.sid : /^tt\d+$/.test(String(it.seriesId || "")) ? it.seriesId : "");
         var tm0 = it && (it.tmdb || (it._ref && it._ref.id) || (/^tmdb:\d+$/.test(String(it.sid || "")) ? String(it.sid).slice(5) : "") ||
                          (/^tmdb:\d+$/.test(String(it.seriesId || "")) ? String(it.seriesId).slice(5) : ""));
-        if (direct) return Promise.resolve({ imdb: direct, tmdb: tm0 || "" });
-        return within(TV.meta.lookup(it), 10000, "TMDB lookup").then(null, function () { return null; }).then(function (m) {
+        // the title, its original title and year too: SubSource and Subtitle Cat are searched by name
+        return within(TV.meta.lookup(it), direct ? 5000 : 10000, "TMDB lookup").then(null, function () { return null; }).then(function (m) {
             var tmdb = (m && m.tmdbId) || tm0 || "";
-            if (m && m.imdbId) return { imdb: m.imdbId, tmdb: tmdb };
-            if (tmdb && TV.stremio && TV.stremio.imdbOf) {
-                return within(TV.stremio.imdbOf(ep ? "series" : "movie", tmdb), 10000, "IMDb lookup").then(function (im) { return { imdb: /^tt\d+$/.test(String(im || "")) ? im : "", tmdb: tmdb }; },
-                    function () { return { imdb: "", tmdb: tmdb }; });
-            }
-            return { imdb: "", tmdb: tmdb };
+            var ids = { imdb: direct || (m && m.imdbId) || "", tmdb: tmdb, title: (m && m.title) || (it && (it.seriesName || it.name || it.title)) || "",
+                        original: (m && m.original) || "", year: (m && m.year) || (it && +it.year) || 0 };
+            if (ids.imdb || !tmdb || !TV.stremio || !TV.stremio.imdbOf) return ids;
+            return within(TV.stremio.imdbOf(ep ? "series" : "movie", tmdb), 10000, "IMDb lookup").then(function (im) { if (/^tt\d+$/.test(String(im || ""))) ids.imdb = im; return ids; },
+                function () { return ids; });
         });
     }
     /* Release-match scoring: match OpenSubtitles release name against the playing stream's source/service/group */
@@ -487,13 +486,13 @@
         }, 40000);
         subIds().then(function (ids) {
             var imdb = ids.imdb, tmdb = ids.tmdb;
-            TV.log("subtitles online: ids imdb " + (imdb || "-") + ", tmdb " + (tmdb || "-"));
-            if (!imdb && !(tmdb && TV.load("subdlKey", ""))) throw new Error(tmdb ? "no IMDb id for this title (a SubDL key would search by TMDB id)" : "no IMDb or TMDB id for this title");
+            TV.log("subtitles online: imdb " + (imdb || "-") + ", tmdb " + (tmdb || "-") + ", \"" + ids.title + "\" " + (ids.year || ""));
+            if (!imdb && !tmdb && !ids.title) throw new Error("no IMDb id or name for this title");
             var order = subOrder(), langs = order.filter(function (l, i) { return l && l !== "off" && l !== "auto" && order.indexOf(l) === i; });
             var ask = function (u) { return TV.fetchJSON(u, { timeout: 15000 }); };
             var acct = TV.stremio && TV.stremio.account ? TV.stremio.account() : null;
             var addons = imdb ? SF.addonBases(acct, ep ? "series" : "movie", ep ? imdb + ":" + ep.season + ":" + ep.episode : imdb) : [];
-            var subdlKey = TV.load("subdlKey", "");
+            var subdlKey = TV.load("subdlKey", ""), ssKey = TV.load("subsourceKey", "");
             var fname = (function () { try { return decodeURIComponent(String(my.url || "").split("?")[0].split("/").pop() || ""); } catch (e) { return ""; } })();
             if (!/\.(mkv|mp4|avi|m4v|mov|ts|webm)$/i.test(fname)) fname = "";
             // the fingerprint first (a few hundred ms), then every provider together
@@ -504,7 +503,10 @@
                 var jobs = [];
                 if (imdb) jobs.push(settle(ask(SF.osUrl(imdb, ep, h)).then(function (j) { return SF.fromStremio(j, "opensubtitles", "OpenSubtitles", norm); })));
                 if (subdlKey && canZip) jobs.push(settle(ask(SF.subdlUrl(subdlKey, imdb, ep, langs, tmdb)).then(function (j) { return SF.fromSubdl(j, norm); })));
-                if (!jobs.length) throw new Error(subdlKey ? "no IMDb id for this title, and SubDL needs the new APK" : "no IMDb id for this title");
+                var by = { imdb: imdb, title: ids.title, original: ids.original, year: ids.year, ep: ep, langs: langs };
+                if (ssKey && canZip) jobs.push(settle(SF.subsource(function (u) { return TV.fetchJSON(u, { timeout: 15000, headers: { "X-API-Key": ssKey } }); }, ssKey, by, norm)));
+                if (ids.title) jobs.push(settle(SF.subcat(function (u) { return TV.fetchText(u, { timeout: 15000 }); }, by, norm)));
+                if (!jobs.length) throw new Error("no IMDb id for this title");
                 addons.forEach(function (a) {
                     jobs.push(settle(ask(SF.stremioUrl(a.url, imdb, ep, h, fname)).then(function (j) { return SF.fromStremio(j, "addon", a.name, norm); })));
                 });
@@ -528,7 +530,7 @@
             });
             var exact = list.filter(function (s) { return s.exact; }).length;
             TV.log("subtitles: " + list.length + " found online" + (exact ? ", " + exact + " made for this file" : "") +
-                   " (" + ["opensubtitles", "subdl", "addon"].map(function (p) { return p + " " + list.filter(function (s) { return s.provider === p; }).length; }).join(", ") + ")");
+                   " (" + ["opensubtitles", "subdl", "subsource", "subcat", "addon"].map(function (p) { return p + " " + list.filter(function (s) { return s.provider === p; }).length; }).join(", ") + ")");
             var want = wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")) || "en";
             var hit = list.length ? (TV.subfind.recall(my.item, my.ep, list) || TV.subfind.best(list, want)) : null;
             os = { state: list.length ? "ready" : "none", list: list, tried: {}, expanded: !!(replace && list.length && !hit) };
@@ -586,7 +588,7 @@
         var ep = vod && vod.ep ? "S" + ("0" + vod.ep.season).slice(-2) + "E" + ("0" + vod.ep.episode).slice(-2) : "";
         var viaHelper = TV.ANDROID && TV.helper && TV.helper.subsGet && !helperSubsOld && (o.zip || o.provider !== "opensubtitles");
         if (!viaHelper) return TV.fetchText(o.url, { timeout: 20000 });
-        return TV.helper.subsGet(o.url, ep).catch(function (e) {
+        return TV.helper.subsGet(o.url, ep, o.key || "").catch(function (e) {
             if (e.old) helperSubsOld = true;
             if (o.zip) throw e;
             return TV.fetchText(o.url, { timeout: 20000 });

@@ -442,6 +442,49 @@ checks.push(
         { url: "https://subsource.example", m: { name: "SubSource", resources: [{ name: "subtitles", types: ["movie"] }] } },
         { url: "https://torrentio.example", m: { name: "Torrentio", resources: ["stream"] } }
     ] }, "movie", "tt1").map(function (a) { return a.url; }), ["https://subsource.example/subtitles/"]);
+    // Subtitle Cat: search page by name and year, then one .srt per language
+    var catSearch = '<table><tr><td><a href="subs/1840/Arwah%20Tumbal%20Nyai-%20Nyai%20_%20HORROR.html">Arwah Tumbal Nyai- Nyai _ HORROR</a></td></tr>' +
+        '<tr><td><a href="subs/1812/Arwah_Sinden_2025_1080p_MovieKHHD.biz.html">Arwah_Sinden_2025_1080p_MovieKHHD.biz</a></td></tr>' +
+        '<tr><td><a href="subs/1317/ARWAH%20%282025%29.html">ARWAH (2025)</a></td></tr>' +
+        '<tr><td><a href="subs/1317/Arwah%202025%201080p%20WEB.x264.AAC.MSM.html">Arwah 2025 1080p WEB.x264.AAC.MSM</a></td></tr>' +
+        '<tr><td><a href="subs/764/Arwah.Noni.Belanda.2019.AOD.WEB-DL.html">Arwah.Noni.Belanda.2019.AOD.WEB-DL</a></td></tr>' +
+        '<tr><td><a href="subs/9/Arwah.2019.WEB-DL.html">Arwah.2019.WEB-DL</a></td></tr>' +
+        '<tr><td><a href="subs/1212/Pernikahan.%20Arwah.%202025.%201080p.html">Pernikahan. Arwah. 2025. 1080p</a></td></tr></table>';
+    var pages = SF.subcatResults(catSearch, { title: "Arwah", year: 2025 });
+    eq("subcat: only this film (title then year or release words, not another year)", pages.map(function (p) { return p.name; }), ["ARWAH (2025)", "Arwah 2025 1080p WEB.x264.AAC.MSM"]);
+    eq("subcat: absolute page address", pages[1].url, "https://www.subtitlecat.com/subs/1317/Arwah%202025%201080p%20WEB.x264.AAC.MSM.html");
+    var catPage = '<a id="download_en" href="/subs/1318/Arwah 2025 1080p WEB.x264.AAC.MSM-en.srt" class="green-link">Download</a>' +
+        '<a id="download_id" href="/subs/1317/Arwah 2025 1080p WEB.x264.AAC.MSM-id.srt">Download</a>' +
+        '<a href="/subs/1351/Arwah 2025 1080p WEB.x264.AAC.MSM-pt-BR.srt">Download</a>';
+    var cs = SF.subcatSubs(catPage, pages[1], norm);
+    eq("subcat: languages", cs.map(function (s) { return s.lang; }), ["en", "id", "pb"]);
+    eq("subcat: download address encoded", cs[0].url, "https://www.subtitlecat.com/subs/1318/Arwah%202025%201080p%20WEB.x264.AAC.MSM-en.srt");
+    eq("subcat: episode names only for that episode", SF.subcatResults('<a href="/subs/1/Show.S01E02.1080p.html">Show.S01E02.1080p</a><a href="/subs/2/Show.S01E03.html">Show.S01E03</a>',
+       { title: "Show", ep: { season: 1, episode: 2 } }).map(function (p) { return p.name; }), ["Show.S01E02.1080p"]);
+    checks.push(SF.subcat(function (u) {
+        if (/index\.php\?search=Arwah$/.test(u)) return Promise.resolve(catSearch);
+        if (/\.html$/.test(u)) return Promise.resolve(catPage);
+        return Promise.reject(new Error("no " + u));
+    }, { title: "Arwah", year: 2025 }, norm).then(function (l) { eq("subcat: whole search (2 pages, dedup by address)", l.length, 3); }));
+    // SubSource: IMDb search, then subtitles in up to 2 languages, downloaded through the helper with the key
+    eq("subsource: language names", [SF.subsourceLang("en"), SF.subsourceLang("id"), SF.subsourceLang("pb")], ["english", "indonesian", "brazilian_portuguese"]);
+    var asked = [];
+    checks.push(SF.subsource(function (u) {
+        asked.push(u.replace(/api_key=K/, "KEY"));
+        if (/movies\/search\?searchType=imdb&imdb=tt37544044/.test(u)) return Promise.resolve({ success: true, data: [{ movieId: 777, title: "Arwah", releaseYear: 2025, imdbId: "tt37544044" }] });
+        if (/subtitles\?movieId=777&language=english/.test(u)) return Promise.resolve({ success: true, data: [
+            { subtitleId: 5, language: "english", releaseInfo: ["Arwah.2025.1080p.WEB.x264.AAC-MSM"], downloads: 40 },
+            { subtitleId: 6, language: "english", releaseInfo: "Arwah.2025.720p.WEB", downloads: 3 }] });
+        if (/language=indonesian/.test(u)) return Promise.resolve({ success: true, data: [{ subtitleId: 7, language: "indonesian", releaseInfo: ["Arwah.2025.WEB"] }] });
+        return Promise.reject(new Error("no " + u));
+    }, "K", { imdb: "tt37544044", title: "Arwah", year: 2025, langs: ["en", "id"] }, norm).then(function (l) {
+        eq("subsource: subtitles found", l.map(function (s) { return [s.lang, s.release, s.downloads]; }), [["en", "Arwah.2025.1080p.WEB.x264.AAC-MSM", 40], ["en", "Arwah.2025.720p.WEB", 3], ["id", "Arwah.2025.WEB", 0]]);
+        eq("subsource: download address and key", [l[0].url, l[0].key, l[0].zip], ["https://api.subsource.net/api/v1/subtitles/5/download?api_key=K", "K", true]);
+        eq("subsource: asked", asked.length, 3);
+        var r = SF.rank(l, ["en", "id", "en", "en"], null);
+        eq("subsource: downloads rank within a language", r.map(function (s) { return s.id; }), ["subsource:5", "subsource:6", "subsource:7"]);
+    }));
+    checks.push(SF.subsource(function () { return Promise.resolve({ data: [] }); }, "", { imdb: "tt1" }, norm).then(function (l) { eq("subsource: nothing without a key", l, []); }));
     // chosen this session, per title / episode
     var item = { sid: "tt9" }, ep = { season: 1, episode: 2 };
     SF.remember(item, ep, ranked[3]);

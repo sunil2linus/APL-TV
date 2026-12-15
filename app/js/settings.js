@@ -351,6 +351,17 @@
                     redraw();
                 } });
             } });
+        var ssKey = TV.load("subsourceKey", "");
+        rows.push({ label: "SubSource API Key", value: ssKey ? "••••••••" : T("Not set"), acc: "chevron",
+            desc: "Online subtitles from SubSource too (many Asian and regional films). Get a free key at subsource.net › Dashboard › API. Subtitle Cat is searched without a key.",
+            run: function (row) {
+                edit(row, { value: ssKey, onCancel: function () { redraw(); }, onDone: function (v) {
+                    v = String(v || "").replace(/\s+/g, "");
+                    TV.save("subsourceKey", v);
+                    TV.toast(v ? "SubSource key saved" : "SubSource key removed");
+                    redraw();
+                } });
+            } });
         rows.push({ section: T("Voice") });
         var code = TV.voice ? TV.voice.relayCode() : "";
         rows.push({ label: T("Alexa Skill"), value: code ? T("On") : T("Off"), acc: "chevron",

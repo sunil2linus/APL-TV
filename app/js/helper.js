@@ -204,8 +204,8 @@
                 return j;
             });
         },
-        subsGet: function (url, ep) {
-            return call("/subs/get?u=" + encodeURIComponent(url) + (ep ? "&ep=" + encodeURIComponent(ep) : ""), { timeout: 30000 }).then(function (r) {
+        subsGet: function (url, ep, key) {
+            return call("/subs/get?u=" + encodeURIComponent(url) + (ep ? "&ep=" + encodeURIComponent(ep) : "") + (key ? "&key=" + encodeURIComponent(key) : ""), { timeout: 30000 }).then(function (r) {
                 if (r.status === 404 && /"not found"/.test(r.text || "")) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) throw new Error("subtitle: HTTP " + r.status);
                 return r.text || "";

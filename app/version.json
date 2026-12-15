@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.205",
+ "version": "1.4.17.206",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Replace with Online Subtitles always answers: searching / found / none in your language / why it failed; lookups that never answered no longer leave it stuck; never puts a foreign-language subtitle on by itself; SubDL can search by TMDB id",
+ "notes": "Online subtitles: SubSource (with a free API key) and Subtitle Cat (no key, matched by title and year) added next to OpenSubtitles and SubDL",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

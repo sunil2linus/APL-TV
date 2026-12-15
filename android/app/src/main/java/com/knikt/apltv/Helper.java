@@ -602,7 +602,7 @@ final class Helper {
             String u = r.q.get("u");
             if (u == null || !u.matches("(?i)^https?://.*")) { json(out, r, 400, err("bad url")); return; }
             try {
-                String txt = subText(u, r.q.get("ep"));
+                String txt = subText(u, r.q.get("ep"), r.q.get("key"));
                 send(out, r, 200, "text/plain; charset=utf-8", txt.getBytes(StandardCharsets.UTF_8));
             } catch (Exception e) { log("subtitle download " + redact(u) + ": " + e.getMessage()); json(out, r, 502, err(e.getMessage())); }
             return;
@@ -670,9 +670,11 @@ final class Helper {
     }
     /* A subtitle file as text: a .zip gives its .srt (the one of this episode when ep is "S01E02", else the largest),
        gzip is opened by get(); UTF-8 when it reads as UTF-8, else Windows-1252 (most older .srt files) */
-    private String subText(String u, String ep) throws IOException {
+    private String subText(String u, String ep, String key) throws IOException {
         byte[] raw;
-        try (Got g = get(u, 20000)) {
+        java.util.Map<String, String> hd = null;
+        if (key != null && !key.isEmpty() && key.length() < 400) { hd = new java.util.HashMap<>(); hd.put("X-API-Key", key); }   // SubSource
+        try (Got g = get(u, 20000, 0, false, hd)) {
             if (g.status >= 400) throw new IOException("HTTP " + g.status);
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             byte[] buf = new byte[65536]; int n;
