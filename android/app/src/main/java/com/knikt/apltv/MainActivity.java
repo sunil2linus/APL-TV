@@ -802,14 +802,18 @@ public class MainActivity extends Activity {
             }, "aura-debrid-test").start();
         }
         @JavascriptInterface public void scrapeAsync(int reqId, String type, String imdb, String title, int year, int season, int ep) {
-            runScrape(reqId, type, imdb, title, year, season, ep, false);
+            runScrape(reqId, type, imdb, title, year, season, ep, false, false);
         }
         @JavascriptInterface public void scrapeWithStatusAsync(int reqId, String type, String imdb, String title, int year, int season, int ep) {
-            runScrape(reqId, type, imdb, title, year, season, ep, true);
+            runScrape(reqId, type, imdb, title, year, season, ep, true, false);
         }
-        private void runScrape(int reqId, String type, String imdb, String title, int year, int season, int ep, boolean includeStatus) {
+        /* background = true: the Home check; returns at the first confirmed cached 1080p+ hit (Scraper.scrape) */
+        @JavascriptInterface public void scrapeWithStatusAsync(int reqId, String type, String imdb, String title, int year, int season, int ep, boolean background) {
+            runScrape(reqId, type, imdb, title, year, season, ep, true, background);
+        }
+        private void runScrape(int reqId, String type, String imdb, String title, int year, int season, int ep, boolean includeStatus, boolean background) {
             new Thread(() -> {
-                Scraper.ScrapeResult result = Scraper.scrape(MainActivity.this, type, imdb, title, year, season, ep);
+                Scraper.ScrapeResult result = Scraper.scrape(MainActivity.this, type, imdb, title, year, season, ep, background);
                 auraCb(reqId, includeStatus ? result.statusJson() : result.streams.toString());
             }, "aura-scrape").start();
         }

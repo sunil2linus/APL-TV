@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -129,6 +130,10 @@ final class Scraper {
     private static final Pattern RES_2160 = Pattern.compile("(?i)(?<![A-Za-z0-9])(?:2160p|4k|uhd)(?![A-Za-z0-9])");
     private static final Pattern RES_1080 = Pattern.compile("(?i)(?<![A-Za-z0-9])1080p(?![A-Za-z0-9])");
     private static final Pattern RES_720 = Pattern.compile("(?i)(?<![A-Za-z0-9])720p(?![A-Za-z0-9])");
+    // Same camera / screener / betting-ad copies as stremio.js isCam (CAM), for the background early return.
+    private static final Pattern CAM_PATTERN = Pattern.compile(
+            "(?i)(?:^|[^a-z])((?:hd|hq|new|clean|pro)?[-_.]?cam(?:[-_.]?(?:rip|hd|v\\d))?|(?:hd|hq)?[-_.]?(?:ts|tc)(?:[-_.]?rip)?|hdts\\w*|hdtc\\w*|hqts\\w*|hqtc\\w*|telesync|tele(?:sync|cine|scr(?:een)?)|pre[-_.]?(?:dvd|hd)(?:rip)?|pdvd|hq[-_.]?(?:hdrip|dvdscr|s[-_.]?print|print|line)|s[-_.]?print|hall[-_.]?print|theat(?:er|re)[-_. ]?print|(?:dvd|hd|web|bd)?scr(?:eener)?|workprint|1x[-_.]?bet|melbet|linebet|mic[-_.]?dub(?:bed)?)(?:$|[^a-z])");
+    private static final Pattern TS_EXT_PATTERN = Pattern.compile("(?i)\\.(m2)?ts(?=\\s|$)");
     private static final Pattern SE_PATTERN = Pattern.compile(
             "(?i)(?<![A-Za-z0-9])(?:S(\\d{1,2})E(\\d{1,3})(?:-?E(\\d{1,3}))?|(\\d{1,2})x(\\d{1,3}))(?![A-Za-z0-9])");
     private static final Pattern SEASON_ONLY_PATTERN = Pattern.compile(
@@ -232,6 +237,16 @@ final class Scraper {
     }
 
     static ScrapeResult scrape(Context ctx, String type, String imdb, String title, int year, int season, int episode) {
+        return scrape(ctx, type, imdb, title, year, season, episode, false);
+    }
+
+    /**
+     * background = true: the Home "does it play?" check (stremio.js checkHas). As each scraper finishes, its qualifying hits
+     * (no camera copy; 1080p+ for a movie, 720p+ for a series) are checked (TorBox /checkcached; any such hit with
+     * Real-Debrid), and the first confirmed one returns at once, cancelling the slower scrapers. That early result is never
+     * kept in SCRAPE_CACHE, so Play / Versions (background = false) still waits for every scraper.
+     */
+    static ScrapeResult scrape(Context ctx, String type, String imdb, String title, int year, int season, int episode, boolean background) {
         ScrapeProgress progress = new ScrapeProgress();
         try {
             if (ctx != null && appCtx == null) {
@@ -302,6 +317,11 @@ final class Scraper {
             }
 
             Map<String, Hit> deduped = new LinkedHashMap<>();
+            final boolean hasTb = Debrid.hasTb(ctx);
+            final boolean hasRd = Debrid.hasRd(ctx);
+            final Set<String> tbChecked = new HashSet<>();
+            final Set<String> tbCachedSoFar = new HashSet<>();
+            boolean earlyHit = false;
             boolean acquired = false;
             List<Future<List<Hit>>> submitted = new ArrayList<>(tasks.size());
             final long startedAt = System.currentTimeMillis();
@@ -325,15 +345,17 @@ final class Scraper {
                     for (Hit h : deduped.values()) {
                         if (resolutionRank(h.title) >= 3) { has4k = true; break; }
                     }
-                    if (elapsed >= FAST_EXIT_MIN_MS && (deduped.size() >= 4 || (has4k && deduped.size() >= 2))) {
+                    // Play / Versions: stop once enough hits are in. Background: stop only on a confirmed qualifying hit (below).
+                    boolean enough = !background && (deduped.size() >= 4 || (has4k && deduped.size() >= 2));
+                    if (elapsed >= FAST_EXIT_MIN_MS && enough) {
                         break;
                     }
-                    long pollMs = (deduped.size() >= 4 || (has4k && deduped.size() >= 2))
+                    long pollMs = enough
                             ? Math.min(remaining, Math.max(50L, FAST_EXIT_MIN_MS - elapsed))
                             : remaining;
                     Future<List<Hit>> f = cs.poll(pollMs, TimeUnit.MILLISECONDS);
                     if (f == null) {
-                        if (deduped.size() >= 4 || (has4k && deduped.size() >= 2)) break;
+                        if (enough) break;
                         continue;
                     }
                     completed++;
@@ -345,8 +367,12 @@ final class Scraper {
                     } catch (Throwable ignored) {
                         progress.fail(0);
                     }
+                    if (background && hasQualifyingHit(ctx, deduped, isSeries, hasTb, hasRd, tbChecked, tbCachedSoFar)) {
+                        earlyHit = true;
+                        break;
+                    }
                 }
-                if (completed < total) progress.fail(0);
+                if (completed < total && !earlyHit) progress.fail(0);
             } catch (InterruptedException ie) {
                 progress.fail(0);
                 Thread.currentThread().interrupt();
@@ -359,7 +385,7 @@ final class Scraper {
                 }
             }
 
-            if (deduped.isEmpty()) {
+            if (deduped.isEmpty() && !earlyHit) {
                 ScrapeResult result = progress.result(new JSONArray());
                 if (!result.incomplete) SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), EMPTY_CACHE_TTL_MS));
                 return result;
@@ -381,21 +407,21 @@ final class Scraper {
                 sorted = new ArrayList<>(sorted.subList(0, MAX_HITS));
             }
 
-            boolean hasTb = Debrid.hasTb(ctx);
-            boolean hasRd = Debrid.hasRd(ctx);
-            Set<String> tbCached = Collections.emptySet();
+            Set<String> tbCached = new HashSet<>(tbCachedSoFar);
             if (hasTb) {
                 List<String> hashes = new ArrayList<>(sorted.size());
                 for (Hit h : sorted) {
-                    hashes.add(h.hash);
+                    if (!tbChecked.contains(h.hash)) hashes.add(h.hash);   // the background check already asked about these
                 }
-                try {
-                    Set<String> res = Debrid.checkTorBoxCached(ctx, hashes);
-                    if (res != null) {
-                        tbCached = res;
+                if (!hashes.isEmpty()) {
+                    try {
+                        Set<String> res = Debrid.checkTorBoxCached(ctx, hashes);
+                        if (res != null) {
+                            tbCached.addAll(res);
+                        }
+                    } catch (Throwable ignored) {
+                        if (!earlyHit) progress.fail(0);
                     }
-                } catch (Throwable ignored) {
-                    progress.fail(0);
                 }
             }
 
@@ -413,6 +439,10 @@ final class Scraper {
                 }
             }
 
+            if (earlyHit) {
+                // Early background answer: complete for "does it play?", not for Play / Versions, so not cached.
+                return new ScrapeResult(out, false, 0);
+            }
             ScrapeResult result = progress.result(out);
             if (out.length() > 0 || !result.incomplete) {
                 SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
@@ -422,6 +452,48 @@ final class Scraper {
             progress.fail(0);
             return progress.result(new JSONArray());
         }
+    }
+
+    private static boolean isCam(String title) {
+        if (title == null) return false;
+        return CAM_PATTERN.matcher(TS_EXT_PATTERN.matcher(title).replaceAll(" ")).find();
+    }
+
+    /** A hit the Home check would accept: no camera copy, 1080p+ (a movie) or 720p+ (a series). */
+    private static boolean qualifies(Hit h, boolean isSeries) {
+        return h != null && !isCam(h.title) && resolutionRank(h.title) >= (isSeries ? 1 : 2);
+    }
+
+    /**
+     * Background early return: true once a qualifying hit is confirmed playable (Real-Debrid: any qualifying hit, as the
+     * full scrape lists every hit for RD; TorBox: cached). Only hashes not asked about yet go to /checkcached.
+     */
+    private static boolean hasQualifyingHit(Context ctx, Map<String, Hit> deduped, boolean isSeries, boolean hasTb, boolean hasRd,
+                                            Set<String> tbChecked, Set<String> tbCachedSoFar) {
+        List<String> fresh = new ArrayList<>();
+        boolean any = false;
+        for (Hit h : deduped.values()) {
+            if (!qualifies(h, isSeries)) continue;
+            any = true;
+            if (tbCachedSoFar.contains(h.hash)) return true;
+            if (!tbChecked.contains(h.hash) && fresh.size() < MAX_HITS) fresh.add(h.hash);
+        }
+        if (!any) return false;
+        if (hasRd) return true;
+        if (!hasTb || fresh.isEmpty()) return false;
+        try {
+            Set<String> res = Debrid.checkTorBoxCached(ctx, fresh);
+            tbChecked.addAll(fresh);
+            if (res != null && !res.isEmpty()) {
+                tbCachedSoFar.addAll(res);
+                for (String hash : fresh) {
+                    if (res.contains(hash)) return true;
+                }
+            }
+        } catch (Throwable ignored) {
+            // not asked: the final /checkcached below asks again
+        }
+        return false;
     }
 
     private static JSONObject buildStream(Hit hit, String prefix, String provider, int season, int episode) {

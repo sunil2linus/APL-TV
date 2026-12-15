@@ -284,6 +284,92 @@ checks.push(
             eq("versions(): concurrent callers share 1 HTTP request", httpCount, 1);
             eq("versions(): both callers receive stream", arr[0].playable.length === 1 && arr[1].playable.length === 1, true);
         });
+    }).then(function () {
+        // 2-pass queue: every Fast Pass (direct addon) check runs before any Deep Pass (AIOStreams) one; fast misses are not
+        // cached before the deep pass; AIOStreams rescues a fast miss; a new fast job preempts the waiting deep jobs
+        S.clearHas();
+        X.setPace(0);
+        setNativeBridge(false);
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [
+            streamAddon("https://torrentio.strem.fun", "Torrentio RD"),
+            streamAddon("https://aiostreams.elfhosted.com", "AIOStreams | ElfHosted")
+        ] }];
+        var log = [], seenAt02 = null, hit = { name: "Torrentio 1080p", title: "Film.2025.1080p.WEB-DL", url: "https://cdn.example.com/f.mkv" };
+        mockHttp = function (u) {
+            var im = (u.match(/tt\d+/) || [""])[0], aio = /aiostreams/.test(u);
+            log.push((aio ? "aio:" : "tor:") + im);
+            var ok = aio ? im === "tt7000002" : im === "tt7000001" || im === "tt7000004";
+            if (aio && im === "tt7000002") {
+                seenAt02 = S.knownHas("movie", 70003);
+                S.wantHas("movie", 70004, function (v) { got.d = v; done(); }, false, "tt7000004");
+            }
+            return Promise.resolve({ status: 200, text: JSON.stringify({ streams: ok ? [hit] : [] }) });
+        };
+        var got = {}, left = 4, done;
+        return new Promise(function (resolve) {
+            done = function () { if (--left === 0) resolve(); };
+            S.wantHas("movie", 70001, function (v) { got.a = v; done(); }, false, "tt7000001");
+            S.wantHas("movie", 70002, function (v) { got.b = v; done(); }, false, "tt7000002");
+            S.wantHas("movie", 70003, function (v) { got.c = v; done(); }, false, "tt7000003");
+        }).then(function () {
+            eq("2-pass: Fast Pass drains all direct checks before any AIOStreams one", log.slice(0, 4),
+               ["tor:tt7000001", "tor:tt7000002", "tor:tt7000003", "aio:tt7000002"]);
+            eq("2-pass: a new fast job preempts the waiting deep jobs", log.slice(4), ["tor:tt7000004", "aio:tt7000003"]);
+            eq("2-pass: a fast miss is not cached before the deep pass", seenAt02, null);
+            eq("2-pass: results (fast hit, AIOStreams rescue, deep miss, preempting hit)", [got.a, got.b, got.c, got.d], [true, true, false, true]);
+            eq("2-pass: deep miss cached after the deep pass", S.knownHas("movie", 70003), false);
+            eq("2-pass: queues empty afterwards", S.hasStats().queue, 0);
+        });
+    }).then(function () {
+        // Deep Pass rescue by the on-device scrapers (background scrape), no shared addon
+        S.clearHas();
+        X.setPace(0);
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [streamAddon("https://torrentio.strem.fun", "Torrentio RD")] }];
+        var calls = [], bgArg = null, knownAtScrape;
+        mockHttp = function (u) { calls.push(u); return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [] }) }); };
+        mockBridge = {
+            debridStatus: function () { return JSON.stringify({ rd: true, tb: true, scrapers: true }); },
+            scrapeWithStatusAsync: function (reqId, type, imdb, title, year, season, ep, background) {
+                bgArg = background === true;
+                knownAtScrape = S.knownHas("movie", 71001);
+                setTimeout(function () {
+                    sandbox.window.__auraCb(reqId, JSON.stringify({ streams: [{ name: "Aura [TB+]", title: "Native.2025.1080p.WEB-DL", url: "debrid://tb/5555555555555555555555555555555555555555/0" }], incomplete: false, retryAt: 0 }));
+                }, 5);
+            }
+        };
+        return new Promise(function (resolve) {
+            S.wantHas("movie", 71001, function (v) { resolve(v); }, false, "tt7100001");
+        }).then(function (v) {
+            eq("2-pass: on-device scrapers rescue a fast miss in the deep pass", v, true);
+            eq("2-pass: direct addon asked once (deep pass skips it)", calls.length, 1);
+            eq("2-pass: not cached as a miss before the scrapers ran", knownAtScrape, null);
+            eq("2-pass: background checks ask for the early-return scrape", bgArg, true);
+        });
+    }).then(function () {
+        // clearHas() empties the deep queue too
+        S.clearHas();
+        X.setPace(0);
+        setNativeBridge(false);
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [
+            streamAddon("https://torrentio.strem.fun", "Torrentio RD"),
+            streamAddon("https://aiostreams.elfhosted.com", "AIOStreams | ElfHosted")
+        ] }];
+        var aioCalls = 0, inDeep;
+        var deepStarted = new Promise(function (r) { inDeep = r; });
+        mockHttp = function (u) {
+            if (/aiostreams/.test(u)) { aioCalls++; inDeep(); return new Promise(function (r) { setTimeout(function () { r({ status: 200, text: JSON.stringify({ streams: [] }) }); }, 100); }); }
+            return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [] }) });
+        };
+        [72001, 72002, 72003].forEach(function (id) { S.wantHas("movie", id, null, false, "tt" + (7200000 + id - 72000)); });
+        return deepStarted.then(function () {
+            eq("2-pass: deep jobs wait in the queue", S.hasStats().queue, 2);
+            S.clearHas();
+            eq("clearHas: deep queue emptied", S.hasStats().queue, 0);
+            return new Promise(function (r) { setTimeout(r, 1500); });
+        }).then(function () {
+            eq("clearHas: no deep job runs after the clear", aioCalls, 1);
+            X.setPace(6000);
+        });
     })
 );
 
