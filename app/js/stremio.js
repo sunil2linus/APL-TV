@@ -339,7 +339,7 @@
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null, hasGen = 0, clearListeners = [];   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
-    var SHARED_GAP = 3500, sharedChain = Promise.resolve(), lastSharedAt = 0;
+    var SHARED_GAP = 6000, sharedChain = Promise.resolve(), lastSharedAt = 0;
     var NATIVE_GAP = 3000, nativeChain = Promise.resolve(), lastNativeAt = 0, nativePartialCooldownUntil = 0;
     var addonFails = {}, addonDownUntil = {}, addonParkCycles = {};
     var ADDON_DOWN_MS = 10 * 60000;
