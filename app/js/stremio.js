@@ -327,39 +327,43 @@
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
     var cacheVersion = TV.load("stremioHasV", 0) || 0;
-    if (cacheVersion < 8) {
+    if (cacheVersion < 9) {
         if (cacheVersion < 6) has = {};
         else {
-            // Re-check prior misses with all real video addons (e.g. KissKiss, X-KH) while keeping verified hits.
+            // Clear misses that may have been cached while a video addon was failing/parked; keep verified hits.
             Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2]) delete has[k]; });
         }
         TV.save("stremioHas", has);
-        TV.save("stremioHasV", 8);
+        TV.save("stremioHasV", 9);
     }
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null;   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
     var SHARED_GAP = 10000, sharedChain = Promise.resolve(), lastSharedAt = 0;
-    var addonFails = {}, addonDownUntil = {};
+    var addonFails = {}, addonDownUntil = {}, addonParkCycles = {};
     var ADDON_DOWN_MS = 10 * 60000;
     function addonIsDown(url) {
         if (!url) return false;
         var until = addonDownUntil[url] || 0;
         if (until > Date.now()) return true;
-        if (until) delete addonDownUntil[url];
+        if (until) { delete addonDownUntil[url]; delete addonFails[url]; }
         return false;
     }
     function noteAddonOk(url) {
         if (!url) return;
         delete addonFails[url];
         delete addonDownUntil[url];
+        delete addonParkCycles[url];
     }
     function noteAddonErr(url, isRateLimit) {
         if (!url || isRateLimit) return;
         addonFails[url] = (addonFails[url] || 0) + 1;
         if (addonFails[url] >= 3) {
-            addonDownUntil[url] = Date.now() + ADDON_DOWN_MS;
-            TV.log("stremio: parking failing background addon for 10m: " + url);
+            var cyc = (addonParkCycles[url] || 0) + 1;
+            addonParkCycles[url] = cyc;
+            var dur = cyc === 1 ? ADDON_DOWN_MS : cyc === 2 ? 30 * 60000 : 60 * 60000;
+            addonDownUntil[url] = Date.now() + dur;
+            TV.log("stremio: parking failing background addon for " + Math.round(dur / 60000) + "m: " + url);
         }
     }
     function isSharedProxyAddon(ad) {
@@ -506,7 +510,7 @@
         return o;
     }
     function clearHas() {
-        has = {}; cache = {}; retryQueue = []; addonFails = {}; addonDownUntil = {};
+        has = {}; cache = {}; retryQueue = []; addonFails = {}; addonDownUntil = {}; addonParkCycles = {};
         clearTimeout(retryTimer); retryTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
         TV.save("stremioHas", has); told();
@@ -552,12 +556,24 @@
             if (!imdb && TV.vodBudget.wait("https://api.themoviedb.org")) return { v: false, failed: true, rateLimited: true };
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
-            // fork: exclude non-video utility addons (Local Files, IMDb Ratings, Watch Next…) and focus background probing on primary direct addons (e.g. Torrentio) when present
+            // fork: exclude non-video utility addons (Local Files, IMDb Ratings, Watch Next…) while keeping all real video addons
             var baseList = probeAddonsOf(rawList);
-            var liveList = baseList.filter(function (x) { return !addonIsDown(x.url); });
+            var liveList = [], downRetryAt = 0;
+            baseList.forEach(function (x) {
+                if (addonIsDown(x.url)) {
+                    var u0 = addonDownUntil[x.url] || 0;
+                    if (u0 > Date.now() && (!downRetryAt || u0 < downRetryAt)) downRetryAt = u0;
+                } else {
+                    liveList.push(x);
+                }
+            });
+            var skippedDown = liveList.length < baseList.length;
             var list = liveList.length ? liveList : baseList, i = 0;
-            var failed = false, answered = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: a "no" kept 10 minutes only
+            var failed = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: kept pending until recovery
             var titleInfo = lookupTitle(type, tmdbId, imdb), deferred = false, retryAt = 0;
+            function noteRetry(at) {
+                if (at > Date.now() && (!retryAt || at < retryAt)) retryAt = at;
+            }
             function scanStreams(listStreams) {
                 var ok = false, rl = false;
                 (listStreams || []).forEach(function (st) {
@@ -575,20 +591,20 @@
             function next() {
                 if (job.expired || i >= list.length) return Promise.resolve(false);
                 var ad = list[i++], shared = isSharedProxyAddon(ad);
-                if (TV.vodBudget.wait(ad.url)) { rateLimited = true; failed = true; return next(); }
+                var adWait = TV.vodBudget.wait(ad.url);
+                if (adWait) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + adWait); return next(); }
                 function req(onSend) {
                     return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000, false, job, onSend);
                 }
                 return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
                     if (job.expired) return false;
-                    if (r && r.skipped) { rateLimited = true; failed = true; return next(); }
+                    if (r && r.skipped) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); return next(); }
                     var res = scanStreams(r && r.streams);
                     if (res.rl) {
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
-                        if (!res.ok) { rateLimited = true; failed = true; }
+                        if (!res.ok) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); }
                         TV.log("stremio: provider cooling down");
                     } else if (r && Array.isArray(r.streams)) {
-                        answered = true;
                         noteAddonOk(ad.url);
                     }
                     return res.ok || next();
@@ -597,9 +613,12 @@
                     if (rlErr) {
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
                         rateLimited = true;
+                        deferred = true;
+                        noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY));
                         TV.log("stremio: provider cooling down");
                     } else {
                         noteAddonErr(ad.url, false);
+                        if (addonDownUntil[ad.url]) { deferred = true; noteRetry(addonDownUntil[ad.url]); }
                     }
                     failed = true; return next();
                 });
@@ -621,8 +640,13 @@
                     return scanStreams(result.streams).ok;
                 }, function () { failed = true; return false; });
             }).then(function (v) {
-                var effectiveFail = failed && (!answered || rateLimited);
-                return { v: v, failed: effectiveFail, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt, best: best, langs: langs.join(",") };
+                // Never save a 24-hour "no good stream" miss when any eligible video addon failed or was parked/cooling down.
+                if (!v && skippedDown) {
+                    failed = true;
+                    deferred = true;
+                    noteRetry(downRetryAt || (Date.now() + HAS_RETRY));
+                }
+                return { v: v, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt, best: best, langs: langs.join(",") };
             });
         }).then(function (r) {
             if (job.expired) return false;
