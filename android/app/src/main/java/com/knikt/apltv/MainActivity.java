@@ -263,6 +263,7 @@ public class MainActivity extends Activity {
     private FrameLayout stage;
     private volatile float windowBrightness = -1f;
     private volatile boolean videoFullscreen = false;
+    private volatile boolean lastWifi = true;
     /* The page: the WebView and its settings (made again when Android stopped the old one, pageGone) */
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private WebView makePage() {
@@ -715,13 +716,15 @@ public class MainActivity extends Activity {
                 android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
                 if (cm == null) return true;
                 android.net.Network net = cm.getActiveNetwork();
-                if (net == null) return false;
+                if (net == null) return !visible ? lastWifi : false;
                 android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(net);
-                if (nc == null) return true;
-                return nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                if (nc == null) return !visible ? lastWifi : true;
+                boolean w = nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
                     || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
                     || nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-            } catch (Throwable ignored) { return true; }
+                lastWifi = w;
+                return w;
+            } catch (Throwable ignored) { return lastWifi; }
         }
         @JavascriptInterface public float getBrightness() {
             try {

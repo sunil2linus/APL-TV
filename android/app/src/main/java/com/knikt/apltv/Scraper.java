@@ -110,8 +110,13 @@ final class Scraper {
     // Multiple provider workers contribute to one scrape result.
     private static final class ScrapeProgress {
         private boolean incomplete;
+        private int succeeded;
         private long retryAt;
         private String holdHost = "";
+
+        synchronized void ok() {
+            succeeded++;
+        }
 
         synchronized void fail(long until) {
             fail(until, "");
@@ -126,7 +131,11 @@ final class Scraper {
         }
 
         synchronized ScrapeResult result(JSONArray streams) {
-            return new ScrapeResult(streams, incomplete, retryAt, holdHost);
+            // If at least one primary scraper answered HTTP 200 cleanly (e.g. Knaben or EZTV), do not
+            // poison every miss into an infinite incomplete/did-not-answer loop because a secondary host
+            // like apibay.org is persistently returning 429 on this IP.
+            boolean effIncomplete = incomplete && succeeded == 0;
+            return new ScrapeResult(streams, effIncomplete, effIncomplete ? retryAt : 0, effIncomplete ? holdHost : "");
         }
     }
     private static final int MAX_HITS = 15;
@@ -212,6 +221,16 @@ final class Scraper {
         }
     }
 
+    private static final Map<String, Integer> HOST_FAIL_CYCLES = new java.util.HashMap<>();
+
+    private static void noteHostOk(String urlStr) {
+        String h = hostOf(urlStr);
+        if (h.isEmpty()) return;
+        synchronized (HOST_HOLDS) {
+            HOST_FAIL_CYCLES.remove(h);
+        }
+    }
+
     private static long noteHostCooldown(String urlStr, int code, String retryAfter) {
         String h = hostOf(urlStr);
         if (h.isEmpty()) return 0;
@@ -231,7 +250,14 @@ final class Scraper {
                 }
             }
         }
-        long minMs = (until > now) ? 30000L : (code == 503 ? 60000L : 180000L);
+        int cyc;
+        synchronized (HOST_HOLDS) {
+            Integer prevC = HOST_FAIL_CYCLES.get(h);
+            cyc = (prevC == null ? 0 : prevC) + 1;
+            HOST_FAIL_CYCLES.put(h, cyc);
+        }
+        long backoffMs = cyc <= 1 ? 180000L : cyc == 2 ? 900000L : 3600000L;
+        long minMs = (until > now) ? 30000L : (code == 503 ? 60000L : backoffMs);
         long target = (until > now) ? Math.max(until, now + minMs) : (now + minMs);
         synchronized (HOST_HOLDS) {
             ensureHoldsLoaded();
@@ -877,6 +903,9 @@ final class Scraper {
         } else if (code == 401 || code == 403 || code == 408 || code >= 500) {
             VodTrace.log("SCRAPE_HTTP", "host=" + hostOf(url) + " code=" + code);
             progress.fail(0);
+        } else if (code >= 200 && code < 300) {
+            noteHostOk(url);
+            progress.ok();
         }
         return code >= 200 && code < 300;
     }
