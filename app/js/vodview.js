@@ -816,7 +816,7 @@
                 if (TV.isWifi && !TV.isWifi()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused on mobile data (resumes on Wi-Fi).</div>");
                 else if (TV.player && TV.player.isBuffering && TV.player.isBuffering()) h.push("<div style='font-size:24px;color:#ffd60a;margin-bottom:14px'>Paused while video is buffering.</div>");
                 var holds = (TV.vodBudget && TV.vodBudget.activeHolds ? TV.vodBudget.activeHolds() : []).slice();
-                if (st && st.nativeHoldMs > 0) holds.push({ host: "On-Device Scrapers", ms: st.nativeHoldMs });
+                if (st && st.nativeHoldMs > 0) holds.push({ host: st.nativeHoldHost || "On-Device Scrapers", ms: st.nativeHoldMs });
                 if (holds.length) {
                     h.push("<div style='font-size:23px;color:#ff9f0a;margin-bottom:14px'>Cooling down: " +
                         holds.map(function (x) { return esc(x.host) + " (" + fmtRemain(x.ms) + ")"; }).join(" · ") + "</div>");

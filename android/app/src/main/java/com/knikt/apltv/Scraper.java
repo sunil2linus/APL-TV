@@ -92,15 +92,18 @@ final class Scraper {
         final JSONArray streams;
         final boolean incomplete;
         final long retryAt;
+        final String holdHost;
 
-        ScrapeResult(JSONArray streams, boolean incomplete, long retryAt) {
+        ScrapeResult(JSONArray streams, boolean incomplete, long retryAt, String holdHost) {
             this.streams = streams;
             this.incomplete = incomplete;
             this.retryAt = retryAt;
+            this.holdHost = holdHost == null ? "" : holdHost;
         }
 
         String statusJson() {
-            return "{\"streams\":" + streams + ",\"incomplete\":" + incomplete + ",\"retryAt\":" + retryAt + "}";
+            return "{\"streams\":" + streams + ",\"incomplete\":" + incomplete + ",\"retryAt\":" + retryAt
+                    + ",\"holdHost\":" + JSONObject.quote(holdHost) + "}";
         }
     }
 
@@ -108,14 +111,22 @@ final class Scraper {
     private static final class ScrapeProgress {
         private boolean incomplete;
         private long retryAt;
+        private String holdHost = "";
 
         synchronized void fail(long until) {
+            fail(until, "");
+        }
+
+        synchronized void fail(long until, String host) {
             incomplete = true;
-            if (until > 0 && (retryAt == 0 || until < retryAt)) retryAt = until;
+            if (until > 0 && (retryAt == 0 || until < retryAt)) {
+                retryAt = until;
+                if (host != null && !host.isEmpty()) holdHost = host;
+            }
         }
 
         synchronized ScrapeResult result(JSONArray streams) {
-            return new ScrapeResult(streams, incomplete, retryAt);
+            return new ScrapeResult(streams, incomplete, retryAt, holdHost);
         }
     }
     private static final int MAX_HITS = 15;
@@ -298,18 +309,14 @@ final class Scraper {
             final long deadlineAt = System.currentTimeMillis() + DEADLINE_MS;
             List<Callable<List<Hit>>> tasks = new ArrayList<>();
 
-            if (validImdb) {
-                tasks.add(() -> scrapeZilean(cleanImdb, isSeries, season, episode, progress, background));
-            }
+            // Public Zilean (ElfHosted 404 retired) and yts.mx (NXDOMAIN) were removed so dead endpoints
+            // never poison every miss into incomplete/did-not-answer retries. Knaben + TPB + EZTV cover both.
             if (!primaryQuery.isEmpty()) {
                 tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
                 tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
             }
             if (isSeries && validImdb) {
                 tasks.add(() -> scrapeEztv(cleanImdb, season, episode, progress));
-            }
-            if (!isSeries && validImdb) {
-                tasks.add(() -> scrapeYts(cleanImdb, cleanTitle, progress));
             }
 
             if (tasks.isEmpty()) {
@@ -441,7 +448,7 @@ final class Scraper {
 
             if (earlyHit) {
                 // Early background answer: complete for "does it play?", not for Play / Versions, so not cached.
-                return new ScrapeResult(out, false, 0);
+                return new ScrapeResult(out, false, 0, "");
             }
             ScrapeResult result = progress.result(out);
             if (out.length() > 0 || !result.incomplete) {
@@ -853,13 +860,13 @@ final class Scraper {
     private static boolean canScrape(String url, ScrapeProgress progress) {
         long until = hostHeldUntil(url);
         if (until == 0) return true;
-        progress.fail(until);
+        progress.fail(until, hostOf(url));
         return false;
     }
 
     private static boolean acceptResponse(String url, HttpURLConnection conn, ScrapeProgress progress) throws IOException {
         int code = conn.getResponseCode();
-        if (code == 429 || code == 503) progress.fail(noteHostCooldown(url, code, conn.getHeaderField("Retry-After")));
+        if (code == 429 || code == 503) progress.fail(noteHostCooldown(url, code, conn.getHeaderField("Retry-After")), hostOf(url));
         else if (code == 401 || code == 403 || code == 408 || code >= 500) progress.fail(0);
         return code >= 200 && code < 300;
     }

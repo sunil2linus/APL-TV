@@ -338,7 +338,7 @@
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null, hasGen = 0, clearListeners = [];   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
     // fork: protect rate-limited addons (AIOStreams / ElfHosted / TorrentsDB / Comet / MediaFusion…) from background probe bursts
     var SHARED_GAP = 6000, sharedChain = Promise.resolve(), lastSharedAt = 0;
-    var NATIVE_GAP = 3000, nativeChain = Promise.resolve(), lastNativeAt = 0, nativePartialCooldownUntil = 0;
+    var NATIVE_GAP = 3000, nativeChain = Promise.resolve(), lastNativeAt = 0, nativePartialCooldownUntil = 0, nativeHoldHost = "";
     var addonFails = {}, addonDownUntil = {}, addonParkCycles = {};
     var ADDON_DOWN_MS = 10 * 60000;
     function addonIsDown(url) {
@@ -558,6 +558,7 @@
             queue: hasQueue.length + deepQueue.length + retryQueue.length, running: hasRunning + deepRunning, timeouts: hasTimeouts,
             addons: [], down: [], native: natOn, nativeProviders: natProv,
             nativeHoldMs: Math.max(nativeHoldMs(), nativePartialCooldownUntil > now ? nativePartialCooldownUntil - now : 0),
+            nativeHoldHost: nativePartialCooldownUntil > now ? nativeHoldHost : "",
             streamAddons: 0
         };
         var a = account(), rawA = ((a && a.addons) || []).filter(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); });
@@ -582,7 +583,7 @@
         hasQueue = []; deepQueue = []; hasWaiting = {}; retryQueue = [];
         failedDebrid = {}; failedHashes = {}; resolvedDebrid = {};
         addonFails = {}; addonDownUntil = {}; addonParkCycles = {};
-        hasTimeouts = 0; nativePartialCooldownUntil = 0;
+        hasTimeouts = 0; nativePartialCooldownUntil = 0; nativeHoldHost = "";
         clearTimeout(retryTimer); retryTimer = null;
         clearTimeout(hasGapTimer); hasGapTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
@@ -604,7 +605,7 @@
         if (!e[0] && e[5]) wakeAtNativeRetry(e[5]);
         return !!e[0];
     }
-    var NATIVE_SCRAPER_HOSTS = ["https://zilean.elfhosted.com", "https://api.knaben.org", "https://apibay.org", "https://eztvx.to", "https://yts.mx"];
+    var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://apibay.org", "https://eztvx.to"];
     function nativeHoldMs() {
         var longest = 0;
         NATIVE_SCRAPER_HOSTS.forEach(function (url) { longest = Math.max(longest, TV.vodBudget.wait(url)); });
@@ -630,7 +631,7 @@
             if (Array.isArray(raw)) return { streams: raw, incomplete: !raw.length, retryAt: 0 };
             if (!raw || !Array.isArray(raw.streams)) return { streams: [], incomplete: true, retryAt: 0 };
             var retryAt = Number(raw.retryAt) || 0;
-            return { streams: raw.streams, incomplete: !!raw.incomplete, retryAt: isFinite(retryAt) ? retryAt : 0 };
+            return { streams: raw.streams, incomplete: !!raw.incomplete, retryAt: isFinite(retryAt) ? retryAt : 0, holdHost: raw.holdHost || "" };
         });
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
@@ -786,7 +787,12 @@
                         deferred = true;
                         var rAt = result.retryAt > Date.now() ? result.retryAt : Date.now() + HAS_RETRY;
                         noteRetry(rAt);
-                        if (result.retryAt > Date.now()) nativePartialCooldownUntil = Math.max(nativePartialCooldownUntil, result.retryAt);
+                        if (result.retryAt > Date.now()) {
+                            if (result.retryAt >= nativePartialCooldownUntil) {
+                                nativePartialCooldownUntil = result.retryAt;
+                                if (result.holdHost) nativeHoldHost = result.holdHost;
+                            }
+                        }
                     }
                     return scanStreams(result && result.streams).ok;
                 }, function () { failed = true; return false; });
