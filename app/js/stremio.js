@@ -759,7 +759,7 @@
             if (d0 === 0) { pickIdx = qi; minDelay = 0; break; }
             if (d0 < minDelay) minDelay = d0;
         }
-        var fastFill = Object.keys(has).length < 150 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
+        var fastFill = Object.keys(has).length < 600 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
         var firstHostUrl = pickIdx >= 0 && probeA0.length ? probeA0[0].url : "";
         var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? Math.max(TV.vodBudget.delay(firstHostUrl, fastFill), nextMobileJobAt - Date.now()) : 0);
         if (delay) {

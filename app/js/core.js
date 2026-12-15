@@ -389,12 +389,12 @@
             var k = bucketKey(url), now = Date.now();
             var list = (startsByHost[k] || []).filter(function (t) { return t <= now && t > now - 30000; });
             startsByHost[k] = list;
-            var n = list.length, cap = fast ? 20 : 12, gap = fast ? 350 : 750;
+            var n = list.length, cap = fast ? 24 : 12, gap = fast ? 350 : 750;
             return Math.max(0, n ? list[n - 1] + gap - now : 0, n >= cap ? list[0] + 30000 - now : 0);
         }
         function reserve(url, fast) {
             var k = bucketKey(url), waitMs = delay(url, fast), now = Date.now();
-            var list = startsByHost[k] || [], n = list.length, cap = fast ? 20 : 12;
+            var list = startsByHost[k] || [], n = list.length, cap = fast ? 24 : 12;
             if (!waitMs) {
                 // Reserve up to four starts ahead per host in one write. A crash cannot refill the window.
                 if (!creditsByHost[k] || now >= (validByHost[k] || 0)) {

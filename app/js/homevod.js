@@ -830,7 +830,7 @@
         var S2 = TV.stremio;
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
         var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie", myGen = feedGen;
-        var cap = mobile() && !first ? 4 : (TV.SMALL ? 12 : 24), added = 0;
+        var cap = mobile() && !first ? 8 : (TV.SMALL ? 12 : 24), added = 0;
         for (var i = 0; i < refs.length && added < cap; i++) {
             var r = refs[i];
             if (!r || !r.id || (mine && mine[r.id])) continue;
