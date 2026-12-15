@@ -846,7 +846,7 @@
         var busy = (TV.player && TV.player.isBuffering && TV.player.isBuffering())
             || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
             || interactiveStreams > 0
-            || (isMob ? (pState === "OPENING" || pState === "BUFFERING") : (pState === "PLAYING" || pState === "OPENING" || pState === "BUFFERING"));
+            || pState === "OPENING" || pState === "BUFFERING";
         if (busy) {
             if (!hasPlayTimer) {
                 hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 3000);
