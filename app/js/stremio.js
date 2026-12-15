@@ -433,17 +433,23 @@
         return run;
     }
     function paceNative(fn, job) {
-        var run = nativeChain.then(function () {
-            if (job.expired) return { skipped: true };
-            var wait = Math.max(0, lastNativeAt + NATIVE_GAP - Date.now(), lastSharedAt + SHARED_GAP - Date.now());
+        var gate = nativeChain.then(function () {
+            if (job.expired) return false;
+            var now = Date.now();
+            var gapMs = (nativePartialCooldownUntil > now || nativeHoldMs() > 0) ? NATIVE_GAP : 1000;
+            var wait = Math.max(0, lastNativeAt + gapMs - now, lastSharedAt + SHARED_GAP - now);
             return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
-                if (job.expired) return { skipped: true };
-                return fn(function () { lastNativeAt = Date.now(); });
+                if (job.expired) return false;
+                lastNativeAt = Date.now();
+                return true;
             });
         });
-        run = Promise.race([run, job.stop]);
-        nativeChain = run.then(function () {}, function () {});
-        return run;
+        gate = Promise.race([gate, job.stop.then(function () { return false; })]);
+        nativeChain = gate.then(function () {}, function () {});
+        return gate.then(function (ok) {
+            if (!ok || job.expired) return { skipped: true };
+            return Promise.race([fn(function () { lastNativeAt = Date.now(); }), job.stop]);
+        });
     }
     function jitterNow(ttl) { return Date.now() - Math.round(Math.random() * ttl * 0.2); }   // fork: spread cache expiry so titles do not all expire in one burst
     var keepSoon = (TV.vodTimer || TV.debounce)(function () {
@@ -858,7 +864,8 @@
         var acc0 = account(), allA0 = (acc0 && acc0.addons) || [];
         var probeA0 = probeAddonsOf(allA0.filter(function (ad) { return gives(ad, "stream", "movie", "") || gives(ad, "stream", "series", ""); }));
         var hasDirectA0 = probeA0.some(function (ad) { return !isSharedProxyAddon(ad); });
-        var maxRun = (isMob && hasDirectA0) ? 2 : 1;
+        var nativeOnlyFast = !probeA0.length && hasNativeDebrid() && nativePartialCooldownUntil <= Date.now() && !nativeHoldMs();
+        var maxRun = ((isMob && hasDirectA0) || nativeOnlyFast) ? 2 : 1;
         var gap = isMob ? 250 : HAS_GAP;
         if (hasRunning >= maxRun || !hasQueue.length) { scheduleRetries(); return; }
         // Pick the first ready job across the entire queue so parked jobs never block ready jobs behind them.

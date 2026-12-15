@@ -1,5 +1,5 @@
 {
- "version": "1.4.17.206",
+ "version": "1.4.17.207",
  "loader": 1,
  "reinstall": "1.0.1",
  "notes": "Online subtitles: SubSource (with a free API key) and Subtitle Cat (no key, matched by title and year) added next to OpenSubtitles and SubDL",
