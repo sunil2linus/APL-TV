@@ -375,6 +375,22 @@
         var u = String((ad && ad.url) || ""), n = String((ad && ad.m && ad.m.name) || "");
         return /\b(local files|imdb ratings?|ratings?|watch ?next|trakt|rpdb|mdblist|letterboxd|simkl|opensubtitles|subdl|subsource|hanime)\b|watch-next\./i.test(u + " " + n);
     }
+    // Regional-only addons: skip in background probing when the title's original language clearly doesn't match
+    var REGIONAL_ADDONS = [
+        { re: /\btollywood\b/i, lang: "te" },
+        { re: /\bkollywood\b/i, lang: "ta" },
+        { re: /\bmollywood\b/i, lang: "ml" },
+        { re: /\bsandalwood\b/i, lang: "kn" },
+        { re: /\bbollywood\b/i, lang: "hi" }
+    ];
+    function addonMatchesLang(ad, lang) {
+        if (!lang) return true;
+        var txt = String((ad && ad.url) || "") + " " + String((ad && ad.m && ad.m.name) || "");
+        for (var i = 0; i < REGIONAL_ADDONS.length; i++) {
+            if (REGIONAL_ADDONS[i].re.test(txt)) return lang === REGIONAL_ADDONS[i].lang;
+        }
+        return true;
+    }
     function probeAddonsOf(rawList) {
         var video = (rawList || []).filter(function (x) { return !isNonVideoAddon(x); });
         if (!video.length) video = rawList || [];
@@ -556,8 +572,11 @@
             if (!imdb && TV.vodBudget.wait("https://api.themoviedb.org")) return { v: false, failed: true, rateLimited: true };
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
+            var titleInfo = lookupTitle(type, tmdbId, imdb), deferred = false, retryAt = 0;
             // fork: exclude non-video utility addons (Local Files, IMDb Ratings, Watch Next…) while keeping all real video addons
             var baseList = probeAddonsOf(rawList);
+            var langList = baseList.filter(function (x) { return addonMatchesLang(x, titleInfo && titleInfo.lang); });
+            if (langList.length) baseList = langList;
             var liveList = [], downRetryAt = 0;
             baseList.forEach(function (x) {
                 if (addonIsDown(x.url)) {
@@ -568,9 +587,8 @@
                 }
             });
             var skippedDown = liveList.length < baseList.length;
-            var list = liveList.length ? liveList : baseList, i = 0;
+            var list = liveList.length ? liveList : baseList;
             var failed = false, rateLimited = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: kept pending until recovery
-            var titleInfo = lookupTitle(type, tmdbId, imdb), deferred = false, retryAt = 0;
             function noteRetry(at) {
                 if (at > Date.now() && (!retryAt || at < retryAt)) retryAt = at;
             }
@@ -588,17 +606,17 @@
                 });
                 return { ok: ok, rl: rl };
             }
-            function next() {
-                if (job.expired || i >= list.length) return Promise.resolve(false);
-                var ad = list[i++], shared = isSharedProxyAddon(ad);
+            function probeOneAddon(ad, timeoutMs) {
+                if (job.expired) return Promise.resolve(false);
+                var shared = isSharedProxyAddon(ad);
                 var adWait = TV.vodBudget.wait(ad.url);
-                if (adWait) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + adWait); return next(); }
+                if (adWait) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + adWait); return Promise.resolve(false); }
                 function req(onSend) {
-                    return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", 15000, false, job, onSend);
+                    return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", timeoutMs, false, job, onSend);
                 }
                 return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
                     if (job.expired) return false;
-                    if (r && r.skipped) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); return next(); }
+                    if (r && r.skipped) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); return false; }
                     var res = scanStreams(r && r.streams);
                     if (res.rl) {
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
@@ -607,7 +625,7 @@
                     } else if (r && Array.isArray(r.streams)) {
                         noteAddonOk(ad.url);
                     }
-                    return res.ok || next();
+                    return res.ok;
                 }, function (e) {
                     var rlErr = !!(TV.vodBudget.wait(ad.url) || isRateLimitText(e && e.message));
                     if (rlErr) {
@@ -620,7 +638,31 @@
                         noteAddonErr(ad.url, false);
                         if (addonDownUntil[ad.url]) { deferred = true; noteRetry(addonDownUntil[ad.url]); }
                     }
-                    failed = true; return next();
+                    failed = true;
+                    return false;
+                });
+            }
+            function next() {
+                if (job.expired || !list.length) return Promise.resolve(false);
+                // Probe primary addon (#1, e.g. Torrentio RD) first so hits finish in 1 request with zero extra traffic.
+                return probeOneAddon(list[0], 15000).then(function (ok) {
+                    if (ok || job.expired || list.length <= 1) return ok;
+                    var rest = list.slice(1);
+                    var directRest = rest.filter(function (ad) { return !isSharedProxyAddon(ad); });
+                    var sharedRest = rest.filter(function (ad) { return isSharedProxyAddon(ad); });
+                    // Query remaining direct addons in parallel (10s timeout) instead of stacking serially.
+                    var directRun = directRest.length
+                        ? Promise.all(directRest.map(function (ad) { return probeOneAddon(ad, 10000); })).then(function (arr) { return arr.some(Boolean); })
+                        : Promise.resolve(false);
+                    return directRun.then(function (ok2) {
+                        if (ok2 || job.expired || !sharedRest.length) return ok2;
+                        var si = 0;
+                        function nextShared() {
+                            if (job.expired || si >= sharedRest.length) return Promise.resolve(false);
+                            return probeOneAddon(sharedRest[si++], 15000).then(function (ok3) { return ok3 || nextShared(); });
+                        }
+                        return nextShared();
+                    });
                 });
             }
             return next().then(function (v) {
@@ -760,18 +802,19 @@
             if (d0 < minDelay) minDelay = d0;
         }
         var fastFill = Object.keys(has).length < 600 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
+        var limitMob = isMob && !fastFill;
         var firstHostUrl = pickIdx >= 0 && probeA0.length ? probeA0[0].url : "";
-        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (isMob ? Math.max(TV.vodBudget.delay(firstHostUrl, fastFill), nextMobileJobAt - Date.now()) : 0);
+        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (limitMob ? Math.max(TV.vodBudget.delay(firstHostUrl, false), nextMobileJobAt - Date.now()) : 0);
         if (delay) {
             hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
             return;
         }
         var j = hasQueue.splice(pickIdx, 1)[0];
-        // Pace title preparation without consuming the outbound request allowance.
-        if (isMob) nextMobileJobAt = Date.now() + (fastFill ? 350 : 750);
+        // Pace steady-state mobile maintenance without throttling initial Wi-Fi catalog fill.
+        if (limitMob) nextMobileJobAt = Date.now() + 750;
         hasRunning++;
         (function (j) {
-            boundedCheck(j, isMob, fastFill).then(function (res) {
+            boundedCheck(j, limitMob, false).then(function (res) {
                 var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
                 hasRunning--;
                 var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
@@ -1552,5 +1595,5 @@
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
-                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

@@ -134,6 +134,12 @@ var sDvP7 = X.score(st("Torrentio\n4K", "Film.2024.2160p.UHD.BluRay.REMUX.DV.55 
 eq("score: DV P8 ranks above DV P7 Remux", sDvP8 > sDvP7, true);
 eq("score: HDR10 ranks above DV P7 Remux", sHdr10 > sDvP7, true);
 
+// Regional-only addons skipped on mismatched title languages
+eq("regional addon: tollywood matches Telugu", X.addonMatchesLang({ url: "https://example.com", m: { name: "tollywood" } }, "te"), true);
+eq("regional addon: tollywood skipped for Indonesian", X.addonMatchesLang({ url: "https://example.com", m: { name: "tollywood" } }, "id"), false);
+eq("regional addon: tollywood skipped for Korean", X.addonMatchesLang({ url: "https://example.com", m: { name: "tollywood" } }, "ko"), false);
+eq("regional addon: Torrentio RD matches any language", X.addonMatchesLang({ url: "https://torrentio.strem.fun", m: { name: "Torrentio RD" } }, "id"), true);
+
 // Cinemeta: found by its original name, answered with its English one
 var checks = [
     S.cinemetaFind("movie", ["Ain"], 2026, /indonesia/i).then(function (id) { eq("Cinemeta: Ain", id, "tt40597162"); }),

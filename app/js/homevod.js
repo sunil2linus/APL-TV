@@ -386,11 +386,10 @@
         if (!wake) wake = setTimeout(function () { wake = null; pump(); }, Math.min(ms, 60000));
     }
     function pump() {
-        while (running < (mobile() ? 2 : 4) && queue.length) {
+        while (running < 4 && queue.length) {
             if (document.hidden && TV.isWifi && !TV.isWifi()) { later(3000); return; }
             var delay = Math.max(TV.vodBudget.wait(API), nextStart - Date.now());
             if (delay > 0) { later(delay); return; }
-            if (mobile()) nextStart = Date.now() + 250;
             var j = queue.shift();
             running++;
             (function (j) {
@@ -742,7 +741,10 @@
         var maxP = pageCount(f);
         // Fetch page 1 first and publish immediately so a later page's 429/delay never hides page-1 movies
         fetchFeedPage(f, 1).then(function (r1) {
-            if (byKey[f.key]) changed();
+            if (byKey[f.key] === f) {
+                changed();
+                if (!feedWave[f.key]) itemsOf(f, (lists[f.key] || []).length, false, false);
+            }
             var limitP = Math.min(maxP, (r1 && r1.total) || maxP);
             var p = 2;
             function nextPage() {
@@ -750,7 +752,10 @@
                 var curP = p++;
                 if (donePages[f.key] && donePages[f.key][curP]) { nextPage(); return; }
                 fetchFeedPage(f, curP).then(function (rn) {
-                    if (byKey[f.key] && rn && rn.added) changed();
+                    if (byKey[f.key] === f && rn && rn.added) {
+                        changed();
+                        if (!feedWave[f.key]) itemsOf(f, (lists[f.key] || []).length, false, false);
+                    }
                     nextPage();
                 }, function () { nextPage(); });
             }
@@ -830,7 +835,7 @@
         var S2 = TV.stremio;
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
         var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie", myGen = feedGen;
-        var cap = mobile() && !first ? 8 : (TV.SMALL ? 12 : 24), added = 0;
+        var cap = TV.SMALL ? 12 : 24, added = 0;
         for (var i = 0; i < refs.length && added < cap; i++) {
             var r = refs[i];
             if (!r || !r.id || (mine && mine[r.id])) continue;
