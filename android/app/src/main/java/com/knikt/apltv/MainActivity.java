@@ -800,6 +800,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String debridStatus() { return Debrid.statusJson(MainActivity.this); }
         @JavascriptInterface public void setDebridKeys(String rdKey, String tbKey) { Debrid.setKeys(MainActivity.this, rdKey, tbKey); }
         @JavascriptInterface public void setScrapersEnabled(boolean on) { Debrid.setScrapersEnabled(MainActivity.this, on); }
+        /* Torrentio-style indexes the on-device scraper asks (js/stremio.js NATIVE_INDEXES), JSON [{name,url}] */
+        @JavascriptInterface public void setScraperIndexes(String json) { Scraper.setIndexes(MainActivity.this, json); }
         @JavascriptInterface public void testDebridAsync(int reqId, String service, String key) {
             new Thread(() -> {
                 boolean ok = "rd".equalsIgnoreCase(service) ? Debrid.testRd(key) : "tb".equalsIgnoreCase(service) && Debrid.testTb(key);

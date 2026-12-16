@@ -606,7 +606,19 @@
         if (!e[0] && e[5]) wakeAtNativeRetry(e[5]);
         return !!e[0];
     }
-    var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://apibay.org", "https://eztvx.to"];
+    /* fork: Torrentio-style indexes the on-device scraper (Scraper.java scrapeIndex) asks by IMDb id, with no debrid key
+       (the key stays on the device; RD/TorBox resolve there). Kept here so an OTA can add, drop or reconfigure one
+       (e.g. a Torrentio "providers=…|qualityfilter=…" path) without a new APK. APKs before 1.4.17.215 lack the bridge. */
+    var NATIVE_INDEXES = [
+        { name: "Torrentio", url: "https://torrentio.strem.fun" },
+        { name: "TorrentsDB", url: "https://torrentsdb.com" }
+    ];
+    (function syncNativeIndexes() {
+        var b = global.APLAndroid;
+        if (!TV.ANDROID || !b || !b.setScraperIndexes) return;
+        try { b.setScraperIndexes(JSON.stringify(NATIVE_INDEXES)); } catch (e) {}
+    })();
+    var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://apibay.org", "https://eztvx.to"].concat(NATIVE_INDEXES.map(function (x) { return x.url; }));
     function nativeHoldMs() {
         var longest = 0;
         NATIVE_SCRAPER_HOSTS.forEach(function (url) { longest = Math.max(longest, TV.vodBudget.wait(url)); });

@@ -41,7 +41,7 @@ import java.util.zip.GZIPInputStream;
  * Parallel public torrent scraper emitting Stremio-compatible stream JSON for Real-Debrid and TorBox.
  */
 final class Scraper {
-    private static final int THREAD_COUNT = 5;
+    private static final int THREAD_COUNT = 8;
     private static final Semaphore SCRAPE_GATE = new Semaphore(4);
     private static final ExecutorService SCRAPE_POOL = createScrapePool();
 
@@ -343,6 +343,14 @@ final class Scraper {
             }
             if (isSeries && validImdb) {
                 tasks.add(() -> scrapeEztv(cleanImdb, season, episode, progress));
+            }
+            // Torrentio-style indexes (IMDb-mapped torrent databases, asked without any debrid key: the key never leaves
+            // this device; Debrid.java checks the cache and resolves). One task per index, all merged and deduped by hash
+            // below, like AIOStreams does across addons.
+            if (validImdb && (!isSeries || (season > 0 && episode > 0))) {
+                for (final String[] idx : indexes(ctx)) {
+                    tasks.add(() -> scrapeIndex(idx[0], idx[1], cleanImdb, isSeries, season, episode, progress));
+                }
             }
 
             if (tasks.isEmpty()) {
@@ -837,6 +845,128 @@ final class Scraper {
         } catch (Throwable ignored) {
             progress.fail(0);
         }
+        return hits;
+    }
+
+    /* ---------- Torrentio-style indexes (Stremio stream JSON, no debrid config) ----------
+       Each is {name, base URL}. The list is set from JS (js/stremio.js NATIVE_INDEXES, so an OTA can add, drop or
+       reconfigure one, e.g. a Torrentio providers/filter path) and kept in prefs; DEFAULT_INDEXES until JS sets it. */
+    private static final String INDEX_PREFS = "aura_scraper_indexes";
+    private static final String[][] DEFAULT_INDEXES = {
+            {"Torrentio", "https://torrentio.strem.fun"},
+            {"TorrentsDB", "https://torrentsdb.com"}
+    };
+    private static volatile List<String[]> indexList = null;
+    private static final Pattern IDX_SEEDS = Pattern.compile("👤\\s*(\\d+)");
+    private static final Pattern IDX_SIZE = Pattern.compile("💾\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IDX_SOURCE = Pattern.compile("⚙️?\\s*([^\\n]+)");
+    private static final Pattern IDX_RES = Pattern.compile("(?i)(2160p|4k|1080p|720p)");
+
+    private static List<String[]> parseIndexes(String json) {
+        List<String[]> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length() && out.size() < 6; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String name = o.optString("name", "").trim();
+                String url = o.optString("url", "").trim().replaceAll("/manifest\\.json$", "").replaceAll("/+$", "");
+                if (name.isEmpty() || !url.startsWith("https://")) continue;
+                out.add(new String[]{name, url});
+            }
+        } catch (Throwable ignored) {
+            return null;
+        }
+        return out;
+    }
+
+    static List<String[]> indexes(Context ctx) {
+        List<String[]> cur = indexList;
+        if (cur != null) return cur;
+        List<String[]> parsed = null;
+        try {
+            if (ctx != null) {
+                String raw = ctx.getSharedPreferences(INDEX_PREFS, Context.MODE_PRIVATE).getString("list", null);
+                if (raw != null) parsed = parseIndexes(raw);
+            }
+        } catch (Throwable ignored) {
+        }
+        if (parsed == null) {
+            parsed = new ArrayList<>();
+            for (String[] d : DEFAULT_INDEXES) parsed.add(d);
+        }
+        indexList = parsed;
+        return parsed;
+    }
+
+    /** From JS: [{"name":"Torrentio","url":"https://torrentio.strem.fun"}, ...]; an empty array turns them all off. */
+    static void setIndexes(Context ctx, String json) {
+        List<String[]> parsed = parseIndexes(json == null ? "" : json);
+        if (parsed == null) return;
+        indexList = parsed;
+        SCRAPE_CACHE.clear();
+        try {
+            if (ctx != null) ctx.getSharedPreferences(INDEX_PREFS, Context.MODE_PRIVATE).edit().putString("list", json).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static long parseIndexSize(String text) {
+        Matcher m = IDX_SIZE.matcher(text);
+        if (!m.find()) return 0L;
+        try {
+            double v = Double.parseDouble(m.group(1).replace(',', '.'));
+            char u = Character.toUpperCase(m.group(2).charAt(0));
+            double mul = u == 'T' ? 1099511627776.0 : u == 'G' ? 1073741824.0 : u == 'M' ? 1048576.0 : 1024.0;
+            return (long) (v * mul);
+        } catch (Throwable e) {
+            return 0L;
+        }
+    }
+
+    /**
+     * One Torrentio-style index: GET {base}/stream/{movie|series}/{imdb[:s:e]}.json. Its streams carry infoHash and a
+     * title of "torrent name\n[file name\n]👤 seeders 💾 size ⚙️ tracker". The index maps torrents to the IMDb id itself,
+     * so no title matching is done; Debrid.java picks the episode's file in a season pack.
+     */
+    private static List<Hit> scrapeIndex(String name, String base, String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress) {
+        List<Hit> hits = new ArrayList<>();
+        try {
+            String id = isSeries ? imdb + ":" + season + ":" + episode : imdb;
+            String body = httpGet(base + "/stream/" + (isSeries ? "series" : "movie") + "/" + id + ".json", progress);
+            if (body == null || body.isEmpty()) return hits;
+            JSONArray arr = new JSONObject(body).optJSONArray("streams");
+            if (arr == null) return hits;
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject st = arr.optJSONObject(i);
+                if (st == null) continue;
+                String hash = st.optString("infoHash", "").trim().toLowerCase(Locale.US);
+                if (!HEX40_PATTERN.matcher(hash).matches()) continue;
+                String text = st.optString("title", "");
+                if (text.isEmpty()) text = st.optString("description", "");
+                String label = st.optString("name", "");
+                String[] lines = text.split("\n");
+                String torrent = lines.length > 0 ? lines[0].trim() : "";
+                JSONObject hints = st.optJSONObject("behaviorHints");
+                String file = hints != null ? hints.optString("filename", "").trim() : "";
+                if (torrent.isEmpty() || torrent.indexOf('\uD83D') >= 0) torrent = file;
+                if (torrent.isEmpty()) continue;
+                // the quality may only be in the addon's name line ("Torrentio\n4k") or in the episode's file name
+                if (resolutionRank(torrent) == 0) {
+                    Matcher rm = IDX_RES.matcher(file + " " + label);
+                    if (rm.find()) torrent = torrent + " " + rm.group(1);
+                }
+                Matcher sm = IDX_SEEDS.matcher(text);
+                int seeders = sm.find() ? safeInt(sm.group(1)) : 0;
+                long size = parseIndexSize(text);
+                Matcher srcm = IDX_SOURCE.matcher(text);
+                String tracker = srcm.find() ? srcm.group(1).trim() : "";
+                hits.add(new Hit(hash, torrent, size, seeders, tracker.isEmpty() ? name : name + "/" + tracker));
+            }
+        } catch (Throwable ignored) {
+            progress.fail(0);
+        }
+        VodTrace.log("SCRAPE_IDX", "index=" + name + " imdb=" + imdb + " hits=" + hits.size());
         return hits;
     }
 
