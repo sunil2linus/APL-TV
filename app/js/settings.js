@@ -89,69 +89,78 @@
                 rows.push({ label: "Android APK update needed",
                     desc: "Install the latest Aura TV APK to add the Torrentio and TorrentsDB indexes to the built-in scrapers." });
             }
-            function debridRow(label, service, connected, desc) {
-                return {
-                    label: label,
-                    value: connected ? "Connected" : "Not set",
-                    acc: "chevron",
-                    desc: desc,
-                    run: function (row) {
-                        var items = [{
-                            label: T("From Your Phone"),
-                            icon: "phone",
-                            run: function () { push(phonePage(null, "debrid")); }
-                        }, {
-                            label: T("With the Remote"),
-                            icon: "keyboard",
-                            run: function () {
-                                edit(row, {
-                                    value: "",
-                                    secret: true,
-                                    onCancel: function () { redraw(); },
-                                    onDone: function (v) {
-                                        v = String(v || "").replace(/\s+/g, "");
-                                        if (!v) { redraw(); return; }
-                                        var call = TV.stremio && TV.stremio.auraCall;
-                                        if (!call || !global.APLAndroid.testDebridAsync) { redraw(); return; }
-                                        TV.toast("Checking API key…");
-                                        call(function (reqId) {
-                                            global.APLAndroid.testDebridAsync(reqId, service, v);
-                                        }, 15000).then(function (res) {
-                                            if (!res || !res.ok) {
-                                                TV.toast("Invalid " + label.replace(" API Key", "") + " key.");
-                                                redraw();
-                                                return;
-                                            }
-                                            global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
-                                            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
-                                            TV.toast("Key saved");
-                                            redraw();
-                                        }, function () {
-                                            TV.toast("Could not verify key.");
-                                            redraw();
-                                        });
+            /* One service's key (Real-Debrid or TorBox). A phone: the key typed here, in the app's own dialog.
+               A TV: from your phone (QR code) or with the remote, as before. */
+            function debridKey(label, service, connected, row) {
+                if (onTouch()) {
+                    debridPrompt(service, label.replace(" API Key", ""), connected, function () { redraw(); });
+                    return;
+                }
+                var items = [{
+                    label: T("From Your Phone"),
+                    icon: "phone",
+                    run: function () { push(phonePage(null, "debrid")); }
+                }, {
+                    label: T("With the Remote"),
+                    icon: "keyboard",
+                    run: function () {
+                        edit(row, {
+                            value: "",
+                            secret: true,
+                            onCancel: function () { redraw(); },
+                            onDone: function (v) {
+                                v = String(v || "").replace(/\s+/g, "");
+                                if (!v) { redraw(); return; }
+                                var call = TV.stremio && TV.stremio.auraCall;
+                                if (!call || !global.APLAndroid.testDebridAsync) { redraw(); return; }
+                                TV.toast("Checking API key…");
+                                call(function (reqId) {
+                                    global.APLAndroid.testDebridAsync(reqId, service, v);
+                                }, 15000).then(function (res) {
+                                    if (!res || !res.ok) {
+                                        TV.toast("Invalid " + label.replace(" API Key", "") + " key.");
+                                        redraw();
+                                        return;
                                     }
+                                    global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+                                    if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                                    TV.toast("Key saved");
+                                    redraw();
+                                }, function () {
+                                    TV.toast("Could not verify key.");
+                                    redraw();
                                 });
                             }
-                        }];
-                        if (connected) {
-                            items.push({
-                                label: "Remove Key",
-                                danger: true,
-                                run: function () {
-                                    global.APLAndroid.setDebridKeys(service === "rd" ? "" : null, service === "tb" ? "" : null);
-                                    if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
-                                    TV.toast("Key removed");
-                                    redraw();
-                                }
-                            });
-                        }
-                        TV.menu(label, items);
+                        });
                     }
-                };
+                }];
+                if (connected) {
+                    items.push({
+                        label: "Remove Key",
+                        danger: true,
+                        run: function () {
+                            global.APLAndroid.setDebridKeys(service === "rd" ? "" : null, service === "tb" ? "" : null);
+                            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                            TV.toast("Key removed");
+                            redraw();
+                        }
+                    });
+                }
+                TV.menu(label, items);
             }
-            rows.push(debridRow("Real-Debrid API Key", "rd", !!dst.rd, "Play cached Real-Debrid streams directly on your TV using built-in scrapers."));
-            rows.push(debridRow("TorBox API Key", "tb", !!dst.tb, "Play cached TorBox streams directly on your TV using built-in scrapers."));
+            var dsNames = [dst.rd ? "Real-Debrid" : "", dst.tb ? "TorBox" : ""].filter(Boolean);
+            rows.push({
+                label: "Service Provider",
+                value: dsNames.length ? dsNames.join(" · ") : "Not set",
+                acc: "chevron",
+                desc: "Your Real-Debrid and/or TorBox account: Aura TV plays their cached streams directly, using the built-in scrapers. Choose one to add, change or remove its API key.",
+                run: function (row) {
+                    TV.menu("Service Provider", [
+                        { label: "Real-Debrid · " + (dst.rd ? "Connected" : "Not set"), run: function () { debridKey("Real-Debrid API Key", "rd", !!dst.rd, row); } },
+                        { label: "TorBox · " + (dst.tb ? "Connected" : "Not set"), run: function () { debridKey("TorBox API Key", "tb", !!dst.tb, row); } }
+                    ]);
+                }
+            });
             rows.push({
                 label: "Built-in On-Device Scrapers",
                 value: dst.scrapers ? "On" : "Off",
@@ -1220,32 +1229,103 @@
             TV.toast(T("TMDB key saved"));
         }, function () {});
     }
+    function onTouch() { return !!(document.body && document.body.classList.contains("is-touch")); }
+    /* A key typed on this device in the app's own dialog (phones, tablets): a field the phone's keyboard types into,
+       Save, Remove Key when one is set, Cancel. A tap outside the dialog or Back cancels; nothing is preselected to
+       fire on a stray tap. */
+    function keyPrompt(o) {
+        var wrap = el("div", "kprompt");
+        var inp = document.createElement("input");
+        inp.className = "kprompt__in";
+        inp.type = "text";
+        inp.value = o.value || "";
+        inp.placeholder = o.placeholder || "";
+        inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("autocorrect", "off");
+        inp.spellcheck = false;
+        wrap.appendChild(inp);
+        var ended = false, close = null;
+        function end() {
+            if (ended) return false;
+            ended = true;
+            try { inp.blur(); } catch (e) {}
+            global.removeEventListener("keydown", onBackKey, true);
+            return true;
+        }
+        function save() { if (end()) o.onSave(String(inp.value || "").replace(/\s+/g, "")); }
+        function cancel() { if (end() && o.onCancel) o.onCancel(); }
+        // Back while the phone's keyboard types into the field: the page's keys skip a field, so it is heard here
+        function onBackKey(e) {
+            if (e.keyCode === TV.KEY.RETURN || e.keyCode === TV.KEY.ESC) { e.preventDefault(); e.stopPropagation(); if (close) close(); cancel(); }
+        }
+        var buttons = [{ label: "Save", run: save }];
+        if (o.onRemove) buttons.push({ label: "Remove Key", danger: true, run: function () { if (end()) o.onRemove(); } });
+        buttons.push({ label: T("Cancel"), run: cancel });
+        close = TV.alert({ title: o.title, message: o.message, node: wrap, buttons: buttons, onCancel: cancel });
+        global.addEventListener("keydown", onBackKey, true);
+        inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); if (close) close(); save(); } });
+        setTimeout(function () { if (!ended) { try { inp.focus(); } catch (e) {} } }, 300);
+        return close;
+    }
+    /* One debrid key typed on this device: checked with the service, then kept (js/stremio.js auraCall) */
+    function verifyDebridKey(service, name, raw) {
+        var v = String(raw || "").replace(/\s+/g, "");
+        if (!v) return Promise.resolve(false);
+        var call = TV.stremio && TV.stremio.auraCall;
+        if (!call || !global.APLAndroid.testDebridAsync) {
+            global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+            TV.toast(name + " key saved");
+            return Promise.resolve(true);
+        }
+        TV.toast("Checking " + name + " key…");
+        return call(function (reqId) {
+            global.APLAndroid.testDebridAsync(reqId, service, v);
+        }, 15000).then(function (res) {
+            if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return false; }
+            global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
+            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+            TV.toast(name + " key saved");
+            return true;
+        }, function () {
+            TV.toast("Could not verify " + name + " key.");
+            return false;
+        });
+    }
+    /* Real-Debrid or TorBox, on a phone: its key in the app's dialog; a wrong key opens the dialog again with it */
+    function debridPrompt(service, name, connected, after, typed) {
+        keyPrompt({
+            title: name,
+            message: "Paste your " + name + " API key. " + (service === "rd" ? "Find it at real-debrid.com/apitoken." : "Find it at torbox.app › Settings › API Key."),
+            placeholder: name + " API key",
+            value: typed || "",
+            onSave: function (v) {
+                if (!v) { if (after) after(); return; }
+                verifyDebridKey(service, name, v).then(function (ok) {
+                    if (ok) { if (after) after(true); }
+                    else debridPrompt(service, name, connected, after, v);
+                });
+            },
+            onRemove: connected ? function () {
+                global.APLAndroid.setDebridKeys(service === "rd" ? "" : null, service === "tb" ? "" : null);
+                if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                TV.toast("Key removed");
+                if (after) after();
+            } : null,
+            onCancel: function () { if (after) after(); }
+        });
+    }
+    /* Real-Debrid and TorBox side by side (a phone): tap one to type its key */
+    function debridChooser(after) {
+        var dst = { rd: false, tb: false };
+        try { dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst; } catch (e) {}
+        TV.menu("Service Provider", [
+            { label: "Real-Debrid · " + (dst.rd ? "Connected" : "Not set"), run: function () { debridPrompt("rd", "Real-Debrid", !!dst.rd, after); } },
+            { label: "TorBox · " + (dst.tb ? "Connected" : "Not set"), run: function () { debridPrompt("tb", "TorBox", !!dst.tb, after); } }
+        ]);
+    }
     function takeDebridKeys(rdKey, tbKey) {
         if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.setDebridKeys) return Promise.resolve(false);
-        var call = TV.stremio && TV.stremio.auraCall;
-        function verifyAndSave(service, name, raw) {
-            var v = String(raw || "").replace(/\s+/g, "");
-            if (!v) return Promise.resolve(false);
-            if (!call || !global.APLAndroid.testDebridAsync) {
-                global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
-                if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
-                TV.toast(name + " key saved");
-                return Promise.resolve(true);
-            }
-            TV.toast("Checking " + name + " key…");
-            return call(function (reqId) {
-                global.APLAndroid.testDebridAsync(reqId, service, v);
-            }, 15000).then(function (res) {
-                if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return false; }
-                global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
-                if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
-                TV.toast(name + " key saved");
-                return true;
-            }, function () {
-                TV.toast("Could not verify " + name + " key.");
-                return false;
-            });
-        }
+        var verifyAndSave = verifyDebridKey;
         var rdSent = !!String(rdKey || "").trim(), tbSent = !!String(tbKey || "").trim();
         return Promise.all([verifyAndSave("rd", "Real-Debrid", rdKey), verifyAndSave("tb", "TorBox", tbKey)]).then(function (rs) {
             return !!(rs && (rdSent || tbSent) && (!rdSent || rs[0]) && (!tbSent || rs[1]));
@@ -1275,7 +1355,19 @@
             btnRow.appendChild(localBtn);
             tiles.push(localBtn);
             handlers.push(function () {
-                if (keyMode === "tmdb") {
+                if (keyMode === "tmdb" && onTouch()) {
+                    keyPrompt({
+                        title: "TMDB API Key", message: "Paste your TMDB API key (v3 key or v4 Read Access Token).", placeholder: "TMDB API key",
+                        value: TV.meta && TV.meta.key ? TV.meta.key() : "",
+                        onSave: function (tv) {
+                            if (!tv) return;
+                            TV.toast("Checking API key…");
+                            takeTmdbKey(tv).then(function () { if (TV.meta && TV.meta.key && TV.meta.key() === tv) { stopPhone(); pop(); } });
+                        }
+                    });
+                } else if (keyMode === "debrid" && onTouch()) {
+                    debridChooser(function (ok) { if (ok) { stopPhone(); pop(); } });
+                } else if (keyMode === "tmdb") {
                     var v = global.prompt ? global.prompt("Paste your TMDB API Key (v3 key or v4 Read Access Token):", TV.meta && TV.meta.key ? TV.meta.key() : "") : "";
                     v = String(v || "").replace(/\s+/g, "");
                     if (!v) return;
@@ -1549,6 +1641,8 @@
         push(phonePage(null, "tmdb"));
     };
     TV.settings.openDebrid = function () {
+        // a phone: Real-Debrid and TorBox to tap, each key typed here (no QR code to scan with the same phone)
+        if (onTouch() && TV.ANDROID && global.APLAndroid && global.APLAndroid.debridStatus) { debridChooser(function () { if (visible) redraw(); }); return; }
         var cur = pages[pages.length - 1];
         if (cur && cur.onLeave) cur.onLeave();
         pages = [mainPage()];

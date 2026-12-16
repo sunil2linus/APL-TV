@@ -870,6 +870,21 @@
             }
         }
 
+        // 5b. A button of a page's own (Settings pages, the empty Home's buttons, the hero's…): the tapped one acts,
+        // never the one that happened to have the focus (stepping to it with keys could miss and press that one)
+        for (var nt = target; nt && nt !== document && nt.nodeType === 1; nt = nt.parentNode) {
+            var tn = nt._tvNav;
+            if (!tn || !scope.contains(nt)) continue;
+            var ti = tn.tiles ? tn.tiles.indexOf(nt) : -1;
+            if (ti < 0) continue;
+            ensureViewFocus();
+            tn.focus(ti);
+            if (TV.sound && TV.sound.select) TV.sound.select();
+            TV.keyAt = Date.now();
+            tn.ok();
+            return;
+        }
+
         // 6. Channel rows (.crow / .lrow) & VOD Diagnostics
         var crowRow = closest(target, ".crow, .lrow");
         if (crowRow && scope.contains(crowRow)) {
