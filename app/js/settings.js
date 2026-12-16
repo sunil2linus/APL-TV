@@ -192,25 +192,33 @@
         var subdlKey = TV.load("subdlKey", "");
         rows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
             desc: "Online subtitles from SubDL as well as OpenSubtitles, ranked together (made for this file first, then release match). Get a free key at subdl.com › Panel › API.",
-            run: function (row) {
-                edit(row, { value: subdlKey, onCancel: function () { redraw(); }, onDone: function (v) {
-                    v = String(v || "").replace(/\s+/g, "");
-                    TV.save("subdlKey", v);
-                    TV.toast(v ? "SubDL key saved" : "SubDL key removed");
-                    redraw();
-                } });
-            } });
+            run: function (row) { subKey(row, "SubDL", "subdlKey"); } });
         var ssKey = TV.load("subsourceKey", "");
         rows.push({ label: "SubSource API Key", value: ssKey ? "••••••••" : T("Not set"), acc: "chevron",
             desc: "Online subtitles from SubSource too (many Asian and regional films). Get a free key at subsource.net › Dashboard › API. Subtitle Cat is searched without a key.",
-            run: function (row) {
-                edit(row, { value: ssKey, onCancel: function () { redraw(); }, onDone: function (v) {
-                    v = String(v || "").replace(/\s+/g, "");
-                    TV.save("subsourceKey", v);
-                    TV.toast(v ? "SubSource key saved" : "SubSource key removed");
-                    redraw();
-                } });
-            } });
+            run: function (row) { subKey(row, "SubSource", "subsourceKey"); } });
+        /* A subtitle site's key, like Real-Debrid's and TorBox's: a phone types it in the app's dialog; a TV takes it
+           from your phone (QR code, an APK from 1.4.17.224 on) or with the remote */
+        function subKey(row, name, store) {
+            var cur = TV.load(store, "");
+            function put(v) {
+                v = String(v || "").replace(/\s+/g, "");
+                TV.save(store, v);
+                TV.toast(v ? name + " key saved" : name + " key removed");
+                redraw();
+            }
+            if (onTouch()) {
+                keyPrompt({ title: name + " API Key", message: "Paste your " + name + " API key.", placeholder: name + " API key", value: cur,
+                    onSave: function (v) { if (v) put(v); }, onRemove: cur ? function () { put(""); } : null });
+                return;
+            }
+            var items = [
+                { label: T("From Your Phone"), icon: "phone", run: function () { push(phonePage(null, "subs")); } },
+                { label: T("With the Remote"), icon: "keyboard", run: function () { edit(row, { value: cur, onCancel: function () { redraw(); }, onDone: put }); } }
+            ];
+            if (cur) items.push({ label: "Remove Key", danger: true, run: function () { put(""); } });
+            TV.menu(name + " API Key", items);
+        }
         if (hasDebrid) {
             rows.push({
                 label: "Built-in On-Device Scrapers",
@@ -1220,7 +1228,7 @@
     /* ---------- from the phone (QR code) ---------- */
     /* addonFor: a Stremio source's id; keyMode: "debrid" or "tmdb" for a dedicated key-entry screen on the phone */
     function phonePage(addonFor, keyMode) {
-        var title = addonFor ? T("Paste an Addon's Link") : keyMode === "debrid" ? "Debrid API Keys (Phone)" : keyMode === "tmdb" ? "TMDB Key (Phone)" : T("From Your Phone");
+        var title = addonFor ? T("Paste an Addon's Link") : keyMode === "debrid" ? "Debrid API Keys (Phone)" : keyMode === "tmdb" ? "TMDB Key (Phone)" : keyMode === "subs" ? "Subtitle API Keys (Phone)" : T("From Your Phone");
         return { title: title, custom: function () { drawPhone(addonFor, keyMode); }, onLeave: stopPhone, rows: [] };
     }
     /* A TMDB key from the phone: checked with TMDB, then kept like one typed in Settings (not over APL Launcher Setup's) */
@@ -1332,6 +1340,7 @@
         var step3 = addonFor ? T("Choose M3U, paste the addon's link in the address field, then tap Send to the screen.")
             : keyMode === "debrid" ? "Paste your Real-Debrid and/or TorBox API key, then tap Send to the screen."
             : keyMode === "tmdb" ? "Paste your TMDB API key, then tap Send to the screen."
+            : keyMode === "subs" ? "Paste your SubDL and/or SubSource API key, then tap Send to the screen."
             : T("Type or paste your Xtream details, your M3U link, or your Jellyfin, Emby or Plex server, then tap Send to the screen.");
         steps.innerHTML =
             "<div class='step'><b>1</b><span>" + esc(T("Connect your phone to the same Wi-Fi as the screen.")) + "</span></div>" +
@@ -1394,6 +1403,8 @@
                     var keyJobs = [];
                     if (it.tmdb) keyJobs.push(takeTmdbKey(it.tmdb));
                     if (it.rdKey || it.tbKey) keyJobs.push(takeDebridKeys(it.rdKey, it.tbKey));
+                    if (it.subdlKey) { TV.save("subdlKey", String(it.subdlKey).replace(/\s+/g, "")); TV.toast("SubDL key saved"); }
+                    if (it.ssKey) { TV.save("subsourceKey", String(it.ssKey).replace(/\s+/g, "")); TV.toast("SubSource key saved"); }
                     if (it.type === "key") {
                         state.innerHTML = "<i></i>" + esc(T("Received! Loading…"));
                         Promise.all(keyJobs).then(function () {
