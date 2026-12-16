@@ -583,6 +583,9 @@
         if (old) node.removeChild(old);
         im.className = "card__img";
         node.insertBefore(im, node.firstChild);
+        // css/tv2.css: the focused cover's ambient glow, its own picture blurred behind it (its colours at its edges)
+        var card = node.parentNode;
+        if (card && card.style && card.style.setProperty && im.src) { card.style.setProperty("--glow", "url(\"" + String(im.src).replace(/"/g, "%22") + "\")"); card.classList.add("has-glow"); }
         var fb = node.querySelector(".card__fallback");
         if (fb) fb.style.display = "none";
     }

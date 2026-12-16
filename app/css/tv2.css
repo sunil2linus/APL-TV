@@ -1094,6 +1094,16 @@ body:not(.is-light) .card.is-focused .card__art::after, body:not(.is-light) .ep.
     background: linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 14%, rgba(255,255,255,0) 86%, rgba(255,255,255,0.04) 100%);
     box-shadow: inset 0 0 0 1px rgba(255,255,255,0.20), inset 0 1px 1px rgba(255,255,255,0.38), inset 0 0 16px rgba(255,255,255,0.10); }
 body:not(.is-light) .card.is-focused .card__cap { color: #fff; }
+/* Ambient glow (as YouTube's ambient mode): the cover's own picture, blurred and a little larger, behind it, so the
+   glow round the focused tile takes the colours at its edges. Covers without a picture keep the glass glow. */
+body:not(.is-light) .card--poster::before, body:not(.is-light) .card--wide::before {
+    content: ""; position: absolute; left: 0; top: 0; width: 100%; z-index: -1; pointer-events: none; border-radius: 18px;
+    background: var(--glow, none) center / cover no-repeat; opacity: 0; transform: scale(1.06); filter: blur(26px) saturate(1.5) brightness(1.1); }
+body:not(.is-light) .card--poster::before { aspect-ratio: 2 / 3; }
+body:not(.is-light) .card--wide::before { aspect-ratio: 16 / 9; }
+body:not(.is-light) .card--poster.is-focused::before, body:not(.is-light) .card--wide.is-focused::before { opacity: 0.75; transition: opacity 260ms ease 80ms; }
+body:not(.is-light) .card.has-glow.is-focused .card__art { box-shadow: 0 34px 50px -18px rgba(0,0,0,0.85); }
+.reduce-motion .card::before { display: none !important; }
 /* Light Mode: the white ring that shows which cover has the focus */
 body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 0 0 5px #fff, 0 16px 30px rgba(0,0,0,0.5) !important; }
 /* Animations off: no lift, no sheen; the white ring tells the focus */
