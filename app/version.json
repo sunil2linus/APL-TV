@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.225",
+ "version": "1.4.17.226",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Online subtitles: an online subtitle with the very text of the video's own is detected and the next one tried; both Subtitle Cat uploads listed; the Subtitles menu says which sources need a free key",
+ "notes": "Smoother glass UI: Home keeps unchanged rows when My List or titles change, title pages no longer flicker or swap the name for the logo, the focus glow is no longer cut at the top, VOD Diagnostics works with the remote, English rows list as many titles as other languages.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

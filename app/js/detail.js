@@ -27,6 +27,9 @@
     }
 
     var bgToken = 0;
+    /* A better backdrop found later (TMDB's after the playlist's) is taken only while none shows yet: swapping the
+       picture under a page already on screen flashed the whole page */
+    function laterBg(url) { if (!bgEl.style.backgroundImage) setBg(url); }
     function setBg(url) {
         url = TV.sized(url, "w1280");
         if (!url) return;
@@ -63,7 +66,7 @@
         if (opts.push && item && isOpen) history.push(item);
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
         else if (!opts.push && !opts.back) history = [];
-        item = it; meta = null; certInfo = null; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
+        item = it; meta = null; certInfo = null; keptTitle = null; keptStrips = {}; titleShown = false; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
         var my = ++token, wantResume = !!(opts.resume && it.kind === "series");
         isOpen = true;
         root.classList.add("is-open");
@@ -80,7 +83,7 @@
         if (cachedMeta) {
             meta = cachedMeta;
             if (it.kind === "series") tmdbTv = cachedMeta.tmdbId;
-            if (cachedMeta.backdrop && !it.backdrop) setBg(cachedMeta.backdrop);
+            if (cachedMeta.backdrop && !it.backdrop) laterBg(cachedMeta.backdrop);
             loadExtras(my);
         }
         stremioFor(it, cachedMeta, my);
@@ -103,7 +106,7 @@
             meta = m;
             stremioFor(it, m, my);
             if (it.kind === "series") tmdbTv = m.tmdbId;
-            if (m.backdrop) setBg(m.backdrop);
+            if (m.backdrop) laterBg(m.backdrop);
             drawSoon();
             loadExtras(my);
             if (TV.DEV) TV.log("detail complete in " + (Date.now() - t0) + " ms");
@@ -148,7 +151,7 @@
             var changed = m !== meta;
             meta = m;
             if (it.kind === "series") tmdbTv = m.tmdbId;
-            if (changed && m.backdrop) setBg(m.backdrop);
+            if (changed && m.backdrop) laterBg(m.backdrop);
             if (changed) { drawSoon(); extraLists = {}; loadExtras(my); }
             stremioFor(it, m, my);
             if (it.kind === "series") enrichSeason();
@@ -226,7 +229,46 @@
     }
     function seasonDone(k) { var l = seasons[k] || []; return l.length > 0 && l.every(function (e) { return D.watched(item, e); }); }
 
-    /* ---------- drawing ---------- */
+    /* ---------- drawing ----------
+       The page is drawn again as its parts arrive (TMDB, the age rating, the saga, More Like This…), up to six times
+       in its first second. What did not change is kept, not made again: the title (or its logo, which used to show as
+       plain text first and then swap) and each row of covers whose titles are the same, so nothing on screen blinks. */
+    var keptTitle = null, keptStrips = {}, titleShown = false, logoOk = TV.logoSeen || (TV.logoSeen = {});
+    function titleNode(it, m) {
+        var text = (!it.virtual && it.name) ? it.name : (m.title || it.title || it.name), logo = m.logo || "";
+        var k = text + "|" + logo + "|" + (meta === null ? 0 : 1);
+        if (keptTitle && keptTitle.k === k) return keptTitle.node;
+        if (keptTitle && keptTitle.logo && keptTitle.logo === logo && keptTitle.node.tagName === "IMG") { keptTitle.k = k; return keptTitle.node; }
+        var title = el("div", "detail__title", esc(text)), box = { k: k, node: title, logo: logo };
+        keptTitle = box;
+        if (logo && logoOk[logo]) {                   // its logo seen before: straight away
+            var im0 = el("img", "detail__logo"); im0.src = logo; box.node = im0; titleShown = true;
+            return im0;
+        }
+        // The name waits a moment, unseen, for the logo (or for TMDB to say there is none), then fades in once
+        if (!titleShown && (logo || meta === null)) {
+            title.classList.add("is-waiting");
+            setTimeout(function () { title.classList.remove("is-waiting"); titleShown = true; }, logo ? 900 : 700);
+        } else titleShown = true;
+        if (logo) {
+            var im = el("img", "detail__logo is-new");
+            im.onload = function () {
+                logoOk[logo] = 1;
+                if (keptTitle !== box) return;
+                box.node = im; titleShown = true;
+                if (title.parentNode) title.parentNode.replaceChild(im, title);
+            };
+            im.src = logo;
+        }
+        return title;
+    }
+    function keptStrip(id, items, make, idOf) {
+        var sig = items.map(idOf || function (x) { return x && (x.id || ""); }).join(","), was = keptStrips[id];
+        if (was && was.sig === sig) return was.strip;
+        var s = make();
+        keptStrips[id] = { sig: sig, strip: s };
+        return s;
+    }
     function draw() {
         var it = item, m = meta || {};
         var keepZone = zone, keepBtn = btnNav ? btnNav.index : 0, keep = {};
@@ -237,9 +279,7 @@
 
         // ---- the first screen: everything one under the other, anchored at the bottom ----
         mainEl = el("div", "detail__main");
-        var title = el("div", "detail__title", esc((!it.virtual && it.name) ? it.name : (m.title || it.title || it.name)));
-        mainEl.appendChild(title);
-        if (m.logo) { var im = el("img", "detail__logo"); im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; im.src = m.logo; }
+        mainEl.appendChild(titleNode(it, m));
         var bits = [];
         var age = TV.meta.certBadge(certInfo);
         if (age) bits.push(age);
@@ -328,8 +368,14 @@
             });
             sectionEl.appendChild(seasonRow);
             var eps = displayEps(seasonKeys[seasonIndex]);
-            epStrip = new TV.Strip({ items: eps, height: 400, left: 0, width: 1728, gap: 32, make: makeEp, onFocus: function () {} });
-            epStrip.root.className = "detail__eps";
+            epStrip = keptStrip("eps:" + seasonKeys[seasonIndex], eps, function () {
+                var s0 = new TV.Strip({ items: eps, height: 400, left: 0, width: 1728, gap: 32, make: makeEp, onFocus: function () {} });
+                s0.root.className = "detail__eps";
+                return s0;
+            }, function (e) {           // an episode watched or part-watched since: its row drawn again
+                var er = D.resumeOf(it.id + "|" + e.id);
+                return e.id + (e._name ? "n" : "") + (e._still ? "s" : "") + (D.watched(it, e) ? "w" : "") + (er && er.dur ? ":" + Math.round(100 * er.pos / er.dur) : "");
+            });
             sectionEl.appendChild(epStrip.root);
             if (keep.eps >= 0 && keep.eps !== undefined) epStrip.focus(Math.min(keep.eps, eps.length - 1), true);
             else if (start && eps.length <= 20) { var si = eps.indexOf(start.ep); if (si >= 0) epStrip.focus(si, true); }
@@ -339,8 +385,11 @@
         ["saga", "similar", "director"].forEach(function (id) {
             var x = extraLists[id];
             if (!x || !x.items.length) return;
-            var s = new TV.Strip({ title: x.title, items: x.items, height: 440, left: 0, width: 1728, make: function (t) { return TV.card.poster(t); } });
-            s.root.classList.add("detail__row");
+            var s = keptStrip(id, x.items, function () {
+                var s0 = new TV.Strip({ title: x.title, items: x.items, height: 440, left: 0, width: 1728, make: function (t) { return TV.card.poster(t); } });
+                s0.root.classList.add("detail__row");
+                return s0;
+            });
             sectionEl.appendChild(s.root);
             extras.push({ id: id, strip: s });
             if (keep[id] !== undefined) s.focus(Math.min(keep[id], x.items.length - 1), true);
@@ -350,8 +399,11 @@
         if (castList.length) {
             castEl = el("div", "detail__cast");
             castEl.appendChild(el("div", "detail__h", esc(T("Cast & Crew"))));
-            castStrip = new TV.Strip({ items: castList, height: 300, left: 0, width: 1728, gap: 26, make: makePerson });
-            castStrip.root.className = "detail__caststrip";
+            castStrip = keptStrip("cast", castList, function () {
+                var s0 = new TV.Strip({ items: castList, height: 300, left: 0, width: 1728, gap: 26, make: makePerson });
+                s0.root.className = "detail__caststrip";
+                return s0;
+            }, function (c) { return c.id; });
             castEl.appendChild(castStrip.root);
             sectionEl.appendChild(castEl);
             if (keep.cast !== undefined) castStrip.focus(Math.min(keep.cast, castList.length - 1), true);
@@ -880,6 +932,7 @@
                     seasonIndex = n; TV.sound.tick();
                     var eps = displayEps(seasonKeys[seasonIndex]);
                     epStrip.items = eps; epStrip.index = 0; epStrip.scroll = 0; epStrip.build(); epStrip.focus(0, true);
+                    Object.keys(keptStrips).forEach(function (k) { if (keptStrips[k].strip === epStrip) delete keptStrips[k]; });
                     paint(); enrichSeason();
                 }
                 return;
