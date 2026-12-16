@@ -78,10 +78,12 @@
                 desc: "Add languages and genre categories (like Horror, Thriller, Action), choose Movies or Series, and sort their order.",
                 run: function () { push(homeConfigPage()); } });
         }
-        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.debridStatus) {
-            var dst = { rd: false, tb: false, scrapers: false };
+        // Service Provider, TMDB and the subtitle sites' keys together, the scrapers that use them right after
+        var hasDebrid = !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.debridStatus);
+        var dst = { rd: false, tb: false, scrapers: false };
+        if (hasDebrid) {
             try { dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst; } catch (e) {}
-            rows.push({ section: "Debrid & Built-in Scrapers" });
+            rows.push({ section: "Service Provider & API Keys" });
             if (dst.scrapers && !global.APLAndroid.scrapeWithStatusAsync) {
                 rows.push({ label: "Android APK update needed",
                     desc: "Install the latest Aura TV APK to get native scraper cooldown reporting." });
@@ -161,6 +163,55 @@
                     ]);
                 }
             });
+        }
+        if (!hasDebrid) rows.push({ section: "API Keys" });
+        var src = TV.meta.keySource();
+        rows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
+            desc: T("Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here."),
+            run: function (row) {
+                if (src === "setup") return;
+                if (onTouch()) { tmdbPrompt(function () { redraw(); }); return; }
+                // typed with the remote here, or on the phone (the key alone: the playlist fields stay empty)
+                TV.menu(T("TMDB Key"), [{ label: T("With the Remote"), icon: "keyboard", run: function () { remote(row); } },
+                                        { label: T("From Your Phone"), icon: "phone", run: function () { push(phonePage(null, "tmdb")); } }]);
+            } });
+        function remote(row) {
+                edit(row, { value: TV.load("tmdbKey", ""), onDone: function (v) {
+                    v = String(v || "").replace(/\s+/g, "");
+                    if (!v) { TV.save("tmdbKey", ""); TV.meta.setKey(""); redraw(); return; }
+                    TV.meta.testKey(v).then(function (ok) {
+                        if (!ok) { TV.toast(T("TMDB did not accept this key.")); redraw(); return; }
+                        TV.save("tmdbKey", v); TV.meta.setKey(v);
+                        if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
+                        TV.toast(T("TMDB key saved"));
+                        redraw();
+                    });
+                } });
+        }
+        // Aura TV: SubDL, a second online subtitle provider next to OpenSubtitles (js/subfind.js); free key at subdl.com
+        var subdlKey = TV.load("subdlKey", "");
+        rows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
+            desc: "Online subtitles from SubDL as well as OpenSubtitles, ranked together (made for this file first, then release match). Get a free key at subdl.com › Panel › API.",
+            run: function (row) {
+                edit(row, { value: subdlKey, onCancel: function () { redraw(); }, onDone: function (v) {
+                    v = String(v || "").replace(/\s+/g, "");
+                    TV.save("subdlKey", v);
+                    TV.toast(v ? "SubDL key saved" : "SubDL key removed");
+                    redraw();
+                } });
+            } });
+        var ssKey = TV.load("subsourceKey", "");
+        rows.push({ label: "SubSource API Key", value: ssKey ? "••••••••" : T("Not set"), acc: "chevron",
+            desc: "Online subtitles from SubSource too (many Asian and regional films). Get a free key at subsource.net › Dashboard › API. Subtitle Cat is searched without a key.",
+            run: function (row) {
+                edit(row, { value: ssKey, onCancel: function () { redraw(); }, onDone: function (v) {
+                    v = String(v || "").replace(/\s+/g, "");
+                    TV.save("subsourceKey", v);
+                    TV.toast(v ? "SubSource key saved" : "SubSource key removed");
+                    redraw();
+                } });
+            } });
+        if (hasDebrid) {
             rows.push({
                 label: "Built-in On-Device Scrapers",
                 value: dst.scrapers ? "On" : "Off",
@@ -328,52 +379,6 @@
         } });
         if (TV.pref("tvGuide")) rows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
             desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programmes fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
-        rows.push({ section: T("Movie and Series Information") });
-        var src = TV.meta.keySource();
-        rows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
-            desc: T("Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here."),
-            run: function (row) {
-                if (src === "setup") return;
-                // typed with the remote here, or on the phone (the key alone: the playlist fields stay empty)
-                TV.menu(T("TMDB Key"), [{ label: T("With the Remote"), icon: "keyboard", run: function () { remote(row); } },
-                                        { label: T("From Your Phone"), icon: "phone", run: function () { push(phonePage(null, "tmdb")); } }]);
-            } });
-        function remote(row) {
-                edit(row, { value: TV.load("tmdbKey", ""), onDone: function (v) {
-                    v = String(v || "").replace(/\s+/g, "");
-                    if (!v) { TV.save("tmdbKey", ""); TV.meta.setKey(""); redraw(); return; }
-                    TV.meta.testKey(v).then(function (ok) {
-                        if (!ok) { TV.toast(T("TMDB did not accept this key.")); redraw(); return; }
-                        TV.save("tmdbKey", v); TV.meta.setKey(v);
-                        if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
-                        TV.toast(T("TMDB key saved"));
-                        redraw();
-                    });
-                } });
-        }
-        // Aura TV: SubDL, a second online subtitle provider next to OpenSubtitles (js/subfind.js); free key at subdl.com
-        var subdlKey = TV.load("subdlKey", "");
-        rows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
-            desc: "Online subtitles from SubDL as well as OpenSubtitles, ranked together (made for this file first, then release match). Get a free key at subdl.com › Panel › API.",
-            run: function (row) {
-                edit(row, { value: subdlKey, onCancel: function () { redraw(); }, onDone: function (v) {
-                    v = String(v || "").replace(/\s+/g, "");
-                    TV.save("subdlKey", v);
-                    TV.toast(v ? "SubDL key saved" : "SubDL key removed");
-                    redraw();
-                } });
-            } });
-        var ssKey = TV.load("subsourceKey", "");
-        rows.push({ label: "SubSource API Key", value: ssKey ? "••••••••" : T("Not set"), acc: "chevron",
-            desc: "Online subtitles from SubSource too (many Asian and regional films). Get a free key at subsource.net › Dashboard › API. Subtitle Cat is searched without a key.",
-            run: function (row) {
-                edit(row, { value: ssKey, onCancel: function () { redraw(); }, onDone: function (v) {
-                    v = String(v || "").replace(/\s+/g, "");
-                    TV.save("subsourceKey", v);
-                    TV.toast(v ? "SubSource key saved" : "SubSource key removed");
-                    redraw();
-                } });
-            } });
         rows.push({ section: T("Voice") });
         var code = TV.voice ? TV.voice.relayCode() : "";
         rows.push({ label: T("Alexa Skill"), value: code ? T("On") : T("Off"), acc: "chevron",
@@ -644,7 +649,7 @@
             } };
         });
         rows.push({ label: T("Add a Guide"), acc: "chevron", icon: "plus", desc: T("The address of an XMLTV guide, .xml or .xml.gz, for example from epgshare01.online."), run: function () {
-            TV.editText({ value: "https://", url: true, onDone: function (t) {
+            TV.editText({ value: "https://", url: true, title: T("Add a Guide"), onDone: function (t) {
                 t = String(t || "").trim();
                 if (!/^https?:\/\/\S+\.\S+/i.test(t)) { TV.toast(T("The address must start with http:// or https://")); return; }
                 var l = (TV.pref("myGuides") || []).slice();
@@ -1230,41 +1235,25 @@
         }, function () {});
     }
     function onTouch() { return !!(document.body && document.body.classList.contains("is-touch")); }
+    /* The TMDB key typed on a phone, in the app's dialog; after(saved) */
+    function tmdbPrompt(after) {
+        keyPrompt({
+            title: "TMDB API Key", message: "Paste your TMDB API key (v3 key or v4 Read Access Token). Get a free one at themoviedb.org › Settings › API.", placeholder: "TMDB API key",
+            value: TV.meta && TV.meta.key ? TV.meta.key() : "",
+            onSave: function (tv) {
+                if (!tv) { if (after) after(false); return; }
+                TV.toast("Checking API key…");
+                takeTmdbKey(tv).then(function () { if (after) after(!!(TV.meta && TV.meta.key && TV.meta.key() === tv)); });
+            }
+        });
+    }
     /* A key typed on this device in the app's own dialog (phones, tablets): a field the phone's keyboard types into,
        Save, Remove Key when one is set, Cancel. A tap outside the dialog or Back cancels; nothing is preselected to
        fire on a stray tap. */
     function keyPrompt(o) {
-        var wrap = el("div", "kprompt");
-        var inp = document.createElement("input");
-        inp.className = "kprompt__in";
-        inp.type = "text";
-        inp.value = o.value || "";
-        inp.placeholder = o.placeholder || "";
-        inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("autocorrect", "off");
-        inp.spellcheck = false;
-        wrap.appendChild(inp);
-        var ended = false, close = null;
-        function end() {
-            if (ended) return false;
-            ended = true;
-            try { inp.blur(); } catch (e) {}
-            global.removeEventListener("keydown", onBackKey, true);
-            return true;
-        }
-        function save() { if (end()) o.onSave(String(inp.value || "").replace(/\s+/g, "")); }
-        function cancel() { if (end() && o.onCancel) o.onCancel(); }
-        // Back while the phone's keyboard types into the field: the page's keys skip a field, so it is heard here
-        function onBackKey(e) {
-            if (e.keyCode === TV.KEY.RETURN || e.keyCode === TV.KEY.ESC) { e.preventDefault(); e.stopPropagation(); if (close) close(); cancel(); }
-        }
-        var buttons = [{ label: "Save", run: save }];
-        if (o.onRemove) buttons.push({ label: "Remove Key", danger: true, run: function () { if (end()) o.onRemove(); } });
-        buttons.push({ label: T("Cancel"), run: cancel });
-        close = TV.alert({ title: o.title, message: o.message, node: wrap, buttons: buttons, onCancel: cancel });
-        global.addEventListener("keydown", onBackKey, true);
-        inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); if (close) close(); save(); } });
-        setTimeout(function () { if (!ended) { try { inp.focus(); } catch (e) {} } }, 300);
-        return close;
+        return TV.fieldPrompt({ title: o.title, message: o.message, value: o.value, placeholder: o.placeholder, okLabel: "Save",
+            extra: o.onRemove ? [{ label: "Remove Key", danger: true, run: o.onRemove }] : [],
+            onSave: function (v) { o.onSave(String(v || "").replace(/\s+/g, "")); }, onCancel: o.onCancel });
     }
     /* One debrid key typed on this device: checked with the service, then kept (js/stremio.js auraCall) */
     function verifyDebridKey(service, name, raw) {
@@ -1356,15 +1345,7 @@
             tiles.push(localBtn);
             handlers.push(function () {
                 if (keyMode === "tmdb" && onTouch()) {
-                    keyPrompt({
-                        title: "TMDB API Key", message: "Paste your TMDB API key (v3 key or v4 Read Access Token).", placeholder: "TMDB API key",
-                        value: TV.meta && TV.meta.key ? TV.meta.key() : "",
-                        onSave: function (tv) {
-                            if (!tv) return;
-                            TV.toast("Checking API key…");
-                            takeTmdbKey(tv).then(function () { if (TV.meta && TV.meta.key && TV.meta.key() === tv) { stopPhone(); pop(); } });
-                        }
-                    });
+                    tmdbPrompt(function (ok) { if (ok) { stopPhone(); pop(); } });
                 } else if (keyMode === "debrid" && onTouch()) {
                     debridChooser(function (ok) { if (ok) { stopPhone(); pop(); } });
                 } else if (keyMode === "tmdb") {
@@ -1476,7 +1457,8 @@
         var r = row._el;
         r.classList.add("is-editing");
         var v = r.querySelector(".srow__value");
-        TV.editText({ value: o.value, secret: o.secret, url: o.url,
+        var lab = r.querySelector(".srow__label");
+        TV.editText({ value: o.value, secret: o.secret, url: o.url, title: o.title || (lab ? lab.textContent : ""), message: o.message,
             onInput: function (t) { if (v) v.textContent = o.secret ? new Array(Math.min(t.length, 12) + 1).join("•") : t; },
             onDone: function (t) { r.classList.remove("is-editing"); o.onDone(t); },
             onCancel: function () { r.classList.remove("is-editing"); if (o.onCancel) o.onCancel(); } });
@@ -1634,6 +1616,8 @@
         push(profilesPage());
     };
     TV.settings.openTmdb = function () {
+        // a phone: the key typed here (no QR code to scan with the same phone)
+        if (onTouch() && TV.meta.keySource() !== "setup") { tmdbPrompt(function () { if (visible) redraw(); }); return; }
         var cur = pages[pages.length - 1];
         if (cur && cur.onLeave) cur.onLeave();
         pages = [mainPage()];
