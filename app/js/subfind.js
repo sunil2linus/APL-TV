@@ -212,10 +212,10 @@
             return Promise.all(pages.slice(0, 2).map(function (p) {
                 return getText(p.url).then(function (h) { return subcatSubs(h, p, norm); }, function () { return []; });
             })).then(function (lists) {
-                // one per language: two pages of the same film (two uploads, one machine-translated from the other)
-                // read as the same "Subtitle Cat" twice in the menu; the page naming the year (first) wins
+                /* both pages kept (each shows its own release name in the menu): two uploads can be two different
+                   subtitles, and one of them the very text of the video's own (osd.js then tries the other) */
                 var out = [], seen = {};
-                lists.forEach(function (l) { l.forEach(function (x) { if (!seen[x.url] && !seen["l:" + x.lang]) { seen[x.url] = 1; seen["l:" + x.lang] = 1; out.push(x); } }); });
+                lists.forEach(function (l) { l.forEach(function (x) { if (!seen[x.url]) { seen[x.url] = 1; out.push(x); } }); });
                 return out;
             });
         });
@@ -278,6 +278,17 @@
         return (list || []).filter(function (s) { return s.id === p.id || s.url === p.url; })[0] || null;
     }
 
+    /* How much of the video's own subtitles (the lines seen on screen) is in a downloaded file, 0 to 1: an upload
+       ripped from the same release is the very same text (Subtitle Cat names them after the release) */
+    function lineKey(h) { return String(h || "").replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]+/g, " ").trim(); }
+    function sameText(own, cues) {
+        var ownKeys = [], have = {}, hit = 0;
+        (own || []).forEach(function (l) { var k = lineKey(l); if (k.length >= 8 && ownKeys.indexOf(k) < 0) ownKeys.push(k); });
+        if (ownKeys.length < 3) return 0;
+        (cues || []).forEach(function (c) { var k = lineKey(c.h !== undefined ? c.h : c); if (k) have[k] = 1; });
+        ownKeys.forEach(function (k) { if (have[k]) hit++; });
+        return hit / ownKeys.length;
+    }
     function chosen(item, ep) { return !!picked[keyOf(item, ep)]; }
 
     TV.subfind = {
@@ -285,6 +296,6 @@
         fromStremio: fromStremio, fromSubdl: fromSubdl, langOf: langOf,
         subsource: subsource, subsourceLang: subsourceLang, subcat: subcat, subcatResults: subcatResults, subcatSubs: subcatSubs, subcatSearchUrl: subcatSearchUrl,
         rank: rank, dedup: dedup, cmp: cmp, best: best,
-        remember: remember, recall: recall, chosen: chosen, keyOf: keyOf
+        remember: remember, recall: recall, chosen: chosen, keyOf: keyOf, sameText: sameText, lineKey: lineKey
     };
 })(window);

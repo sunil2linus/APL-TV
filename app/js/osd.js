@@ -444,7 +444,7 @@
     /* The file's fingerprint read by the Android helper (native, two 64 KB Range reads: no CORS, no second
        playback connection held open): for debrid / Stremio links and the sources canReadFile() allows. Never for a
        stream through Stremio's local torrent engine (its last piece would be downloaded first) nor HLS. */
-    var helperSubsOld = false;
+    var helperSubsOld = false, ownLines = [];   // ownLines: the video's own subtitle lines seen on screen (this video)
     function canHashNative() {
         var it = vod && vod.item, url = vod && vod.url;
         if (!TV.ANDROID || !TV.helper || !TV.helper.subsHash || helperSubsOld) return false;
@@ -605,6 +605,21 @@
             if (TV.vodTrace) TV.vodTrace("SUBS", "use " + (o.provider || "?") + ":" + (o.lang || "?") + " bytes=" + String(txt || "").length + " cues=" + cues.length +
                                          " own=" + (subsOn ? "on" : "off") + " first=" + JSON.stringify(String((cues[0] && cues[0].h) || String(txt || "").slice(0, 60)).replace(/<[^>]*>/g, " ").slice(0, 60)));
             if (!cues.length) { if (os && os.tried) os.tried[o.id] = 1; TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
+            /* The very text of the video's own subtitles (an upload ripped from this same release): nothing would change
+               on screen. The next different one is tried; with none left it is kept, and Auto Sync is suggested
+               (the same text, only out of time). */
+            var same = TV.subfind && TV.subfind.sameText ? TV.subfind.sameText(ownLines, cues) : 0;
+            if (TV.vodTrace) TV.vodTrace("SUBS", "same-as-own=" + Math.round(same * 100) + "% of " + ownLines.length + " lines seen");
+            if (same >= 0.6) {
+                if (os && os.tried) os.tried[o.id] = 1;
+                var nextDiff = os && os.list ? os.list.filter(function (x) { return !os.tried[x.id] && (x.lang === o.lang || x.lang === "en"); })[0] : null;
+                if (nextDiff) {
+                    TV.toast("Same text as the video's own subtitles · trying " + (nextDiff.label || "the next one"), true);
+                    useOS(nextDiff, auto);
+                    return;
+                }
+                TV.toast("Every online " + (o.name || "") + " subtitle is the video's own text · if it is out of time, use Auto Sync (Audio)", true);
+            }
             TV.player.subtitlesOff(true); subsOn = false;
             var k = o.exact ? 1 : speedOf(o, cues);
             if (k !== 1) cues.forEach(function (c) { c.s = Math.round(c.s * k); c.e = Math.round(c.e * k); });
@@ -857,6 +872,9 @@
                 });
                 if (!os.expanded && others > 0) items.push({ label: T("Other Languages ({n})", { n: others }), keep: true, run: function () { os.expanded = true; } });
             }
+            // SubSource and SubDL are only asked with their (free) keys: said here, where their subtitles would be
+            var noKeys = [TV.load("subsourceKey", "") ? "" : "SubSource", TV.load("subdlKey", "") ? "" : "SubDL"].filter(Boolean);
+            if (noKeys.length && os.state !== "loading") items.push({ label: "More Sources: " + noKeys.join(", "), sub: "Add a free API key in Settings › API Keys", keep: true, run: function () { TV.toast("Get a free key at " + noKeys.map(function (n) { return n === "SubSource" ? "subsource.net" : "subdl.com"; }).join(" / ") + ", then add it in Settings › API Keys", true); } });
         }
         if (mode === "vod" && os.state !== "loading" && (subsOn || ext || os.state === "ready")) {
             // the video's own subtitles wrong, foreign or broken: one press puts the best online match on
@@ -1469,7 +1487,7 @@
     }
     /* ---------- movies and episodes ---------- */
     function vodPlay(o) {
-        vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false;
+        vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false; ownLines = [];
         clearBufPill();
         if (TV.stremio) {
             if (o.streamText) {
@@ -1581,7 +1599,7 @@
                 stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
                 if (++playedFrames >= 3) popts.quickFail = false;
             },
-            onSubtitle: function (s) { if (subsOn && !ext) showSub(s); },
+            onSubtitle: function (s) { if (s && s.text && !ext && ownLines.length < 200 && ownLines[ownLines.length - 1] !== s.text) ownLines.push(s.text); if (subsOn && !ext) showSub(s); },
             onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext")) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
             onError: function (e) {
                 stateBox.classList.remove("is-on"); clearBufPill();
