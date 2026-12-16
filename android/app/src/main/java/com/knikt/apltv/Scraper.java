@@ -905,7 +905,7 @@ final class Scraper {
     private static volatile List<String[]> indexList = null;
     private static final Pattern IDX_SEEDS = Pattern.compile("👤\\s*(\\d+)");
     private static final Pattern IDX_SIZE = Pattern.compile("💾\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
-    private static final Pattern IDX_SOURCE = Pattern.compile("⚙️?\\s*([^\\n]+)");
+    private static final Pattern IDX_SOURCE = Pattern.compile("(?:\u2699\uFE0F?|\uD83D\uDD17)\\s*([^\\n]+)");   // ⚙️ Torrentio, 🔗 MediaFusion
     private static final Pattern IDX_RES = Pattern.compile("(?i)(2160p|4k|1080p|720p)");
 
     private static List<String[]> parseIndexes(String json) {
@@ -957,6 +957,26 @@ final class Scraper {
         }
     }
 
+    /**
+     * The torrent's name in an index stream's text. Torrentio: the first line. MediaFusion (P2P): a "📂 name" line
+     * (a pack's file after " ┈➤ "), the other lines being stats (👤 💾 ⚙️ 🔗 …), languages or quality tags.
+     */
+    private static String indexTorrentName(String[] lines) {
+        for (String raw : lines) {
+            String line = raw == null ? "" : raw.trim();
+            if (line.startsWith("\uD83D\uDCC2")) {   // 📂
+                String name = line.substring(2).trim();
+                int arrow = name.indexOf("\u2508\u27A4");   // ┈➤ folder ┈➤ file
+                if (arrow >= 0) name = name.substring(arrow + 2).trim();
+                if (!name.isEmpty()) return name;
+            }
+        }
+        String first = lines.length > 0 && lines[0] != null ? lines[0].trim() : "";
+        // a first line that starts with an emoji is a stats or tag line, not a name
+        if (first.isEmpty() || Character.isSurrogate(first.charAt(0)) || first.charAt(0) == '\u2699') return "";
+        return first;
+    }
+
     private static long parseIndexSize(String text) {
         Matcher m = IDX_SIZE.matcher(text);
         if (!m.find()) return 0L;
@@ -992,10 +1012,10 @@ final class Scraper {
                 if (text.isEmpty()) text = st.optString("description", "");
                 String label = st.optString("name", "");
                 String[] lines = text.split("\n");
-                String torrent = lines.length > 0 ? lines[0].trim() : "";
                 JSONObject hints = st.optJSONObject("behaviorHints");
                 String file = hints != null ? hints.optString("filename", "").trim() : "";
-                if (torrent.isEmpty() || torrent.indexOf('\uD83D') >= 0) torrent = file;
+                String torrent = indexTorrentName(lines);
+                if (torrent.isEmpty()) torrent = file;
                 if (torrent.isEmpty()) continue;
                 // the quality may only be in the addon's name line ("Torrentio\n4k") or in the episode's file name
                 if (resolutionRank(torrent) == 0) {
