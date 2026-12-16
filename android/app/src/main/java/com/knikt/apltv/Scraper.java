@@ -110,6 +110,8 @@ final class Scraper {
     // Multiple provider workers contribute to one scrape result.
     private static final class ScrapeProgress {
         private boolean incomplete;
+        private boolean hostErr;    // one scraper host failed (HTTP error, timeout, no network): not a cooldown
+        private boolean hard;       // the scrape itself failed (TorBox cache check, gate, crash): never a clean miss
         private int succeeded;
         private long retryAt;
         private String holdHost = "";
@@ -124,18 +126,26 @@ final class Scraper {
 
         synchronized void fail(long until, String host) {
             incomplete = true;
+            if (until <= 0) hostErr = true;
             if (until > 0 && (retryAt == 0 || until < retryAt)) {
                 retryAt = until;
                 if (host != null && !host.isEmpty()) holdHost = host;
             }
         }
 
+        synchronized void hardFail() {
+            incomplete = true;
+            hard = true;
+        }
+
         synchronized ScrapeResult result(JSONArray streams) {
-            // If at least one primary scraper answered HTTP 200 cleanly (e.g. Knaben or EZTV), do not
-            // poison every miss into an infinite incomplete/did-not-answer loop because a secondary host
-            // like apibay.org is persistently returning 429 on this IP.
-            boolean effIncomplete = incomplete && succeeded == 0;
-            return new ScrapeResult(streams, effIncomplete, effIncomplete ? retryAt : 0, effIncomplete ? holdHost : "");
+            // One scraper host that is down or rate-limited (apibay 429) does not turn every miss into "did not answer"
+            // when another host answered cleanly. A failed TorBox cache check still does: its "no" is not a real miss.
+            boolean effIncomplete = hard || (incomplete && succeeded == 0);
+            // The hold time is passed on (JS slows every native scrape until then) only when cooldowns alone stopped
+            // this scrape; a network error (Android blocking a backgrounded app) or a TorBox failure is retried by JS.
+            boolean onlyHolds = effIncomplete && !hard && !hostErr && retryAt > 0;
+            return new ScrapeResult(streams, effIncomplete, onlyHolds ? retryAt : 0, onlyHolds ? holdHost : "");
         }
     }
     private static final int MAX_HITS = 15;
@@ -369,7 +379,7 @@ final class Scraper {
             try {
                 acquired = SCRAPE_GATE.tryAcquire(DEADLINE_MS, TimeUnit.MILLISECONDS);
                 if (!acquired) {
-                    progress.fail(0);
+                    progress.hardFail();
                     return progress.result(new JSONArray());
                 }
                 CompletionService<List<Hit>> cs = new ExecutorCompletionService<>(SCRAPE_POOL);
@@ -415,7 +425,7 @@ final class Scraper {
                 }
                 if (completed < total && !earlyHit) progress.fail(0);
             } catch (InterruptedException ie) {
-                progress.fail(0);
+                progress.hardFail();
                 Thread.currentThread().interrupt();
             } finally {
                 for (Future<List<Hit>> f : submitted) {
@@ -461,7 +471,8 @@ final class Scraper {
                             tbCached.addAll(res);
                         }
                     } catch (Throwable ignored) {
-                        if (!earlyHit) progress.fail(0);
+                        if (!earlyHit) progress.hardFail();
+                        VodTrace.log("SCRAPE", "tb check failed imdb=" + cleanImdb);
                     }
                 }
             }
@@ -493,7 +504,7 @@ final class Scraper {
             }
             return result;
         } catch (Throwable ignored) {
-            progress.fail(0);
+            progress.hardFail();
             return progress.result(new JSONArray());
         }
     }

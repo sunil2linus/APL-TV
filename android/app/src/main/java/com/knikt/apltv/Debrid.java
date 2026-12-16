@@ -209,7 +209,9 @@ final class Debrid {
 
     /* ---------- TorBox instant cache check ---------- */
 
-    static Set<String> checkTorBoxCached(Context ctx, List<String> hashes) {
+    /** The hashes TorBox has cached. Throws when a batch could not be asked and nothing was found, so a TorBox
+     *  failure (429, no network) is never taken for "not cached" (Scraper.java would save a 24-hour miss). */
+    static Set<String> checkTorBoxCached(Context ctx, List<String> hashes) throws IOException {
         String key = tbKey(ctx);
         if (key.isEmpty() || hashes == null || hashes.isEmpty()) {
             return Collections.emptySet();
@@ -228,6 +230,7 @@ final class Debrid {
         }
 
         Set<String> cached = new HashSet<>();
+        boolean failed = false;
         for (int start = 0; start < unique.size(); start += TB_BATCH_SIZE) {
             int end = Math.min(start + TB_BATCH_SIZE, unique.size());
             try {
@@ -247,7 +250,7 @@ final class Debrid {
                         TB_CACHE_CONNECT_MS,
                         TB_CACHE_READ_MS
                 );
-                if (res.code != 200 || res.body.isEmpty()) continue;
+                if (res.code != 200 || res.body.isEmpty()) { failed = true; continue; }
 
                 JSONObject root = new JSONObject(res.body);
                 JSONObject data = root.optJSONObject("data");
@@ -261,8 +264,10 @@ final class Debrid {
                     }
                 }
             } catch (Exception ignored) {
+                failed = true;
             }
         }
+        if (failed && cached.isEmpty()) throw new IOException("TorBox cache check failed");
         return cached;
     }
 

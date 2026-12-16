@@ -716,9 +716,11 @@ public class MainActivity extends Activity {
                 android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
                 if (cm == null) return true;
                 android.net.Network net = cm.getActiveNetwork();
-                if (net == null) return !visible ? lastWifi : false;
+                // null also when Android blocks this app's network in the background (Android 15+, a few seconds
+                // after onStop without a foreground service): background VOD checks then wait, as they must
+                if (net == null) return false;
                 android.net.NetworkCapabilities nc = cm.getNetworkCapabilities(net);
-                if (nc == null) return !visible ? lastWifi : true;
+                if (nc == null) return true;
                 boolean w = nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
                     || nc.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
                     || nc.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);

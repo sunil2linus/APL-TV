@@ -66,9 +66,15 @@
         }, function () { return []; });
     }
     /* A title's IMDb id alone (a small request: Stremio's addons want it, js/stremio.js keeps it) */
-    function imdbIdOf(kind, id, playback) {
+    /* strict (the background check, js/stremio.js): a request that failed (no network, timeout, 429, 5xx) rejects instead
+       of answering "", so it is retried rather than saved for a day as "no IMDb id". A 404 is still "". */
+    function imdbIdOf(kind, id, playback, strict) {
         if (!KEY || !id) return Promise.resolve("");
-        return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids", "", playback).then(function (j) { return (j && j.imdb_id) || ""; }, function () { return ""; });
+        return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids", "", playback).then(function (j) { return (j && j.imdb_id) || ""; }, function (e) {
+            var st = (e && e.status) || 0;
+            if (strict && !(st >= 400 && st < 500 && st !== 408 && st !== 429)) throw e;
+            return "";
+        });
     }
 
     /* Infer expected original language from the IPTV title (e.g. "Bigg Boss (Telugu)") and its IPTV category/channel
