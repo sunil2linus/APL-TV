@@ -2,7 +2,7 @@
  "version": "1.4.17.221",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "The focused tile now glows in its own colours (an ambient glow from its picture) instead of a sheen sweeping across it",
+ "notes": "The focused tile glows in its own colours, and Home's rows float over a calm backdrop instead of each title's picture",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
