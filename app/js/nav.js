@@ -234,6 +234,7 @@
         var prev = this.current();
         if (prev) prev.classList.remove("is-focused");
         this.tiles = tiles;
+        for (var t = 0; t < tiles.length; t++) if (tiles[t]) tiles[t]._tvNav = this;     // js/touch.js: a tap acts on this tile
         var i = typeof keep === "number" ? keep : (keep && this.index >= 0 ? Math.min(this.index, tiles.length - 1) : 0);
         this.index = -1;
         if (tiles.length) this.focus(Math.max(0, Math.min(i, tiles.length - 1)));

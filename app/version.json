@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.219",
+ "version": "1.4.17.220",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Home rows no longer jump to the next row from their last tile, a clearer Apple TV style focus, and on phones taps outside a menu close it instead of pressing the selected button; the CC menu fits the screen and the Home button returns to your tile. Also in 218: more built-in scraper sources (new APK required)",
+ "notes": "Phones: Settings › Service Provider lists Real-Debrid and TorBox, each key typed in the app's own dialog; taps act on the button you touch (never the preselected one) and Back closes dialogs",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
