@@ -2,7 +2,7 @@
  "version": "1.4.17.218",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "More links from the built-in scrapers: Versions now lists up to 50 TorBox-cached streams (was 15) and waits for every scraper; TorrentsDB only asked on Play/Versions to avoid rate limits (new APK required)",
+ "notes": "Built-in scrapers keep up to 5 cached streams per size (remux, ~40, ~20, ~10, ~5 GB, smaller) so buffering can step down to a smaller copy; TorrentsDB only asked on Play/Versions (new APK required)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

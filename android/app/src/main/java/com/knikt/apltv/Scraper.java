@@ -150,11 +150,15 @@ final class Scraper {
     }
     // Hits a background "does it play?" check asks TorBox about at a time (it only needs one).
     private static final int MAX_HITS = 15;
-    // Play / Versions: candidates checked against the TorBox cache, and streams listed. Was 15 for both, which cut
-    // Torrentio's ~100 hits of a popular title to 15 before the cache check (fewer links than Stremio; 1.4.17.218).
-    private static final int MAX_CHECK = 120;
-    private static final int MAX_TB_OUT = 50;
-    private static final int MAX_RD_OUT = 25;
+    // Play / Versions keep a few streams per size tier (remux ~60 GB+, ~40, ~20, ~10, ~5, smaller), so the player's
+    // step-down on buffering (js/osd.js offerStepDown) always has a smaller copy to go to. Was the top 15 overall, which
+    // were mostly 4K remuxes of the same size. TIER_CHECK candidates per tier go to the TorBox cache check,
+    // TIER_KEEP per tier are listed (Real-Debrid, with no cache check: TIER_KEEP_RD).
+    private static final long GB = 1024L * 1024L * 1024L;
+    private static final long[] TIER_MIN = {60L * GB, 30L * GB, 15L * GB, 7L * GB, 3L * GB, 0L};
+    private static final int TIER_CHECK = 15;
+    private static final int TIER_KEEP = 5;
+    private static final int TIER_KEEP_RD = 3;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
     private static final String ZERO_HASH = "0000000000000000000000000000000000000000";
@@ -405,9 +409,8 @@ final class Scraper {
                         if (resolutionRank(h.title) >= 3) { has4k = true; break; }
                     }
                     // Play / Versions: stop once enough hits are in. Background: stop only on a confirmed qualifying hit (below).
-                    // Play / Versions: wait for the slower scrapers too unless plenty is already in (was 4 hits, which
-                    // dropped Knaben/TPB/TorrentsDB whenever Torrentio answered first).
-                    boolean enough = !background && (deduped.size() >= 80 || (has4k && deduped.size() >= 50));
+                    // Play / Versions: stop once enough hits are in (Sunil: don't wait for slow sources).
+                    boolean enough = !background && (deduped.size() >= 4 || (has4k && deduped.size() >= 2));
                     if (elapsed >= FAST_EXIT_MIN_MS && enough) {
                         break;
                     }
@@ -464,9 +467,15 @@ final class Scraper {
                 }
             });
 
-            if (sorted.size() > MAX_CHECK) {
-                sorted = new ArrayList<>(sorted.subList(0, MAX_CHECK));
+            // best TIER_CHECK of each size tier, in the order above (resolution, seeders, size)
+            List<List<Hit>> tiers = new ArrayList<>();
+            for (int t = 0; t < TIER_MIN.length; t++) tiers.add(new ArrayList<Hit>());
+            for (Hit h : sorted) {
+                List<Hit> tier = tiers.get(tierOf(h.sizeBytes));
+                if (tier.size() < TIER_CHECK) tier.add(h);
             }
+            sorted = new ArrayList<>();
+            for (List<Hit> tier : tiers) sorted.addAll(tier);
 
             Set<String> tbCached = new HashSet<>(tbCachedSoFar);
             if (hasTb) {
@@ -489,21 +498,22 @@ final class Scraper {
 
             JSONArray out = new JSONArray();
             if (hasTb && !tbCached.isEmpty()) {
-                int n = 0;
+                int[] kept = new int[TIER_MIN.length];
                 for (Hit h : sorted) {
-                    if (n >= MAX_TB_OUT) break;
-                    if (tbCached.contains(h.hash)) {
-                        out.put(buildStream(h, "[TB ⚡] ", "tb", season, episode));
-                        n++;
-                    }
+                    int t = tierOf(h.sizeBytes);
+                    if (kept[t] >= TIER_KEEP || !tbCached.contains(h.hash)) continue;
+                    out.put(buildStream(h, "[TB ⚡] ", "tb", season, episode));
+                    kept[t]++;
                 }
             }
             if (hasRd) {
-                // Real-Debrid has no cache check: only the best few, so a pick rarely lands on an uncached torrent
-                int n = 0;
+                // Real-Debrid has no cache check: only the best few of each tier
+                int[] kept = new int[TIER_MIN.length];
                 for (Hit h : sorted) {
-                    if (n++ >= MAX_RD_OUT) break;
+                    int t = tierOf(h.sizeBytes);
+                    if (kept[t] >= TIER_KEEP_RD) continue;
                     out.put(buildStream(h, "[RD] ", "rd", season, episode));
+                    kept[t]++;
                 }
             }
 
@@ -523,6 +533,13 @@ final class Scraper {
             progress.hardFail();
             return progress.result(new JSONArray());
         }
+    }
+
+    private static int tierOf(long sizeBytes) {
+        for (int t = 0; t < TIER_MIN.length; t++) {
+            if (sizeBytes >= TIER_MIN[t]) return t;
+        }
+        return TIER_MIN.length - 1;
     }
 
     private static boolean isCam(String title) {
