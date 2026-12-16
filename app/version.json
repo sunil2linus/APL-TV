@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.216",
+ "version": "1.4.17.217",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Background discovery: a TorBox or network failure is retried instead of being saved as no good stream or no IMDb id, and one rate-limited scraper host no longer slows every scan (new APK required)",
+ "notes": "Phones: a big scan of new titles (the first one after install) shows Updating catalog and finishes when you leave the app (new APK required); titles that played stay on Home while they are checked again, new titles first",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

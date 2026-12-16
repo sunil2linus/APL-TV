@@ -580,7 +580,8 @@
     function clearHas() {
         hasGen++;
         has = {}; cache = {}; inflightVersions = {};
-        hasQueue = []; deepQueue = []; hasWaiting = {}; retryQueue = [];
+        hasQueue = []; deepQueue = []; hasWaiting = {}; retryQueue = []; staleTried = {};
+        syncCatalog(true);
         failedDebrid = {}; failedHashes = {}; resolvedDebrid = {};
         addonFails = {}; addonDownUntil = {}; addonParkCycles = {};
         hasTimeouts = 0; nativePartialCooldownUntil = 0; nativeHoldHost = "";
@@ -600,9 +601,25 @@
     /* fork: the TMDB keys ("m123") an IMDb id was found for (js/world.js allow720 knows titles by TMDB id) */
     function keysOfImdb(imdb) { var out = []; if (imdb) Object.keys(imdbs).forEach(function (k) { if (imdbs[k] === imdb) out.push(k); }); return out; }
     function hasK(type, tmdbId) { return hk(type, tmdbId) + (low(type, tmdbId) ? "~720" : ""); }
+    function mobileUi() { return typeof document !== "undefined" && !!(document.body && document.body.classList.contains("is-mobile")); }
+    /* fork (phones): a title that played stays on Home for up to 4 days past its 3-day check while it is checked again
+       quietly, behind every new title; a failed recheck keeps it and tries again after 30 minutes. */
+    var STALE_GRACE = 4 * 86400000, STALE_RETRY = 30 * 60000, staleTried = {}, staleKick = null;
+    function recheckStale(type, tmdbId) {
+        var k = hk(type, tmdbId), now = Date.now();
+        if (hasWaiting[k] || (staleTried[k] && now - staleTried[k] < STALE_RETRY)) return;
+        staleTried[k] = now;
+        hasWaiting[k] = [];
+        hasQueue.push({ k: k, type: type === "series" ? "series" : "movie", id: tmdbId, imdb: "", stale: true });
+        if (!staleKick) staleKick = setTimeout(function () { staleKick = null; pumpHas(); }, 0);
+    }
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
-        if (!e || Date.now() >= hasExpires(e)) return null;
+        if (!e) return null;
+        if (Date.now() >= hasExpires(e)) {
+            if (e[0] && mobileUi() && Date.now() < hasExpires(e) + STALE_GRACE && account()) { recheckStale(type, tmdbId); return true; }
+            return null;
+        }
         if (!e[0] && e[5]) wakeAtNativeRetry(e[5]);
         return !!e[0];
     }
@@ -918,12 +935,42 @@
             " yes=" + st.yes + " no=" + st.no + " noImdb=" + st.noImdb + " fail=" + st.failed + " to=" + st.timeouts +
             (holds.length ? " holds=" + holds.join(",") : ""));
     }, 30000);
+    /* fork (phones): a backlog of CATALOG_MIN+ new titles (a first scan, a big refresh) shows "Updating catalog…" and
+       runs as a foreground service (CatalogService.java), so the scan finishes when you leave the app; off once only
+       quiet rechecks are left, or when Wi-Fi is lost. Started only while the app is on screen (Android's rule). */
+    var catalogOn = false, catalogSaid = 0, CATALOG_MIN = 20;
+    function freshWaiting() {
+        var n = deepQueue.length;
+        hasQueue.forEach(function (j) { if (!j.stale) n++; });
+        return n;
+    }
+    function syncCatalog(stop) {
+        var br = global.APLAndroid;
+        if (!br || !br.catalogScan) return;
+        var n = stop ? 0 : freshWaiting();
+        if (!catalogOn) {
+            if (n < CATALOG_MIN || !mobileUi() || (typeof document !== "undefined" && document.hidden)) return;
+            catalogOn = true; catalogSaid = 0;
+            if (TV.vodTrace) TV.vodTrace("CATALOG", "on left=" + n);
+        }
+        if (!n) {
+            catalogOn = false;
+            if (TV.vodTrace) TV.vodTrace("CATALOG", "off");
+            try { br.catalogScan(false, 0, "", ""); } catch (e) {}
+            return;
+        }
+        var now = Date.now();
+        if (catalogSaid && now - catalogSaid < 15000) return;
+        catalogSaid = now;
+        try { br.catalogScan(true, n, T("Updating catalog…"), T("{n} titles left to check", { n: n })); } catch (e) {}
+    }
     function pumpHas() {
         if (hasGapTimer) return;
         // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
         if (TV.isWifi && !TV.isWifi()) {
             // hidden: Android 15+ blocks a backgrounded app's network (no foreground service), so this is usually that
             traceSkip(typeof document !== "undefined" && document.hidden ? "noNetBg" : "noWifi");
+            if (catalogOn) syncCatalog(true);
             if (!hasPlayTimer) {
                 hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 15000);
             }
@@ -954,6 +1001,7 @@
         // shared addons, then the on-device scrapers) runs one title at a time and only while no fast check waits, so a new page
         // of TMDB titles is answered by Torrentio & co. before the next slow, paced fallback starts.
         var useDeep = !hasQueue.length;
+        syncCatalog();
         if (useDeep ? (!deepQueue.length || deepRunning >= 1) : hasRunning >= maxRun) {
             if (!hasQueue.length && !deepQueue.length) scheduleRetries();
             return;
@@ -984,10 +1032,14 @@
             }
             return { d: d, hostUrl: live.length ? live[0].url : "" };
         }
-        for (var qi = 0; qi < queue.length; qi++) {
-            var jd = jobDelayOf(queue[qi]);
-            if (jd.d === 0) { pickIdx = qi; pickHostUrl = jd.hostUrl; minDelay = 0; break; }
-            if (jd.d < minDelay) minDelay = jd.d;
+        // new titles first: a quiet recheck (job.stale, phones) only when no new title is ready
+        for (var staleRound = 0; staleRound < 2 && pickIdx < 0; staleRound++) {
+            for (var qi = 0; qi < queue.length; qi++) {
+                if (!!queue[qi].stale !== (staleRound === 1)) continue;
+                var jd = jobDelayOf(queue[qi]);
+                if (jd.d === 0) { pickIdx = qi; pickHostUrl = jd.hostUrl; minDelay = 0; break; }
+                if (jd.d < minDelay) minDelay = jd.d;
+            }
         }
         var fastFill = Object.keys(has).length < 600 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
         var limitMob = isMob && !fastFill;
@@ -1028,6 +1080,7 @@
                 } else {
                     scheduleRetries();
                 }
+                syncCatalog();
             });
         })(j, myGen, useDeep, jobT0);
         if ((hasQueue.length && hasRunning < maxRun) || (!hasQueue.length && deepQueue.length && !deepRunning)) {
@@ -1909,5 +1962,7 @@
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas,
                    _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,
+                           setHasEntry: function (k, e) { has[k] = e; }, queued: function () { return hasQueue.map(function (j) { return j.k + (j.stale ? ":stale" : ""); }); },
+                           freshWaiting: freshWaiting, syncCatalog: syncCatalog, catalogOn: function () { return catalogOn; },
                            setPace: function (sharedGapMs) { SHARED_GAP = sharedGapMs; lastSharedAt = 0; lastNativeAt = 0; } } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

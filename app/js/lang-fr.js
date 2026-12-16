@@ -1108,5 +1108,8 @@ window.TV_LANG_FR = {
     /* Screen off on LG (#49), a playlist's user agent */
     "Turn the Screen Off": "Éteindre l'écran",
     "User Agent": "User agent",
-    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Le nom qu'APL TV donne au serveur de ton fournisseur, pour ses listes et ses flux. Vide : automatique (APL TV essaie les noms des lecteurs si le serveur le refuse)."
+    "The name APL TV gives your provider's server, for its lists and its streams. Empty: automatic (APL TV tries the names players use if the server refuses it).": "Le nom qu'APL TV donne au serveur de ton fournisseur, pour ses listes et ses flux. Vide : automatique (APL TV essaie les noms des lecteurs si le serveur le refuse).",
+    /* Phones: the foreground scan of a big backlog (js/stremio.js syncCatalog) */
+    "Updating catalog…": "Mise à jour du catalogue…",
+    "{n} titles left to check": "{n} titres restent à vérifier"
 };

@@ -525,6 +525,25 @@ public class MainActivity extends Activity {
         /* The version of the package itself (.apk): the app's pages update themselves, the package doesn't */
         @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
         @JavascriptInterface public void exit() { runOnUiThread(() -> { player.close(); if (mpvPlayer != null) mpvPlayer.close(); finishAndRemoveTask(); }); }
+        /* Phones only (js/stremio.js syncCatalog): keep a big Home check running when you leave the app. on: start (only
+           works while the app is on screen) or update the notification; off: stop. TVs: nothing. */
+        @JavascriptInterface public void catalogScan(boolean on, int left, String title, String text) {
+            if (isTvDevice()) return;
+            Context app = getApplicationContext();
+            if (!on) { CatalogService.stop(app); return; }
+            if (CatalogService.running) { CatalogService.update(app, left, title, text); return; }
+            if (!visible) return;
+            CatalogService.start(app, left, title, text);
+            // Android 13+: ask once to show the notification (the scan runs either way)
+            if (Build.VERSION.SDK_INT >= 33) {
+                android.content.SharedPreferences sp = getSharedPreferences("aura_ui", Context.MODE_PRIVATE);
+                if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                        && !sp.getBoolean("asked_notify", false)) {
+                    sp.edit().putBoolean("asked_notify", true).apply();
+                    runOnUiThread(() -> requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 4711));
+                }
+            }
+        }
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the
@@ -880,6 +899,7 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        CatalogService.stop(getApplicationContext());
         if (helper != null) helper.stop();
         if (player != null) player.release();
         if (mpvPlayer != null) mpvPlayer.destroy();
