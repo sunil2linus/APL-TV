@@ -593,6 +593,40 @@ checks.push(
     eq("osSum matches the 64-bit sum", osSum(size, head, tail), ("0000000000000000" + big.toString(16)).slice(-16));
 })();
 
+// phones: a title that played stays while it is checked again (behind new titles); "Updating catalog" for a big backlog
+(function () {
+    var calls = [], wasWifi = TV.isWifi;
+    TV.isWifi = function () { return false; };   // the pump waits: these checks only look at the queue
+    var prevBridge = mockBridge;
+    setNativeBridge(true, []);
+    mockBridge.catalogScan = function (on, left) { calls.push(on ? "on:" + left : "off"); };
+    sandbox.T = function (s, o) { return o && o.n !== undefined ? s.replace("{n}", o.n) : s; };
+    var old = Date.now() - 4 * 86400000;
+    X.setHasEntry("m501", [1, old, 0, "", ""]);
+    X.setHasEntry("m502", [1, Date.now() - 9 * 86400000, 0, "", ""]);
+    eq("stale hit on a TV: unknown again", S.knownHas("movie", 501), null);
+    sandbox.document = { hidden: false, body: { classList: { contains: function (c) { return c === "is-mobile"; } } } };
+    eq("stale hit on a phone: still shown", S.knownHas("movie", 501), true);
+    eq("stale hit on a phone: queued once as a quiet recheck", (S.knownHas("movie", 501), X.queued()), ["m501:stale"]);
+    eq("hit past the 4-day grace: unknown", S.knownHas("movie", 502), null);
+    eq("quiet rechecks do not count as a backlog", X.freshWaiting(), 0);
+    X.syncCatalog();
+    eq("no catalog service for rechecks only", [X.catalogOn(), calls], [false, []]);
+    for (var i = 0; i < 20; i++) S.wantHas("movie", 600 + i);
+    X.syncCatalog();
+    eq("20 new titles: catalog service on", [X.catalogOn(), calls[0]], [true, "on:20"]);
+    S.clearHas();
+    eq("cleared: catalog service off", [X.catalogOn(), calls[calls.length - 1]], [false, "off"]);
+    sandbox.document.hidden = true;
+    for (var k = 0; k < 25; k++) S.wantHas("movie", 700 + k);
+    X.syncCatalog();
+    eq("app hidden: the service is never started", X.catalogOn(), false);
+    S.clearHas();
+    delete sandbox.document;
+    mockBridge = prevBridge;
+    TV.isWifi = wasWifi;
+})();
+
 // the tab files: no comment swallowing code (a "// ..." after code that hides a call, as in stremio.js languagesOf)
 ["stremio.js", "world.js", "telugu.js"].forEach(function (f) {
     fs.readFileSync(path.join(root, f), "utf8").split("\n").forEach(function (line, i) {
