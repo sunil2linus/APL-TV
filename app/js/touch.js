@@ -441,6 +441,12 @@
             touchTracking = false;
             return;
         }
+        // a text field: the phone's own touch (cursor, selection, long press to paste), none of the page's gestures
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || closest(e.target, ".tbar"))) {
+            touchTracking = false;
+            cancelLongPress();
+            return;
+        }
         if (closest(e.target, ".tvlive__cats.is-moving-cat, .vodsplit__cats.is-moving-cat")) {
             touchTracking = false;
             return;
@@ -596,6 +602,9 @@
     document.addEventListener("touchend", function () { endTouch(false); }, false);
     document.addEventListener("touchcancel", function () { endTouch(true); }, false);
     document.addEventListener("contextmenu", function (e) {
+        // a long press in a text field opens Paste / Select all: only the page's own long press is held back
+        var tg = e.target;
+        if (tg && (tg.tagName === "INPUT" || tg.tagName === "TEXTAREA")) return;
         if (document.body && document.body.classList.contains("is-touch")) e.preventDefault();
     }, false);
 
@@ -766,12 +775,14 @@
         }
         var menuEl = TV.$("menu");
         var alertEl = TV.$("alert");
+        /* A tap outside an open menu or dialog closes it, unless that same tap just opened it (a button that opens
+           a menu from its own click listener: the click reaches here next and closed it at once) */
         if (menuEl && menuEl.classList.contains("is-open")) {
-            if (!closest(target, ".menu__panel")) sendKey(K.RETURN);
+            if (!closest(target, ".menu__panel") && Date.now() - (menuEl._openedAt || 0) > 350) sendKey(K.RETURN);
             return;
         }
         if (alertEl && alertEl.classList.contains("is-open")) {
-            if (!closest(target, ".alert__box")) sendKey(K.RETURN);
+            if (!closest(target, ".alert__box") && Date.now() - (alertEl._openedAt || 0) > 350) sendKey(K.RETURN);
             return;
         }
 

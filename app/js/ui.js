@@ -804,7 +804,7 @@
             onBack: function () { close(); if (o && o.onCancel) o.onCancel(); }
         });
         function close() { root.classList.remove("is-open"); TV.popNav(nav); }
-        root.classList.add("is-open");
+        root.classList.add("is-open"); root._openedAt = Date.now();
         TV.pushNav(nav);
         nav.setTiles(tiles, Math.max(0, items.map(function (x) { return !!x.focus; }).indexOf(true)));
         tiles.forEach(function (t, idx) { t._menuNav = nav; t._menuIdx = idx; });
@@ -833,16 +833,136 @@
         });
         function close() { if (closed) return; closed = true; if (closeOpenAlert === close) closeOpenAlert = null; root.classList.remove("is-open"); TV.popNav(nav); }
         closeOpenAlert = close;
-        root.classList.add("is-open");
+        root.classList.add("is-open"); root._openedAt = Date.now();
         TV.pushNav(nav);
         nav.setTiles(tiles, o.focus || 0);
         return close;
     };
 
+    /* ---------- a field typed on a phone or tablet, in the app's own dialog ----------
+       A real field the phone's keyboard types into: long press pastes, text can be selected and moved through.
+       Android: the page takes the keyboard only while editing (MainActivity makePage), so it is asked for here and
+       given back at the end. OK (or the keyboard's Enter) keeps the text; Cancel, Back or a tap outside drops it.
+       Nothing is preselected to fire on a stray tap. o: title, message, value, placeholder, secret, url, okLabel,
+       extra (more buttons: label, danger, run), onSave(text), onCancel */
+    function touchOn() { return !!(document.body && document.body.classList.contains("is-touch")); }
+    TV.touchOn = touchOn;
+    function pageTyping(on) {
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.editing) { try { global.APLAndroid.editing(!!on); } catch (e) {} }
+    }
+    TV.fieldPrompt = function (o) {
+        var wrap = el("div", "kprompt");
+        var inp = document.createElement("input");
+        inp.className = "kprompt__in";
+        inp.type = o.secret ? "password" : (o.url ? "url" : "text");
+        inp.value = o.value || "";
+        inp.placeholder = o.placeholder || "";
+        inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("autocorrect", "off");
+        inp.spellcheck = false;
+        wrap.appendChild(inp);
+        var ended = false, close = null;
+        function end() {
+            if (ended) return false;
+            ended = true;
+            try { inp.blur(); } catch (e) {}
+            pageTyping(false);
+            global.removeEventListener("keydown", onBackKey, true);
+            return true;
+        }
+        function save() { if (end()) o.onSave(String(inp.value || "")); }
+        function cancel() { if (end() && o.onCancel) o.onCancel(); }
+        // Back while the keyboard types into the field: the page's keys skip a field, so it is heard here
+        function onBackKey(e) {
+            if (e.keyCode === TV.KEY.RETURN || e.keyCode === TV.KEY.ESC) { e.preventDefault(); e.stopPropagation(); if (close) close(); cancel(); }
+        }
+        var buttons = [{ label: o.okLabel || T("OK"), run: save }];
+        (o.extra || []).forEach(function (b) { buttons.push({ label: b.label, danger: b.danger, run: function () { if (end()) b.run(); } }); });
+        buttons.push({ label: T("Cancel"), run: cancel });
+        close = TV.alert({ title: o.title, message: o.message, node: wrap, buttons: buttons, onCancel: cancel });
+        global.addEventListener("keydown", onBackKey, true);
+        inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); if (close) close(); save(); } });
+        setTimeout(function () {
+            if (ended) return;
+            try { inp.focus(); if (inp.setSelectionRange && inp.type !== "url") inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+            pageTyping(true);
+        }, 300);
+        return close;
+    };
+
+    /* A phone typing outside a dialog (search, a sports search): a real field in a glass bar at the top, the page
+       under it updating as you type. Done, Enter or a tap outside keeps the text; Back keeps it too, like the TV's. */
+    function touchBar(o) {
+        var before = o.value || "";
+        var bar = el("div", "tbar");
+        var inp = document.createElement("input");
+        inp.className = "tbar__in";
+        inp.type = o.secret ? "password" : (o.url ? "url" : "text");
+        inp.value = before;
+        inp.placeholder = o.placeholder || "";
+        inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("autocorrect", "off");
+        inp.spellcheck = false;
+        var done = el("div", "tbar__done", "Done");
+        bar.appendChild(inp); bar.appendChild(done);
+        // o.anchor (the search's own field): the bar takes its place, so there is one field, not two
+        var anc = o.anchor, ancVis = "";
+        if (anc && anc.getBoundingClientRect) {
+            var rc = anc.getBoundingClientRect();
+            if (rc.height > 0) {
+                bar.className = "tbar tbar--at";
+                bar.style.top = Math.max(0, Math.round(rc.top)) + "px";
+                bar.style.left = Math.round(rc.left) + "px";
+                bar.style.width = Math.round(rc.width) + "px";
+                inp.style.height = done.style.height = done.style.lineHeight = Math.round(rc.height) + "px";
+                ancVis = anc.style.visibility; anc.style.visibility = "hidden";
+            } else anc = null;
+        }
+        document.body.appendChild(bar);
+        var finished = false;
+        var blocker = { key: function (code) { if (TV.isBack(code) || code === TV.KEY.CANCEL) finish(code !== TV.KEY.CANCEL && code !== 27); return true; } };
+        TV.pushNav(blocker);
+        function finish(keep) {
+            if (finished) return;
+            finished = true;
+            inp.removeEventListener("blur", onBlur);
+            try { inp.blur(); } catch (e) {}
+            pageTyping(false);
+            TV.popNav(blocker);
+            if (bar.parentNode) bar.parentNode.removeChild(bar);
+            if (anc) anc.style.visibility = ancVis;
+            if (keep) { if (o.onDone) o.onDone(inp.value.trim()); }
+            else { if (o.onInput) o.onInput(before); if (o.onCancel) o.onCancel(); }
+        }
+        function onBlur() { setTimeout(function () { if (document.activeElement !== inp) finish(true); }, 120); }
+        // the bar's own taps never reach the page's tap handling (js/touch.js)
+        bar.addEventListener("click", function (e) { e.stopPropagation(); if (e.target === done) finish(true); });
+        bar.addEventListener("touchstart", function (e) { e.stopPropagation(); }, false);
+        inp.addEventListener("keydown", function (e) {
+            if (e.keyCode === 13) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); finish(true); }
+            else if (e.keyCode === TV.KEY.RETURN || e.keyCode === TV.KEY.ESC) { e.preventDefault(); e.stopPropagation(); finish(true); }
+        });
+        inp.addEventListener("input", function () { if (o.onInput) o.onInput(inp.value); });
+        setTimeout(function () {
+            if (finished) return;
+            try { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}
+            pageTyping(true);
+            setTimeout(function () { if (!finished) inp.addEventListener("blur", onBlur); }, 300);
+        }, 30);
+    }
+
     /* ---------- text input with the screen's keyboard ----------
        The hidden <input> takes the focus: the Samsung keyboard opens over the app.
        Done (or OK on it) keeps the text, Back / Cancel puts it back. */
     TV.editText = function (o) {
+        /* A phone or tablet: a field you can see, paste into and select in (the hidden one below can't). With a
+           title, in the app's dialog; else in a bar at the top, over the page that follows the typing. */
+        if (touchOn()) {
+            if (o.title) {
+                TV.fieldPrompt({ title: o.title, message: o.message, value: o.value, placeholder: o.placeholder, secret: o.secret, url: o.url,
+                    onSave: function (v) { if (o.onDone) o.onDone(String(v || "").trim()); },
+                    onCancel: function () { if (o.onCancel) o.onCancel(); } });
+            } else touchBar(o);
+            return;
+        }
         var inp = TV.$("ime"), before = o.value || "";
         inp.type = o.secret ? "password" : (o.url ? "url" : "text");
         inp.value = before;
@@ -895,6 +1015,11 @@
 
     /* A short text typed with the screen's keyboard, shown in a box while you type (a group's name...) */
     TV.prompt = function (o) {
+        if (touchOn()) {
+            TV.fieldPrompt({ title: o.title, value: o.value || "", placeholder: o.placeholder || "",
+                onSave: function (v) { v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); } });
+            return;
+        }
         var root = TV.$("alert");
         root.innerHTML = "";
         var box = el("div", "alert__box");
@@ -905,7 +1030,7 @@
         box.appendChild(field);
         box.appendChild(el("p", "alert__msg", esc(T("Type it with the keyboard, then OK."))));
         root.appendChild(box);
-        root.classList.add("is-open");
+        root.classList.add("is-open"); root._openedAt = Date.now();
         TV.editText({ value: o.value || "", onInput: show,
             onDone: function (v) { root.classList.remove("is-open"); v = String(v || "").trim(); if (v && o.onDone) o.onDone(v); },
             onCancel: function () { root.classList.remove("is-open"); } });

@@ -373,24 +373,27 @@
             e.style.top = "260px";
             e.innerHTML = "<div class='empty__title'>" + esc(cfg.title || "Home") + "</div><div class='empty__text'>" + esc(text) + "</div>";
             var actions = [];
-            if (TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
-            if (TV.settings && TV.settings.openDebrid && TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys) actions.push({ label: "Add Debrid Key", primary: false, run: TV.settings.openDebrid });
+            // a phone or tablet: the same plain pills in one column, none of them lit up as if chosen already
+            var touchUi = !!(TV.touchOn && TV.touchOn());
+            if (TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !touchUi && !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
+            if (TV.settings && TV.settings.openDebrid && TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys) actions.push({ label: "Service Provider", primary: false, run: TV.settings.openDebrid });
             if (TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
             if (TV.settings && TV.settings.openHomeConfig) actions.push({ label: "Customize Home", primary: false, run: TV.settings.openHomeConfig });
             if (actions.length) {
-                var row = el("div", "hero__btns");
+                var row = el("div", "hero__btns empty__btns");
                 row.style.cssText = "justify-content:center;flex-wrap:wrap;margin-top:34px;gap:18px;";
                 var tiles = [];
                 actions.forEach(function (act) {
                     var b = el("div", "btn" + (act.primary ? " btn--primary" : ""), esc(act.label));
-                    b.addEventListener("click", function () { act.run(); });
+                    // the tapped pill acts, and its tap stops here (js/touch.js would take it again)
+                    b.addEventListener("click", function (ev) { ev.stopPropagation(); act.run(); });
                     row.appendChild(b);
                     tiles.push(b);
                 });
                 e.appendChild(row);
                 emptyNav = new TV.Nav({ onSelect: function (i) { if (actions[i]) actions[i].run(); } });
                 emptyNav.setTiles(tiles, 0);
-                if (!TV.shell || !TV.shell.focusOn || TV.shell.focusOn() !== "view") emptyNav.blur();
+                if (touchUi || !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() !== "view") emptyNav.blur();
             }
             page.appendChild(e);
         }

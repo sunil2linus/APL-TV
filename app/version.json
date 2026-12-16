@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.222",
+ "version": "1.4.17.223",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Menus and dialogs share one frosted glass style, with quieter row titles, softer captions and the same smooth motion everywhere",
+ "notes": "Phones: key and text fields accept paste and selection again, the first screen's buttons all work (Service Provider replaces Add Debrid Key) and sit in one neat column, and Settings keeps Service Provider, TMDB and subtitle keys together",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

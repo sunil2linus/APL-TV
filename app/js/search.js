@@ -25,7 +25,7 @@
     /* The TV's own keyboard (Gboard, Samsung's, LG's): what you type there searches as you type */
     function tvKeyboard() {
         var before = query;
-        TV.editText({ value: query,
+        TV.editText({ value: query, anchor: field, placeholder: T("Channels, movies, series"),
             onInput: function (v) { query = String(v || "").slice(0, 60); drawField(); runSoon(); },
             // done: straight into the results
             /* Done: straight into the results. Already searched while typing: not again (#48: on a 2021 Samsung, the
