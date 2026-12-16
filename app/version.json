@@ -1,5 +1,5 @@
 {
- "version": "1.4.17.218",
+ "version": "1.4.17.219",
  "loader": 1,
  "reinstall": "1.0.1",
  "notes": "Home rows no longer jump to the next row from their last tile, a clearer Apple TV style focus, and on phones taps outside a menu close it instead of pressing the selected button; the CC menu fits the screen and the Home button returns to your tile",
