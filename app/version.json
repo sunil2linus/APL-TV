@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.224",
+ "version": "1.4.17.225",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "TV: SubDL and SubSource keys can now be sent from your phone with the QR code, like Real-Debrid and TorBox (install the new APK for the phone page)",
+ "notes": "Online subtitles: an online subtitle with the very text of the video's own is detected and the next one tried; both Subtitle Cat uploads listed; the Subtitles menu says which sources need a free key",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -571,6 +571,11 @@ checks.push(
         eq("subsource: downloads rank within a language", r.map(function (s) { return s.id; }), ["subsource:5", "subsource:6", "subsource:7"]);
     }));
     checks.push(SF.subsource(function () { return Promise.resolve({ data: [] }); }, "", { imdb: "tt1" }, norm).then(function (l) { eq("subsource: nothing without a key", l, []); }));
+    // the video's own text: an upload ripped from the same release is recognised
+    var own = ["Mo, what's wrong with you? Wake up!", "<i>Why did you leave me?</i>", "Stay with me.", "Roy! I'm sorry!"];
+    eq("subfind: same text as the video's own", SF.sameText(own, [{ h: "Mo, what&#39;s wrong with you? Wake up!" }, { h: "Why did you leave me?" }, { h: "Stay with me." }, { h: "Roy! I'm sorry!" }]) >= 0.6, true);
+    eq("subfind: a different subtitle", SF.sameText(own, [{ h: "Mo, wake up, please." }, { h: "Why did you go?" }, { h: "Stay here." }]), 0);
+    eq("subfind: too few lines seen to say", SF.sameText(["Stay with me."], [{ h: "Stay with me." }]), 0);
     // chosen this session, per title / episode
     var item = { sid: "tt9" }, ep = { season: 1, episode: 2 };
     SF.remember(item, ep, ranked[3]);
