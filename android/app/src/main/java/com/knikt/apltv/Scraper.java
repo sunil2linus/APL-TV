@@ -148,7 +148,13 @@ final class Scraper {
             return new ScrapeResult(streams, effIncomplete, onlyHolds ? retryAt : 0, onlyHolds ? holdHost : "");
         }
     }
+    // Hits a background "does it play?" check asks TorBox about at a time (it only needs one).
     private static final int MAX_HITS = 15;
+    // Play / Versions: candidates checked against the TorBox cache, and streams listed. Was 15 for both, which cut
+    // Torrentio's ~100 hits of a popular title to 15 before the cache check (fewer links than Stremio; 1.4.17.218).
+    private static final int MAX_CHECK = 120;
+    private static final int MAX_TB_OUT = 50;
+    private static final int MAX_RD_OUT = 25;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
     private static final String ZERO_HASH = "0000000000000000000000000000000000000000";
@@ -359,6 +365,8 @@ final class Scraper {
             // below, like AIOStreams does across addons.
             if (validImdb && (!isSeries || (season > 0 && episode > 0))) {
                 for (final String[] idx : indexes(ctx)) {
+                    // "bg":false indexes (TorrentsDB rate-limits hard) are asked only for Play / Versions
+                    if (background && "0".equals(idx[2])) continue;
                     tasks.add(() -> scrapeIndex(idx[0], idx[1], cleanImdb, isSeries, season, episode, progress));
                 }
             }
@@ -397,7 +405,9 @@ final class Scraper {
                         if (resolutionRank(h.title) >= 3) { has4k = true; break; }
                     }
                     // Play / Versions: stop once enough hits are in. Background: stop only on a confirmed qualifying hit (below).
-                    boolean enough = !background && (deduped.size() >= 4 || (has4k && deduped.size() >= 2));
+                    // Play / Versions: wait for the slower scrapers too unless plenty is already in (was 4 hits, which
+                    // dropped Knaben/TPB/TorrentsDB whenever Torrentio answered first).
+                    boolean enough = !background && (deduped.size() >= 80 || (has4k && deduped.size() >= 50));
                     if (elapsed >= FAST_EXIT_MIN_MS && enough) {
                         break;
                     }
@@ -454,8 +464,8 @@ final class Scraper {
                 }
             });
 
-            if (sorted.size() > MAX_HITS) {
-                sorted = new ArrayList<>(sorted.subList(0, MAX_HITS));
+            if (sorted.size() > MAX_CHECK) {
+                sorted = new ArrayList<>(sorted.subList(0, MAX_CHECK));
             }
 
             Set<String> tbCached = new HashSet<>(tbCachedSoFar);
@@ -479,14 +489,20 @@ final class Scraper {
 
             JSONArray out = new JSONArray();
             if (hasTb && !tbCached.isEmpty()) {
+                int n = 0;
                 for (Hit h : sorted) {
+                    if (n >= MAX_TB_OUT) break;
                     if (tbCached.contains(h.hash)) {
                         out.put(buildStream(h, "[TB ⚡] ", "tb", season, episode));
+                        n++;
                     }
                 }
             }
             if (hasRd) {
+                // Real-Debrid has no cache check: only the best few, so a pick rarely lands on an uncached torrent
+                int n = 0;
                 for (Hit h : sorted) {
+                    if (n++ >= MAX_RD_OUT) break;
                     out.put(buildStream(h, "[RD] ", "rd", season, episode));
                 }
             }
@@ -700,6 +716,7 @@ final class Scraper {
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
             queryKnabenOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
+        VodTrace.log("SCRAPE_SRC", "src=Knaben q=" + query + " hits=" + hits.size());
         return hits;
     }
 
@@ -749,6 +766,7 @@ final class Scraper {
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
             queryTpbOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
+        VodTrace.log("SCRAPE_SRC", "src=TPB q=" + query + " hits=" + hits.size());
         return hits;
     }
 
@@ -864,8 +882,8 @@ final class Scraper {
        reconfigure one, e.g. a Torrentio providers/filter path) and kept in prefs; DEFAULT_INDEXES until JS sets it. */
     private static final String INDEX_PREFS = "aura_scraper_indexes";
     private static final String[][] DEFAULT_INDEXES = {
-            {"Torrentio", "https://torrentio.strem.fun"},
-            {"TorrentsDB", "https://torrentsdb.com"}
+            {"Torrentio", "https://torrentio.strem.fun", "1"},
+            {"TorrentsDB", "https://torrentsdb.com", "0"}
     };
     private static volatile List<String[]> indexList = null;
     private static final Pattern IDX_SEEDS = Pattern.compile("👤\\s*(\\d+)");
@@ -883,7 +901,7 @@ final class Scraper {
                 String name = o.optString("name", "").trim();
                 String url = o.optString("url", "").trim().replaceAll("/manifest\\.json$", "").replaceAll("/+$", "");
                 if (name.isEmpty() || !url.startsWith("https://")) continue;
-                out.add(new String[]{name, url});
+                out.add(new String[]{name, url, o.optBoolean("bg", true) ? "1" : "0"});
             }
         } catch (Throwable ignored) {
             return null;

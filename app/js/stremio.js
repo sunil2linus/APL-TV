@@ -628,7 +628,7 @@
        (e.g. a Torrentio "providers=…|qualityfilter=…" path) without a new APK. APKs before 1.4.17.215 lack the bridge. */
     var NATIVE_INDEXES = [
         { name: "Torrentio", url: "https://torrentio.strem.fun" },
-        { name: "TorrentsDB", url: "https://torrentsdb.com" }
+        { name: "TorrentsDB", url: "https://torrentsdb.com", bg: false }   // rate-limits hard: Play / Versions only
     ];
     (function syncNativeIndexes() {
         var b = global.APLAndroid;
