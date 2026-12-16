@@ -381,6 +381,10 @@ final class Helper {
             if (!rdKey.isEmpty()) item.put("rdKey", cut(rdKey, 400));
             String tbKey = b.optString("tbKey").replaceAll("\\s+", "");
             if (!tbKey.isEmpty()) item.put("tbKey", cut(tbKey, 400));
+            String subdlKey = b.optString("subdlKey").replaceAll("\\s+", "");           // the subtitle sites' keys (Aura TV)
+            if (!subdlKey.isEmpty()) item.put("subdlKey", cut(subdlKey, 400));
+            String ssKey = b.optString("ssKey").replaceAll("\\s+", "");
+            if (!ssKey.isEmpty()) item.put("ssKey", cut(ssKey, 400));
             item.put("name", cut(b.optString("name"), 80));
             item.put("epg", cut(b.optString("epg"), 2000));
             if (m3u) item.put("url", cut(b.optString("url"), 4000));

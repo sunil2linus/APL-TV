@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.223",
+ "version": "1.4.17.224",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Phones: key and text fields accept paste and selection again, the first screen's buttons all work (Service Provider replaces Add Debrid Key) and sit in one neat column, and Settings keeps Service Provider, TMDB and subtitle keys together",
+ "notes": "TV: SubDL and SubSource keys can now be sent from your phone with the QR code, like Real-Debrid and TorBox (install the new APK for the phone page)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

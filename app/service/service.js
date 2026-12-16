@@ -776,6 +776,9 @@ function phonePage(lang, token, ok) {
         "<p class=hint id=debridHint>Get your Real-Debrid token at real-debrid.com/apitoken or TorBox key at torbox.app/settings. You can enter one or both.</p>" +
         "<div class=card id=tmdbCard><label>" + t("TMDB key (optional)", "Clé TMDB (facultatif)") + "</label><input id=tmdb autocapitalize=off autocorrect=off spellcheck=false></div>" +
         "<p class=hint id=tmdbHint>" + t("For posters, summaries and ratings: your free key from themoviedb.org (Settings › API). You can send it alone.", "Pour les affiches, les résumés et les notes : ta clé gratuite de themoviedb.org (Paramètres › API). Tu peux l'envoyer seule.") + "</p>" +
+        "<div class='card hide' id=subsCard><label>SubDL API key</label><input id=subdlKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste SubDL API key'>" +
+        "<div class=row><label>SubSource API key</label><input id=ssKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste SubSource API key'></div></div>" +
+        "<p class='hint hide' id=subsHint>Free keys: subdl.com › Panel › API, and subsource.net › Dashboard › API. You can enter one or both.</p>" +
         "</div>" +
         "<button class=go id=go type=button>" + t("Send to the screen", "Envoyer à l'écran") + "</button><div class=msg id=msg></div>" +
         "<p class='hint hide' id=showIptv style='text-align:center;margin-top:18px'><a href=# id=showIptvLink style='color:rgba(255,255,255,0.65)'>Need to add an IPTV playlist instead?</a></p></div>" +
@@ -786,12 +789,13 @@ function phonePage(lang, token, ok) {
         "function sw(m){mode=m;for(var k in M){$(M[k][0]).className=k==m?'on':'';$(M[k][1]).className=k==m?'':'hide'}$('fe').className=m=='plex'?'card hide':'card';$('fepg').className=m=='jellyfin'?'row hide':'row';" +
         "$('go').textContent=m=='plex'?" + JSON.stringify(t("Show the Plex code on the TV", "Afficher le code Plex sur la TV")) + ":" + JSON.stringify(t("Send to the screen", "Envoyer \u00E0 l'\u00E9cran")) + "}" +
         "if(pageMode=='debrid'||pageMode=='rd'||pageMode=='tb'){$('iptvWrap').className='hide';$('tmdbCard').className='card hide';$('tmdbHint').className='hint hide';$('showIptv').className='hint';$('subtxt').textContent='Paste your Real-Debrid and/or TorBox API key below. It goes straight to Aura TV over your Wi-Fi.';}" +
+        "else if(pageMode=='subs'){$('iptvWrap').className='hide';$('debridCard').className='card hide';$('debridHint').className='hint hide';$('tmdbCard').className='card hide';$('tmdbHint').className='hint hide';$('subsCard').className='card';$('subsHint').className='hint';$('subtxt').textContent='Paste your SubDL and/or SubSource API key below. It goes straight to Aura TV over your Wi-Fi.';}" +
         "else if(pageMode=='tmdb'){$('iptvWrap').className='hide';$('debridCard').className='card hide';$('debridHint').className='hint hide';$('showIptv').className='hint';$('subtxt').textContent='Paste your TMDB API key below. It goes straight to Aura TV over your Wi-Fi.';}" +
         "$('showIptvLink').onclick=function(e){e.preventDefault();pageMode='';$('iptvWrap').className='';$('debridCard').className='card';$('debridHint').className='hint';$('tmdbCard').className='card';$('tmdbHint').className='hint';$('showIptv').className='hint hide';$('subtxt').textContent=" + JSON.stringify(t("Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.", "Envoie ta playlist à l'écran. Elle y va directement par ton Wi-Fi, sans passer par aucun site.")) + ";};" +
         "$('bx').onclick=function(){sw('xtream')};$('bm').onclick=function(){sw('m3u')};$('bs').onclick=function(){sw('stalker')};$('bj').onclick=function(){sw('jellyfin')};$('bp').onclick=function(){sw('plex')};" +
-        "$('go').onclick=function(){var b={k:K,type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim(),rdKey:$('rdKey').value.trim(),tbKey:$('tbKey').value.trim()};" +
-        "var only=function(m){if(b.tmdb||b.rdKey||b.tbKey){b.type='key';return true}$('msg').textContent=m;return false};" +
-        "if(pageMode=='debrid'||pageMode=='rd'||pageMode=='tb'||pageMode=='tmdb'){if(!only('Paste at least one API key before sending.'))return}" +
+        "$('go').onclick=function(){var b={k:K,type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim(),rdKey:$('rdKey').value.trim(),tbKey:$('tbKey').value.trim(),subdlKey:$('subdlKey').value.trim(),ssKey:$('ssKey').value.trim()};" +
+        "var only=function(m){if(b.tmdb||b.rdKey||b.tbKey||b.subdlKey||b.ssKey){b.type='key';return true}$('msg').textContent=m;return false};" +
+        "if(pageMode=='debrid'||pageMode=='rd'||pageMode=='tb'||pageMode=='tmdb'||pageMode=='subs'){if(!only('Paste at least one API key before sending.'))return}" +
         "else if(mode=='xtream'){b.server=$('server').value;b.user=$('user').value;b.pass=$('pass').value;if(!b.server||(!/get\\.php/i.test(b.server)&&(!b.user||!b.pass))){if(!only(" + JSON.stringify(t("Fill in the server, the username and the password.", "Remplis le serveur, l'identifiant et le mot de passe.")) + "))return}}" +
         "else if(mode=='stalker'){b.portal=$('portal').value;b.mac=$('mac').value;b.sn=$('sn').value.trim();b.id1=$('id1').value.trim();b.id2=$('id2').value.trim();if(!b.portal||b.mac.replace(/[^0-9a-f]/gi,'').length!=12){if(!only(" + JSON.stringify(t("Fill in the portal and a MAC address like 00:1A:79:12:34:56.", "Remplis le portail et une adresse MAC comme 00:1A:79:12:34:56.")) + "))return}}" +
         "else if(mode=='jellyfin'){b.server=$('jserver').value;b.user=$('juser').value;b.pass=$('jpass').value;b.epg='';if(!b.server||!b.user){if(!only(" + JSON.stringify(t("Fill in the server's address and your user name.", "Remplis l'adresse du serveur et ton nom d'utilisateur.")) + "))return}}" +
@@ -1313,6 +1317,8 @@ function handler(req, res) {
             if (b.tmdb) item.tmdb = String(b.tmdb).replace(/\s+/g, "").slice(0, 400);          // the TMDB key, with the playlist or alone
             if (b.rdKey) item.rdKey = String(b.rdKey).replace(/\s+/g, "").slice(0, 400);
             if (b.tbKey) item.tbKey = String(b.tbKey).replace(/\s+/g, "").slice(0, 400);
+            if (b.subdlKey) item.subdlKey = String(b.subdlKey).replace(/\s+/g, "").slice(0, 400);     // the subtitle sites' keys (Aura TV)
+            if (b.ssKey) item.ssKey = String(b.ssKey).replace(/\s+/g, "").slice(0, 400);
             if (item.type === "m3u") item.url = String(b.url || "").slice(0, 4000);
             else if (item.type === "stalker") {
                 item.portal = String(b.portal || "").slice(0, 400); item.mac = String(b.mac || "").slice(0, 40);
