@@ -903,8 +903,8 @@ final class Scraper {
             {"TorrentsDB", "https://torrentsdb.com", "0"}
     };
     private static volatile List<String[]> indexList = null;
-    private static final Pattern IDX_SEEDS = Pattern.compile("👤\\s*(\\d+)");
-    private static final Pattern IDX_SIZE = Pattern.compile("💾\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IDX_SEEDS = Pattern.compile("(?:\uD83D\uDC64|\uD83D\uDC65)\\s*(\\d+)");   // 👤 / 👥
+    private static final Pattern IDX_SIZE = Pattern.compile("(?:\uD83D\uDCBE|\uD83D\uDCE6)\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
     private static final Pattern IDX_SOURCE = Pattern.compile("(?:\u2699\uFE0F?|\uD83D\uDD17)\\s*([^\\n]+)");   // ⚙️ Torrentio, 🔗 MediaFusion
     private static final Pattern IDX_RES = Pattern.compile("(?i)(2160p|4k|1080p|720p)");
 
@@ -964,7 +964,7 @@ final class Scraper {
     private static String indexTorrentName(String[] lines) {
         for (String raw : lines) {
             String line = raw == null ? "" : raw.trim();
-            if (line.startsWith("\uD83D\uDCC2")) {   // 📂
+            if (line.startsWith("\uD83D\uDCC2") || line.startsWith("\uD83D\uDCC1")) {   // 📂 / 📁
                 String name = line.substring(2).trim();
                 int arrow = name.indexOf("\u2508\u27A4");   // ┈➤ folder ┈➤ file
                 if (arrow >= 0) name = name.substring(arrow + 2).trim();
@@ -975,6 +975,36 @@ final class Scraper {
         // a first line that starts with an emoji is a stats or tag line, not a name
         if (first.isEmpty() || Character.isSurrogate(first.charAt(0)) || first.charAt(0) == '\u2699') return "";
         return first;
+    }
+
+    /* MediaFusion has no open stream address: each one carries a settings code its server makes ("D-…", from
+       POST /encrypt-user-data). An index URL holding {mf} gets one made once with the default settings (no debrid
+       service: P2P, torrents with their info hashes) and kept in prefs, so no one has to configure anything. */
+    static final String MF_SECRET = "{mf}";
+    private static final Object MF_LOCK = new Object();
+    private static long mfFailedAt = 0L;
+
+    private static String mediaFusionSecret(String base) {
+        String origin = base.substring(0, base.indexOf(MF_SECRET)).replaceAll("/+$", "");
+        String key = "mf|" + origin;
+        synchronized (MF_LOCK) {
+            try {
+                if (appCtx != null) {
+                    String saved = appCtx.getSharedPreferences(INDEX_PREFS, Context.MODE_PRIVATE).getString(key, "");
+                    if (saved != null && !saved.isEmpty()) return saved;
+                }
+                if (System.currentTimeMillis() - mfFailedAt < 30L * 60L * 1000L) return "";
+                String body = httpPostJson(origin + "/encrypt-user-data", "{}", new ScrapeProgress());
+                String secret = body == null ? "" : new JSONObject(body).optString("encrypted_str", "").trim();
+                VodTrace.log("SCRAPE_IDX", "mediafusion secret " + (secret.isEmpty() ? "failed" : "made"));
+                if (secret.isEmpty()) { mfFailedAt = System.currentTimeMillis(); return ""; }
+                if (appCtx != null) appCtx.getSharedPreferences(INDEX_PREFS, Context.MODE_PRIVATE).edit().putString(key, secret).apply();
+                return secret;
+            } catch (Throwable e) {
+                mfFailedAt = System.currentTimeMillis();
+                return "";
+            }
+        }
     }
 
     private static long parseIndexSize(String text) {
@@ -998,6 +1028,11 @@ final class Scraper {
     private static List<Hit> scrapeIndex(String name, String base, String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         try {
+            if (base.contains(MF_SECRET)) {
+                String secret = mediaFusionSecret(base);
+                if (secret.isEmpty()) return hits;
+                base = base.replace(MF_SECRET, secret);
+            }
             String id = isSeries ? imdb + ":" + season + ":" + episode : imdb;
             String body = httpGet(base + "/stream/" + (isSeries ? "series" : "movie") + "/" + id + ".json", progress);
             if (body == null || body.isEmpty()) return hits;

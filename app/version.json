@@ -2,7 +2,7 @@
  "version": "1.4.17.218",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Built-in scrapers keep up to 5 cached streams per size (remux, ~40, ~20, ~10, ~5 GB, smaller) so buffering can step down to a smaller copy; TorrentsDB only asked on Play/Versions (new APK required)",
+ "notes": "Built-in scrapers keep up to 5 cached streams per size so buffering can step down; MediaFusion (Indian sites) and StremThru Torz added as on-device sources, no setup needed (new APK required)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
