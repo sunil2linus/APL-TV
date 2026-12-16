@@ -1080,18 +1080,15 @@ body.is-mobile-land .ppad__key { height: 64px; line-height: 64px; font-size: 30p
 body.is-mobile-land .ppad__dots { margin-bottom: 18px; }
 
 /* ---------- 12. Apple TV style focus (capable devices) ----------
-   The focused cover lifts well clear of its row (bigger scale, a deep soft shadow under it, a faint glow round it)
-   and a light sheen crosses it once as it arrives, so the focus is plain from across the room. Light Mode
-   (body.is-light, core.js TV.SMALL) keeps a cheaper white ring instead: no sheen, no wide blurred shadow. */
+   The focused cover lifts well clear of its row (bigger scale, a deep soft shadow under it) with a soft white glow
+   round its edges, so the focus is plain from across the room; nothing crosses the picture. Light Mode
+   (body.is-light, core.js TV.SMALL) keeps a cheaper white ring instead: no wide blurred glow or shadow. */
 body:not(.is-light) .card.is-focused { transform: translateY(-6px) scale(1.13); z-index: 4; }
 body:not(.is-light) .ep.is-focused { transform: translateY(-4px) scale(1.08); z-index: 4; }
 body:not(.is-light) .card.is-focused .card__art, body:not(.is-light) .ep.is-focused .ep__art {
-    box-shadow: 0 38px 54px -16px rgba(0,0,0,0.92), 0 0 0 2px rgba(255,255,255,0.28), 0 0 40px rgba(255,255,255,0.16); }
-body:not(.is-light) .card.is-focused .card__art::after, body:not(.is-light) .ep.is-focused .ep__art::after { opacity: 1; }
-body:not(.is-light) .card__art::before, body:not(.is-light) .ep__art::before { content: ""; position: absolute; top: 0; bottom: 0; left: -60%; width: 60%; z-index: 2; pointer-events: none; opacity: 0;
-    background: linear-gradient(100deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.28) 50%, rgba(255,255,255,0) 100%); }
-body:not(.is-light) .card.is-focused .card__art::before, body:not(.is-light) .ep.is-focused .ep__art::before { animation: auraSheen 900ms ease-out 140ms 1 both; }
-@keyframes auraSheen { 0% { opacity: 0; transform: translateX(0); } 15% { opacity: 1; } 100% { opacity: 0; transform: translateX(300%); } }
+    box-shadow: 0 0 0 2px rgba(255,255,255,0.55), 0 0 26px 4px rgba(255,255,255,0.30), 0 38px 54px -16px rgba(0,0,0,0.92); }
+/* nothing drawn over the picture itself: no sweep, no gloss, the glow stays round the edges */
+body:not(.is-light) .card.is-focused .card__art::after, body:not(.is-light) .ep.is-focused .ep__art::after { opacity: 0; }
 body:not(.is-light) .card.is-focused .card__cap { color: #fff; }
 /* Light Mode: the white ring that shows which cover has the focus */
 body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 0 0 5px #fff, 0 16px 30px rgba(0,0,0,0.5) !important; }
