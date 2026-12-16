@@ -577,24 +577,23 @@
 
             if (tp === "both" || tp === "movies") {
                 var mFeeds = [];
-                // For non-English languages, include recent popular releases first (matches world.js tm_id / tm_ko)
-                // so widely-available streaming hits from the last 2 years are discovered and probed ahead of 0-vote theatrical listings.
-                if (code !== "en") {
-                    var kTm = KP + "tm_" + code + "_" + gSig;
-                    mFeeds.push(kTm);
-                    FEEDS.push({
-                        key: kTm, kind: "movies", lang: code, pages: code === "id" ? 4 : 3,
-                        q: (function (c, w, ex) {
-                            return function () {
-                                return "sort_by=popularity.desc&primary_release_date.gte=" + day(730) + homeOut(c) + "&vote_count.gte=2" + w + ex;
-                            };
-                        })(code, mvWith, mvExclude)
-                    });
-                }
+                // One recipe for every language: the popular releases of the last 2 years first (widely available
+                // streaming hits, probed ahead of 0-vote listings), then the newest. English used to have only the
+                // newest feed, 3 pages: its row stopped at 60 titles (TMDB gives 20 a page) while Korean had 82.
+                var kTm = KP + "tm_" + code + "_" + gSig;
+                mFeeds.push(kTm);
+                FEEDS.push({
+                    key: kTm, kind: "movies", lang: code, pages: code === "id" ? 4 : 3,
+                    q: (function (c, w, ex) {
+                        return function () {
+                            return "sort_by=popularity.desc&primary_release_date.gte=" + day(730) + homeOut(c) + "&vote_count.gte=2" + w + ex;
+                        };
+                    })(code, mvWith, mvExclude)
+                });
                 var kLm = KP + "lm_" + code + "_" + gSig;
                 mFeeds.push(kLm);
                 FEEDS.push({
-                    key: kLm, kind: "movies", lang: code, pages: code === "en" ? 3 : 4,
+                    key: kLm, kind: "movies", lang: code, pages: 4,
                     q: (function (c, votes, w, ex, hasG) {
                         return function () {
                             var extra = c === "en" ? "&release_date.gte=" + day(hasG ? 365 : 90) + "&primary_release_date.gte=" + day(hasG ? 1095 : 400) : "";
@@ -633,14 +632,14 @@
                     feeds: mFeeds,
                     hero: heroCount,
                     iptv: !kids && !genres.length && !!CAT_RE[code],
-                    byDate: code !== "en"
+                    byDate: true
                 });
             }
 
             if (tp === "both" || tp === "series") {
                 var kLs = KP + "ls_" + code + "_" + gSig;
                 FEEDS.push({
-                    key: kLs, kind: "series", lang: code, pages: code === "en" ? 2 : 3,
+                    key: kLs, kind: "series", lang: code, pages: 3,
                     q: (function (votes, w, ex) {
                         return function () {
                             return "sort_by=first_air_date.desc&first_air_date.lte=" + day() + "&vote_count.gte=" + votes + w + ex;

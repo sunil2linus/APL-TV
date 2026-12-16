@@ -72,7 +72,7 @@
                 }
                 if (!strips.length) return;
                 if (!page._stripTops || page._stripTops.length !== strips.length) {
-                    page._stripTops = strips.map(function (st) { return st.root.offsetTop || 0; });
+                    page._stripTops = strips.map(rowTop);
                 }
                 var targetTop = y + 360, best = 0, bestDist = 1e9, tops = page._stripTops;
                 for (var i = 0; i < tops.length; i++) {
@@ -270,9 +270,12 @@
             heroEl.innerHTML = "";
             if (!item) return;
             heroEl.appendChild(el("div", "hero__kicker", esc((cfg.kicker && cfg.kicker(item)) || "VOD")));
-            var title = el("div", "hero__title", esc(item.title || item.name));
-            heroEl.appendChild(title);
             var cachedHero = TV.meta && TV.meta.known ? TV.meta.known(item) : null;
+            // its logo, when seen before, straight away; else the name waits unseen a moment for it (no name-then-logo swap)
+            var title = el("div", "hero__title", esc(item.title || item.name)), seen = TV.logoSeen || (TV.logoSeen = {});
+            if (cachedHero && cachedHero.logo && seen[cachedHero.logo]) { title = el("img", "hero__logo"); title.src = cachedHero.logo; }
+            else if (!cachedHero || cachedHero.logo) { title.classList.add("is-waiting"); setTimeout(function () { title.classList.remove("is-waiting"); }, 900); }
+            heroEl.appendChild(title);
             var metaEl = el("div", "hero__meta", metaHtml(item, cachedHero));
             heroEl.appendChild(metaEl);
             var desc = el("div", "hero__desc", esc((cachedHero && cachedHero.overview) || item._plot || item.plot || (item._ref && item._ref.ov) || ""));
@@ -305,7 +308,7 @@
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
                 metaEl.innerHTML = metaHtml(item, m);
-                if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
+                if (m.logo && title.tagName !== "IMG") { var im = el("img", "hero__logo is-new"); im.onload = function () { seen[m.logo] = 1; if (title.parentNode) title.parentNode.replaceChild(im, title); }; im.src = m.logo; }
                 if (m.overview && !item.plot) desc.textContent = m.overview;
                 if (!item.backdrop && m.backdrop && visible && zone === -1) TV.bg(m.backdrop);
             });
@@ -336,6 +339,7 @@
                 make: function (it) {
                     var c = it.seeAll ? seeAllCard(it) : row.make ? row.make(it) : TV.card.poster(it);
                     if (c) c._vodItem = it;
+                    if (c && it.seeAll) it._countEl = c.querySelector(".card__seeall");
                     return c;
                 },
                 onFocus: function (i, it) {
@@ -358,13 +362,15 @@
                 }
             });
             s._title = row.title;
+            if (kind === "poster") s._seeAll = items[items.length - 1];
             strips.push(s);
-            rowsEl.appendChild(s.root);
+            return s;
         }
+        function seeAllText(it) { return String(it.all.length) + (it.def ? "+" : "") + " titles"; }
         function seeAllCard(it) {
             var c = el("div", "card card--poster");
             c.innerHTML = "<div class='card__art' style='display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(255,255,255,0.08);border-radius:14px'>" +
-                "<div style='font-size:34px;font-weight:700'>See All</div><div style='font-size:22px;opacity:0.7;margin-top:10px'>" + esc(String(it.all.length) + (it.def ? "+" : "")) + " titles</div></div>";
+                "<div style='font-size:34px;font-weight:700'>See All</div><div class='card__seeall' style='font-size:22px;opacity:0.7;margin-top:10px'>" + esc(seeAllText(it)) + "</div></div>";
             return c;
         }
         function empty(text) {
@@ -397,13 +403,22 @@
             }
             page.appendChild(e);
         }
+        /* The rows are kept, not made again: a row whose titles are the same keeps its cards (their pictures, its
+           place); only a row that changed is made again, and the hero only when its titles changed. Making the whole
+           page again at each change (My List, a title found) reloaded every poster and flickered the page. */
+        var rowCache = {}, heroSig = "";
+        function rowKey(row) { return (row.kind || "poster") + "|" + row.title; }
+        function itemsSig(items) { return (items || []).map(function (x) { return x.id || (x.item && x.item.id) || ""; }).join(","); }
         function draw(d) {
             var rows = d.rows || [];
-            page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
-            rowsEl.innerHTML = ""; strips = []; page._stripTops = null; emptyNav = null;
+            if (heroEl.parentNode !== page || rowsEl.parentNode !== page || page.childNodes.length !== 2) {
+                page.innerHTML = ""; page.appendChild(heroEl); page.appendChild(rowsEl);
+            }
+            var oldCache = rowCache;
+            rowCache = {}; strips = []; page._stripTops = null; emptyNav = null;
             var all = [];
             rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
-            if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { empty(d.empty || T("Loading…")); return; }
+            if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { rowsEl.innerHTML = ""; heroSig = ""; empty(d.empty || T("Loading…")); return; }
             featured = [];
             var minHeroYear = new Date().getFullYear() - 2;
             var resMap = TV.load ? (TV.load("resume", {}) || {}) : {};
@@ -457,14 +472,38 @@
             if (featured.length < 2) heroOnDots = false;
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
             heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "360px";
-            drawHero(featured[heroIndex]);
-            rows.forEach(addRow);
+            var hs = itemsSig(featured);
+            if (hs !== heroSig || !heroEl.firstChild) {
+                heroSig = hs;
+                drawHero(featured[heroIndex]);
+                rotate();
+            }
             lastRows = rows;
             // last: VOD Diagnostics (what is being checked, what was left out and why; check everything again)
-            addRow({ title: "Tools", kind: "wide", items: [{ diag: true, id: "vod-diag", title: "VOD Diagnostics" }], make: diagCard });
+            rows.concat([{ title: "Tools", kind: "wide", items: [{ diag: true, id: "vod-diag", title: "VOD Diagnostics" }], make: diagCard }]).forEach(function (row) {
+                if (!(row.items || []).length) return;
+                var k = rowKey(row), sig = itemsSig(row.items), was = oldCache[k];
+                var s = was && was.sig === sig ? was.strip : null;
+                if (s) {
+                    delete oldCache[k];
+                    // the See All card: the whole list behind it and its count, kept up to date in place
+                    if (s._seeAll) {
+                        s._seeAll.all = row.all || row.items; s._seeAll.def = row.def || null;
+                        if (s._seeAll._countEl) s._seeAll._countEl.textContent = seeAllText(s._seeAll);
+                    }
+                    strips.push(s);
+                } else s = addRow(row);
+                if (s) rowCache[k] = { sig: sig, strip: s };
+            });
+            // in order, moving only the rows that are out of place; the rows no longer listed go
+            var at = rowsEl.firstChild;
+            strips.forEach(function (s) {
+                if (s.root === at) at = at.nextSibling;
+                else rowsEl.insertBefore(s.root, at);
+            });
+            Object.keys(oldCache).forEach(function (k) { var r = oldCache[k].strip.root; if (r.parentNode === rowsEl) rowsEl.removeChild(r); });
             if (zone >= strips.length) zone = strips.length - 1;
             if (!featured.length && zone === -1) zone = 0;
-            rotate();
         }
         var lastSig = "";
         function rowSig(rows) {
@@ -515,6 +554,14 @@
                 if (w.on) zone = i;
             });
         }
+        /* Where a row's title starts. css/tv2.css gives each Home row room above it (padding, taken back by a negative
+           margin) so the focused cover's glow is not cut flat by the row's paint containment: the row's box starts
+           that much higher than what it shows. */
+        var rowPad = -1;
+        function rowTop(s) {
+            if (rowPad < 0 && s.root.offsetParent) rowPad = parseFloat(global.getComputedStyle(s.root).paddingTop) || 0;
+            return (s.root.offsetTop || 0) + Math.max(0, rowPad);
+        }
         function scrollTo() {
             var isTouch = document.body && document.body.classList.contains("is-touch");
             var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
@@ -536,7 +583,7 @@
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
             if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
-            page.style.transform = "translate3d(0, " + Math.min(0, -(strips[zone].root.offsetTop - 360)) + "px, 0)";
+            page.style.transform = "translate3d(0, " + Math.min(0, -(rowTop(strips[zone]) - 360)) + "px, 0)";
         }
         function paint(active) {
             if (!page) return;
@@ -880,21 +927,21 @@
             diag.body = el("div", "wdiag__body");
             var actions = el("div", "wdiag__actions");
             actions.style.cssText = "margin-top:30px;display:flex;align-items:center;flex-wrap:wrap;gap:18px;";
-            var reBtn = el("div", "wdiag__recheck", "Check everything again");
-            reBtn.setAttribute("role", "button");
-            reBtn.style.cssText = "display:inline-block;padding:14px 34px;border-radius:40px;background:#fff;color:#000;font-size:26px;font-weight:700;cursor:pointer;";
-            reBtn.addEventListener("click", function (ev) { ev.stopPropagation(); triggerRecheck(); });
-            var clBtn = el("div", "wdiag__close", "Close");
-            clBtn.setAttribute("role", "button");
-            clBtn.style.cssText = "display:inline-block;padding:14px 30px;border-radius:40px;background:rgba(255,255,255,0.14);color:#fff;font-size:24px;font-weight:600;cursor:pointer;";
-            clBtn.addEventListener("click", function (ev) { ev.stopPropagation(); closeDiag(); });
-            actions.appendChild(reBtn);
+            /* Its buttons are the app's own (.btn) on a TV.Nav, as in every other dialog: ◀ ▶ move between them, ▲ ▼
+               scroll the page, OK acts on the one with the focus, which starts on Close (nothing that acts at once
+               looks chosen already); a phone shows none focused. */
+            var tiles = [], acts = [];
+            function addBtn(cls, label, run) {
+                var b = el("div", "btn " + cls, esc(label));
+                b.setAttribute("role", "button");
+                b.addEventListener("click", function (ev) { ev.stopPropagation(); run(); });
+                actions.appendChild(b);
+                tiles.push(b); acts.push(run);
+                return b;
+            }
+            addBtn("wdiag__recheck", "Check everything again", triggerRecheck);
             if (TV.ANDROID && global.APLAndroid && global.APLAndroid.exportVodLog) {
-                var expBtn = el("div", "wdiag__export", "Export Log");
-                expBtn.setAttribute("role", "button");
-                expBtn.style.cssText = "display:inline-block;padding:14px 30px;border-radius:40px;background:rgba(10,132,255,0.28);color:#fff;font-size:24px;font-weight:600;cursor:pointer;";
-                expBtn.addEventListener("click", function (ev) {
-                    ev.stopPropagation();
+                addBtn("wdiag__export", "Export Log", function () {
                     try {
                         var isMob = !!(document.body && document.body.classList.contains("is-mobile"));
                         var raw = global.APLAndroid.exportVodLog(isMob);
@@ -903,9 +950,8 @@
                         else TV.toast((res && res.error) || "Could not export log");
                     } catch (e) { TV.toast("Could not export log"); }
                 });
-                actions.appendChild(expBtn);
             }
-            actions.appendChild(clBtn);
+            addBtn("wdiag__close", "Close", closeDiag);
             diag.el.appendChild(top);
             diag.el.appendChild(diag.body);
             diag.el.appendChild(actions);
@@ -917,20 +963,32 @@
                 drawDiag();
                 if (++diagTicks % 3 === 0) refreshDiagRows();
             }, 1000);
-            TV.pushNav(diagScreen);
+            var d0 = diag;
+            d0.nav = new TV.Nav({
+                onSelect: function (i) { if (acts[i]) acts[i](); },
+                onBack: closeDiag,
+                onKey: function (code) {
+                    var K = TV.KEY;
+                    if (code !== K.UP && code !== K.DOWN) return false;
+                    var max = d0.el.scrollHeight - d0.el.clientHeight, y = d0.el.scrollTop + (code === K.UP ? -240 : 240);
+                    if (y < 0 && d0.el.scrollTop <= 0 || y > max && d0.el.scrollTop >= max) TV.sound.edge();
+                    else { d0.el.scrollTop = Math.max(0, Math.min(max, y)); TV.sound.tick(); }
+                    return true;
+                }
+            });
+            d0.nav.setTiles(tiles, tiles.length - 1);
+            if (TV.touchOn && TV.touchOn()) d0.nav.blur();
+            TV.pushNav(d0.nav);
         }
         function closeDiag() {
             if (!diag) return;
-            clearInterval(diag.timer);
-            if (diag.el.parentNode) diag.el.parentNode.removeChild(diag.el);
+            var d0 = diag;
+            clearInterval(d0.timer);
+            if (d0.el.parentNode) d0.el.parentNode.removeChild(d0.el);
             diag = null;
-            TV.popNav(diagScreen);
+            if (d0.nav) TV.popNav(d0.nav);
             if (visible) { if (dirty) render(); else paint(true); }
         }
-        var diagScreen = {
-            key: function (code) { if (TV.isBack(code)) closeDiag(); },
-            ok: function () { triggerRecheck(); }
-        };
 
         /* ---------- redrawn when the data changes ---------- */
         var changed = TV.vodTimer(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) render(); }, 220);
@@ -978,7 +1036,7 @@
                 else settle();
                 gridSoon();
             },
-            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
+            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (featured.length) rotate(); if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () {
                 lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
@@ -1004,7 +1062,7 @@
                     page._touchScrollY = lastSpot.y || 0;
                     if (zone >= 0 && strips[zone] && !page._touchScrollY && document.body.classList.contains("is-touch")) {
                         // the tile's row back under the plot, as the remote would have left it
-                        page._touchScrollY = Math.max(0, (strips[zone].root.offsetTop || 0) - 360);
+                        page._touchScrollY = Math.max(0, rowTop(strips[zone]) - 360);
                     }
                 }
                 if (mobile) document.body.classList.toggle("is-scrolled", (page._touchScrollY || 0) > 40);
