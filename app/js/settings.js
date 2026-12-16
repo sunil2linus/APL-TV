@@ -155,7 +155,7 @@
             rows.push({
                 label: "Built-in On-Device Scrapers",
                 value: dst.scrapers ? "On" : "Off",
-                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio and TorrentsDB indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
+                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio, TorrentsDB, MediaFusion and StremThru Torz indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
                 run: function () {
                     global.APLAndroid.setScrapersEnabled(!dst.scrapers);
                     if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();

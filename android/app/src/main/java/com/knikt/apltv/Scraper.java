@@ -148,7 +148,17 @@ final class Scraper {
             return new ScrapeResult(streams, effIncomplete, onlyHolds ? retryAt : 0, onlyHolds ? holdHost : "");
         }
     }
+    // Hits a background "does it play?" check asks TorBox about at a time (it only needs one).
     private static final int MAX_HITS = 15;
+    // Play / Versions keep a few streams per size tier (remux ~60 GB+, ~40, ~20, ~10, ~5, smaller), so the player's
+    // step-down on buffering (js/osd.js offerStepDown) always has a smaller copy to go to. Was the top 15 overall, which
+    // were mostly 4K remuxes of the same size. TIER_CHECK candidates per tier go to the TorBox cache check,
+    // TIER_KEEP per tier are listed (Real-Debrid, with no cache check: TIER_KEEP_RD).
+    private static final long GB = 1024L * 1024L * 1024L;
+    private static final long[] TIER_MIN = {60L * GB, 30L * GB, 15L * GB, 7L * GB, 3L * GB, 0L};
+    private static final int TIER_CHECK = 15;
+    private static final int TIER_KEEP = 5;
+    private static final int TIER_KEEP_RD = 3;
     private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
     private static final long MIN_MOVIE_BYTES = 50L * 1024L * 1024L;
     private static final String ZERO_HASH = "0000000000000000000000000000000000000000";
@@ -359,6 +369,8 @@ final class Scraper {
             // below, like AIOStreams does across addons.
             if (validImdb && (!isSeries || (season > 0 && episode > 0))) {
                 for (final String[] idx : indexes(ctx)) {
+                    // "bg":false indexes (TorrentsDB rate-limits hard) are asked only for Play / Versions
+                    if (background && "0".equals(idx[2])) continue;
                     tasks.add(() -> scrapeIndex(idx[0], idx[1], cleanImdb, isSeries, season, episode, progress));
                 }
             }
@@ -397,6 +409,7 @@ final class Scraper {
                         if (resolutionRank(h.title) >= 3) { has4k = true; break; }
                     }
                     // Play / Versions: stop once enough hits are in. Background: stop only on a confirmed qualifying hit (below).
+                    // Play / Versions: stop once enough hits are in (Sunil: don't wait for slow sources).
                     boolean enough = !background && (deduped.size() >= 4 || (has4k && deduped.size() >= 2));
                     if (elapsed >= FAST_EXIT_MIN_MS && enough) {
                         break;
@@ -454,9 +467,15 @@ final class Scraper {
                 }
             });
 
-            if (sorted.size() > MAX_HITS) {
-                sorted = new ArrayList<>(sorted.subList(0, MAX_HITS));
+            // best TIER_CHECK of each size tier, in the order above (resolution, seeders, size)
+            List<List<Hit>> tiers = new ArrayList<>();
+            for (int t = 0; t < TIER_MIN.length; t++) tiers.add(new ArrayList<Hit>());
+            for (Hit h : sorted) {
+                List<Hit> tier = tiers.get(tierOf(h.sizeBytes));
+                if (tier.size() < TIER_CHECK) tier.add(h);
             }
+            sorted = new ArrayList<>();
+            for (List<Hit> tier : tiers) sorted.addAll(tier);
 
             Set<String> tbCached = new HashSet<>(tbCachedSoFar);
             if (hasTb) {
@@ -479,15 +498,22 @@ final class Scraper {
 
             JSONArray out = new JSONArray();
             if (hasTb && !tbCached.isEmpty()) {
+                int[] kept = new int[TIER_MIN.length];
                 for (Hit h : sorted) {
-                    if (tbCached.contains(h.hash)) {
-                        out.put(buildStream(h, "[TB ⚡] ", "tb", season, episode));
-                    }
+                    int t = tierOf(h.sizeBytes);
+                    if (kept[t] >= TIER_KEEP || !tbCached.contains(h.hash)) continue;
+                    out.put(buildStream(h, "[TB ⚡] ", "tb", season, episode));
+                    kept[t]++;
                 }
             }
             if (hasRd) {
+                // Real-Debrid has no cache check: only the best few of each tier
+                int[] kept = new int[TIER_MIN.length];
                 for (Hit h : sorted) {
+                    int t = tierOf(h.sizeBytes);
+                    if (kept[t] >= TIER_KEEP_RD) continue;
                     out.put(buildStream(h, "[RD] ", "rd", season, episode));
+                    kept[t]++;
                 }
             }
 
@@ -507,6 +533,13 @@ final class Scraper {
             progress.hardFail();
             return progress.result(new JSONArray());
         }
+    }
+
+    private static int tierOf(long sizeBytes) {
+        for (int t = 0; t < TIER_MIN.length; t++) {
+            if (sizeBytes >= TIER_MIN[t]) return t;
+        }
+        return TIER_MIN.length - 1;
     }
 
     private static boolean isCam(String title) {
@@ -700,6 +733,7 @@ final class Scraper {
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
             queryKnabenOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
+        VodTrace.log("SCRAPE_SRC", "src=Knaben q=" + query + " hits=" + hits.size());
         return hits;
     }
 
@@ -749,6 +783,7 @@ final class Scraper {
         if (!seasonPackQuery.isEmpty() && System.currentTimeMillis() < deadlineAt - 2000L) {
             queryTpbOnce(seasonPackQuery, cleanTitle, year, true, season, episode, hits, progress);
         }
+        VodTrace.log("SCRAPE_SRC", "src=TPB q=" + query + " hits=" + hits.size());
         return hits;
     }
 
@@ -864,13 +899,13 @@ final class Scraper {
        reconfigure one, e.g. a Torrentio providers/filter path) and kept in prefs; DEFAULT_INDEXES until JS sets it. */
     private static final String INDEX_PREFS = "aura_scraper_indexes";
     private static final String[][] DEFAULT_INDEXES = {
-            {"Torrentio", "https://torrentio.strem.fun"},
-            {"TorrentsDB", "https://torrentsdb.com"}
+            {"Torrentio", "https://torrentio.strem.fun", "1"},
+            {"TorrentsDB", "https://torrentsdb.com", "0"}
     };
     private static volatile List<String[]> indexList = null;
-    private static final Pattern IDX_SEEDS = Pattern.compile("👤\\s*(\\d+)");
-    private static final Pattern IDX_SIZE = Pattern.compile("💾\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
-    private static final Pattern IDX_SOURCE = Pattern.compile("⚙️?\\s*([^\\n]+)");
+    private static final Pattern IDX_SEEDS = Pattern.compile("(?:\uD83D\uDC64|\uD83D\uDC65)\\s*(\\d+)");   // 👤 / 👥
+    private static final Pattern IDX_SIZE = Pattern.compile("(?:\uD83D\uDCBE|\uD83D\uDCE6)\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IDX_SOURCE = Pattern.compile("(?:\u2699\uFE0F?|\uD83D\uDD17)\\s*([^\\n]+)");   // ⚙️ Torrentio, 🔗 MediaFusion
     private static final Pattern IDX_RES = Pattern.compile("(?i)(2160p|4k|1080p|720p)");
 
     private static List<String[]> parseIndexes(String json) {
@@ -883,7 +918,7 @@ final class Scraper {
                 String name = o.optString("name", "").trim();
                 String url = o.optString("url", "").trim().replaceAll("/manifest\\.json$", "").replaceAll("/+$", "");
                 if (name.isEmpty() || !url.startsWith("https://")) continue;
-                out.add(new String[]{name, url});
+                out.add(new String[]{name, url, o.optBoolean("bg", true) ? "1" : "0"});
             }
         } catch (Throwable ignored) {
             return null;
@@ -922,6 +957,56 @@ final class Scraper {
         }
     }
 
+    /**
+     * The torrent's name in an index stream's text. Torrentio: the first line. MediaFusion (P2P): a "📂 name" line
+     * (a pack's file after " ┈➤ "), the other lines being stats (👤 💾 ⚙️ 🔗 …), languages or quality tags.
+     */
+    private static String indexTorrentName(String[] lines) {
+        for (String raw : lines) {
+            String line = raw == null ? "" : raw.trim();
+            if (line.startsWith("\uD83D\uDCC2") || line.startsWith("\uD83D\uDCC1")) {   // 📂 / 📁
+                String name = line.substring(2).trim();
+                int arrow = name.indexOf("\u2508\u27A4");   // ┈➤ folder ┈➤ file
+                if (arrow >= 0) name = name.substring(arrow + 2).trim();
+                if (!name.isEmpty()) return name;
+            }
+        }
+        String first = lines.length > 0 && lines[0] != null ? lines[0].trim() : "";
+        // a first line that starts with an emoji is a stats or tag line, not a name
+        if (first.isEmpty() || Character.isSurrogate(first.charAt(0)) || first.charAt(0) == '\u2699') return "";
+        return first;
+    }
+
+    /* MediaFusion has no open stream address: each one carries a settings code its server makes ("D-…", from
+       POST /encrypt-user-data). An index URL holding {mf} gets one made once with the default settings (no debrid
+       service: P2P, torrents with their info hashes) and kept in prefs, so no one has to configure anything. */
+    static final String MF_SECRET = "{mf}";
+    private static final Object MF_LOCK = new Object();
+    private static long mfFailedAt = 0L;
+
+    private static String mediaFusionSecret(String base) {
+        String origin = base.substring(0, base.indexOf(MF_SECRET)).replaceAll("/+$", "");
+        String key = "mf|" + origin;
+        synchronized (MF_LOCK) {
+            try {
+                if (appCtx != null) {
+                    String saved = appCtx.getSharedPreferences(INDEX_PREFS, Context.MODE_PRIVATE).getString(key, "");
+                    if (saved != null && !saved.isEmpty()) return saved;
+                }
+                if (System.currentTimeMillis() - mfFailedAt < 30L * 60L * 1000L) return "";
+                String body = httpPostJson(origin + "/encrypt-user-data", "{}", new ScrapeProgress());
+                String secret = body == null ? "" : new JSONObject(body).optString("encrypted_str", "").trim();
+                VodTrace.log("SCRAPE_IDX", "mediafusion secret " + (secret.isEmpty() ? "failed" : "made"));
+                if (secret.isEmpty()) { mfFailedAt = System.currentTimeMillis(); return ""; }
+                if (appCtx != null) appCtx.getSharedPreferences(INDEX_PREFS, Context.MODE_PRIVATE).edit().putString(key, secret).apply();
+                return secret;
+            } catch (Throwable e) {
+                mfFailedAt = System.currentTimeMillis();
+                return "";
+            }
+        }
+    }
+
     private static long parseIndexSize(String text) {
         Matcher m = IDX_SIZE.matcher(text);
         if (!m.find()) return 0L;
@@ -943,6 +1028,11 @@ final class Scraper {
     private static List<Hit> scrapeIndex(String name, String base, String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
         try {
+            if (base.contains(MF_SECRET)) {
+                String secret = mediaFusionSecret(base);
+                if (secret.isEmpty()) return hits;
+                base = base.replace(MF_SECRET, secret);
+            }
             String id = isSeries ? imdb + ":" + season + ":" + episode : imdb;
             String body = httpGet(base + "/stream/" + (isSeries ? "series" : "movie") + "/" + id + ".json", progress);
             if (body == null || body.isEmpty()) return hits;
@@ -957,10 +1047,10 @@ final class Scraper {
                 if (text.isEmpty()) text = st.optString("description", "");
                 String label = st.optString("name", "");
                 String[] lines = text.split("\n");
-                String torrent = lines.length > 0 ? lines[0].trim() : "";
                 JSONObject hints = st.optJSONObject("behaviorHints");
                 String file = hints != null ? hints.optString("filename", "").trim() : "";
-                if (torrent.isEmpty() || torrent.indexOf('\uD83D') >= 0) torrent = file;
+                String torrent = indexTorrentName(lines);
+                if (torrent.isEmpty()) torrent = file;
                 if (torrent.isEmpty()) continue;
                 // the quality may only be in the addon's name line ("Torrentio\n4k") or in the episode's file name
                 if (resolutionRank(torrent) == 0) {

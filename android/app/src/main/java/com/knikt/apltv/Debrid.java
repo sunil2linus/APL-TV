@@ -46,7 +46,7 @@ final class Debrid {
     private static final int TB_CACHE_READ_MS = 2200;
     private static final int RESOLVE_CONNECT_TIMEOUT_MS = 6000;
     private static final int RESOLVE_READ_TIMEOUT_MS = 8000;
-    private static final int TB_BATCH_SIZE = 15;
+    private static final int TB_BATCH_SIZE = 45;   // up to 90 candidates (6 size tiers x 15) = 2 requests (URL ~2 KB each)
     private static final int RD_META_ATTEMPTS = 2;
     private static final long RD_META_INTERVAL_MS = 150L;
     private static final int RD_POLL_ATTEMPTS = 2;
