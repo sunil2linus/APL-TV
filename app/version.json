@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.220",
+ "version": "1.4.17.221",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Phones: Settings › Service Provider lists Real-Debrid and TorBox, each key typed in the app's own dialog; taps act on the button you touch (never the preselected one) and Back closes dialogs",
+ "notes": "The focused tile glows in its own colours, and Home's rows float over a calm backdrop instead of each title's picture",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -321,11 +321,11 @@
         }
 
         /* ---------- the rows ---------- */
-        var bgSoon = TV.debounce(function (it) {
-            if (!visible || !it) return;
-            if (it.backdrop) TV.bg(it.backdrop);
-            else TV.meta.lookup(it).then(function (m) { if (m && m.backdrop && visible && strips[zone] && strips[zone].current() === it) TV.bg(m.backdrop); });
-        }, 800);
+        /* The rows float over a calm backdrop of their own (no picture of the title under the focus): the focused
+           cover's ambient glow (css/tv2.css) is the only colour. The hero keeps its picture. */
+        var bgSoon = TV.debounce(function () {
+            if (visible && zone >= 0) TV.bg("");
+        }, 120);
         function addRow(row) {
             var items = row.items || [], kind = row.kind || "poster";
             if (!items.length) return;
@@ -544,6 +544,7 @@
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
             if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
+            else if (zone >= 0 && visible) TV.bg("");            // the rows: the calm backdrop (bgSoon)
         }
         function activate(it) {
             if (!it) return;
