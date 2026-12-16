@@ -461,11 +461,11 @@
     }, 3000);
     function hk(type, tmdbId) { return (type === "series" ? "s" : "m") + tmdbId; }
     /* A TMDB title's IMDb id (TMDB's external ids, kept) */
-    function imdbOf(type, tmdbId, job, playback) {
+    function imdbOf(type, tmdbId, job, playback, strict) {
         var k = hk(type, tmdbId);
         if (imdbs[k]) return Promise.resolve(imdbs[k]);
         if (!TV.meta || !TV.meta.enabled()) return Promise.resolve("");
-        return TV.meta.imdbIdOf(type, tmdbId, playback).then(function (id) {
+        return TV.meta.imdbIdOf(type, tmdbId, playback, strict).then(function (id) {
             if (job && job.expired) return "";
             // fork: TMDB often has no IMDb id for a small film (Indonesian ones): js/world.js finds it by name
             if (!id && TV.vodBudget.wait("https://api.themoviedb.org", playback)) return "";
@@ -651,8 +651,13 @@
     function checkHas(type, tmdbId, imdbKnown, job) {
         var a = account();
         if (!a) return Promise.resolve(false);
-        return engine(false).then(function () { return job.expired ? "" : imdbKnown || imdbOf(type, tmdbId, job); }).then(function (imdb) {
+        return engine(false).then(function () { return job.expired ? "" : imdbKnown || imdbOf(type, tmdbId, job, false, true).then(null, function () { return null; }); }).then(function (imdb) {
             if (job.expired) return false;
+            // TMDB did not answer (no network, 429, timeout): asked again soon, never saved as "no IMDb id"
+            if (imdb === null) {
+                var tw = TV.vodBudget.wait("https://api.themoviedb.org");
+                return { v: false, failed: true, rateLimited: !!tw, deferred: true, retryAt: Date.now() + (tw || 60000) };
+            }
             if (!imdb && TV.vodBudget.wait("https://api.themoviedb.org")) return { v: false, failed: true, rateLimited: true };
             if (!imdb) return { v: false, noImdb: true };   // fork: kept apart (VOD Diagnostics)
             var id = type === "series" ? imdb + ":1:1" : imdb, rawList = (a.addons || []).filter(function (x) { return gives(x, "stream", type, id); });
@@ -917,7 +922,8 @@
         if (hasGapTimer) return;
         // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
         if (TV.isWifi && !TV.isWifi()) {
-            traceSkip("noWifi");
+            // hidden: Android 15+ blocks a backgrounded app's network (no foreground service), so this is usually that
+            traceSkip(typeof document !== "undefined" && document.hidden ? "noNetBg" : "noWifi");
             if (!hasPlayTimer) {
                 hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 15000);
             }
