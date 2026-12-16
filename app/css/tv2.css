@@ -1080,15 +1080,19 @@ body.is-mobile-land .ppad__key { height: 64px; line-height: 64px; font-size: 30p
 body.is-mobile-land .ppad__dots { margin-bottom: 18px; }
 
 /* ---------- 12. Apple TV style focus (capable devices) ----------
-   The focused cover lifts well clear of its row (bigger scale, a deep soft shadow under it) with a soft white glow
-   round its edges, so the focus is plain from across the room; nothing crosses the picture. Light Mode
+   The focused cover lifts well clear of its row (bigger scale, a deep soft shadow under it) with a soft, diffuse
+   glass glow round it and a frosted rim inside its edges; nothing crosses the picture. Light Mode
    (body.is-light, core.js TV.SMALL) keeps a cheaper white ring instead: no wide blurred glow or shadow. */
 body:not(.is-light) .card.is-focused { transform: translateY(-6px) scale(1.13); z-index: 4; }
 body:not(.is-light) .ep.is-focused { transform: translateY(-4px) scale(1.08); z-index: 4; }
 body:not(.is-light) .card.is-focused .card__art, body:not(.is-light) .ep.is-focused .ep__art {
-    box-shadow: 0 0 0 2px rgba(255,255,255,0.55), 0 0 26px 4px rgba(255,255,255,0.30), 0 38px 54px -16px rgba(0,0,0,0.92); }
-/* nothing drawn over the picture itself: no sweep, no gloss, the glow stays round the edges */
-body:not(.is-light) .card.is-focused .card__art::after, body:not(.is-light) .ep.is-focused .ep__art::after { opacity: 0; }
+    box-shadow: 0 0 22px 2px rgba(255,255,255,0.10), 0 0 60px 14px rgba(200,220,255,0.10), 0 38px 54px -16px rgba(0,0,0,0.92); }
+/* glass: a frosted rim just inside the edges (brighter along the top, as light catches it), never a hard line,
+   and nothing across the picture */
+body:not(.is-light) .card.is-focused .card__art::after, body:not(.is-light) .ep.is-focused .ep__art::after {
+    content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: inherit; pointer-events: none; z-index: 2; opacity: 1;
+    background: linear-gradient(180deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 14%, rgba(255,255,255,0) 86%, rgba(255,255,255,0.04) 100%);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.20), inset 0 1px 1px rgba(255,255,255,0.38), inset 0 0 16px rgba(255,255,255,0.10); }
 body:not(.is-light) .card.is-focused .card__cap { color: #fff; }
 /* Light Mode: the white ring that shows which cover has the focus */
 body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 0 0 5px #fff, 0 16px 30px rgba(0,0,0,0.5) !important; }
