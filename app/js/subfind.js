@@ -212,8 +212,10 @@
             return Promise.all(pages.slice(0, 2).map(function (p) {
                 return getText(p.url).then(function (h) { return subcatSubs(h, p, norm); }, function () { return []; });
             })).then(function (lists) {
+                // one per language: two pages of the same film (two uploads, one machine-translated from the other)
+                // read as the same "Subtitle Cat" twice in the menu; the page naming the year (first) wins
                 var out = [], seen = {};
-                lists.forEach(function (l) { l.forEach(function (x) { if (!seen[x.url]) { seen[x.url] = 1; out.push(x); } }); });
+                lists.forEach(function (l) { l.forEach(function (x) { if (!seen[x.url] && !seen["l:" + x.lang]) { seen[x.url] = 1; seen["l:" + x.lang] = 1; out.push(x); } }); });
                 return out;
             });
         });
