@@ -529,6 +529,7 @@
                 return s;
             });
             var exact = list.filter(function (s) { return s.exact; }).length;
+            if (TV.vodTrace) TV.vodTrace("SUBS", "found=" + list.length + " " + list.slice(0, 12).map(function (s) { return s.provider + ":" + s.lang; }).join(","));
             TV.log("subtitles: " + list.length + " found online" + (exact ? ", " + exact + " made for this file" : "") +
                    " (" + ["opensubtitles", "subdl", "subsource", "subcat", "addon"].map(function (p) { return p + " " + list.filter(function (s) { return s.provider === p; }).length; }).join(", ") + ")");
             var want = wantLang(TV.pref("subLang") === "off" ? "auto" : TV.pref("subLang")) || "en";
@@ -601,6 +602,8 @@
             if (vod !== my) return;
             var cues = parseSubs(txt);
             os.loadingId = null;
+            if (TV.vodTrace) TV.vodTrace("SUBS", "use " + (o.provider || "?") + ":" + (o.lang || "?") + " bytes=" + String(txt || "").length + " cues=" + cues.length +
+                                         " own=" + (subsOn ? "on" : "off") + " first=" + JSON.stringify(String((cues[0] && cues[0].h) || String(txt || "").slice(0, 60)).replace(/<[^>]*>/g, " ").slice(0, 60)));
             if (!cues.length) { if (os && os.tried) os.tried[o.id] = 1; TV.toast(T("These subtitles could not be read.")); refreshPop(); return; }
             TV.player.subtitlesOff(true); subsOn = false;
             var k = o.exact ? 1 : speedOf(o, cues);
@@ -611,7 +614,7 @@
             startExt();
             TV.toast(T("Subtitles: {name}", { name: o.name + " · " + (o.label || "OpenSubtitles") }) + (o.exact ? " · " + T("made for this file") : o.relScore >= 25 ? " · Release match" : k !== 1 ? " · " + T("set to this video's speed") : ""));
             closePop();
-        }).catch(function (e) { os.loadingId = null; if (os && os.tried) os.tried[o.id] = 1; TV.log("subtitle download (" + (o.label || o.provider) + "): " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
+        }).catch(function (e) { os.loadingId = null; if (os && os.tried) os.tried[o.id] = 1; if (TV.vodTrace) TV.vodTrace("SUBS", "fail " + (o.provider || "?") + ": " + e.message); TV.log("subtitle download (" + (o.label || o.provider) + "): " + e.message); TV.toast(T("These subtitles could not be downloaded.")); refreshPop(); });
     }
     /* Subtitles timed on a copy at another speed drift a little more each minute: a European copy runs at 25 images
        a second, 4 % faster than the film's 23.976 or 24. OpenSubtitles says the speed each one was timed for and the
@@ -1097,7 +1100,20 @@
         clearInterval(lineTimer);
         pop = null;
         if (popEl) { popEl.classList.remove("is-on"); popEl.innerHTML = ""; }
+        // a phone: the button that opened the menu does not stay selected (a later tap would press it again)
+        if (touchUi() && (zone === "icons" || zone === "tabs")) zone = mode === "live" ? "live" : "track";
         if (!silent && open) { drawBar(); show(); }
+    }
+    function touchUi() { return !!(document.body && document.body.classList.contains("is-touch")); }
+    /* A tap on the picture, outside the buttons (touch.js): a menu open closes, or a button left selected lets go,
+       and nothing else happens (true). Never presses the button that has the focus. False: the tap is the
+       picture's own (play / pause). */
+    function touchOutside() {
+        if (!open) return true;
+        if (pop) { closePop(); return true; }
+        if (root.classList.contains("has-list")) { closeList(); return true; }
+        if (zone === "icons" || zone === "tabs") { zone = mode === "live" ? "live" : "track"; drawBar(); show(); return true; }
+        return zone === "next";
     }
     function refreshPop() {
         if (!pop || !popEl) return;
@@ -2081,7 +2097,8 @@
         live: live, vod: vodPlay, isOpen: function () { return open; }, buffering: buffering, error: error, number: number,
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
-        close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice
+        close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
+        touchOutside: touchOutside, hasPop: function () { return !!pop; }
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs, releaseMatchScore: releaseMatchScore, correlateVad: correlateVad };
     TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "te", "ta", "kn", "ml"] };   // fork: Telugu, Tamil, Kannada, Malayalam

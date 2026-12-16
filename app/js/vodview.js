@@ -30,7 +30,7 @@
     TV.vodView = function (cfg) {
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
         var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDotsEl = null, heroOnDots = false, heroSeed = Math.floor(Math.random() * 1e9), emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
-        var info = null, infoOf = null;
+        var info = null, infoOf = null, lastSpot = null;
         function build() {
             root = TV.$("v-" + cfg.id);
             root.innerHTML = "";
@@ -975,7 +975,37 @@
                 gridSoon();
             },
             show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
-            hide: function () { stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows"); },
+            hide: function () {
+                lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
+                stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
+            },
+            /* The phone's Home button (touch.js): from another tab, back to the tile you were on; on this tab
+               already, up to the top. */
+            homeTap: function (already) {
+                if (!page) return;
+                var hadOverlay = !!grid || !!diag;
+                closeGrid(); closeDiag();
+                var mobile = document.body && document.body.classList.contains("is-mobile");
+                if (already && hadOverlay) { paint(true); return; }        // See All / Diagnostics closed: the tile again
+                if (already) {
+                    zone = featured.length ? -1 : 0; heroOnDots = false;
+                    page._touchScrollY = 0;
+                    if (mobile) document.body.classList.remove("is-scrolled");
+                    paint(true);
+                    return;
+                }
+                if (lastSpot) {
+                    zone = Math.min(lastSpot.zone, strips.length - 1);
+                    if (zone < 0 && !featured.length) zone = 0;
+                    page._touchScrollY = lastSpot.y || 0;
+                    if (zone >= 0 && strips[zone] && !page._touchScrollY && document.body.classList.contains("is-touch")) {
+                        // the tile's row back under the plot, as the remote would have left it
+                        page._touchScrollY = Math.max(0, (strips[zone].root.offsetTop || 0) - 360);
+                    }
+                }
+                if (mobile) document.body.classList.toggle("is-scrolled", (page._touchScrollY || 0) > 40);
+                paint(true);
+            },
             enter: function () { paint(true); },
             blur: function () { if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; heroOnDots = false; } paint(false); if (dirty && visible) settle(); },
             key: function (code) {
@@ -1027,14 +1057,8 @@
                         if (heroNav) heroNav.move(d < 0 ? "left" : "right");
                         return true;
                     }
-                    if (!strips[zone].move(d)) {
-                        if (d > 0 && zone < strips.length - 1) {
-                            zone++;
-                            strips[zone].focus(0, true);
-                            TV.sound.tick();
-                            paint(true);
-                        } else TV.sound.edge();
-                    }
+                    // the end of a Home row stays there (its last tile is See All): only See All grids wrap to the next line
+                    if (!strips[zone].move(d)) TV.sound.edge();
                     return true;
                 }
                 return false;

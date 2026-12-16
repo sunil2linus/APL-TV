@@ -40,6 +40,20 @@
         return true;
     }
 
+    /* A tab from the touch bars (top tabs, bottom bar, side drawer). Home: from another tab, back to the tile you
+       were on; on Home already, up to the top (js/vodview.js homeTap). */
+    function goTab(id) {
+        if (!TV.shell || !TV.shell.go) return;
+        var hv = TV.views && TV.views.home;
+        if (id === "home" && hv && hv.homeTap) {
+            var already = !!(TV.shell.current && TV.shell.current() === "home");
+            TV.shell.go("home", true);
+            if (TV.shell.current && TV.shell.current() === "home") hv.homeTap(already);
+            return;
+        }
+        TV.shell.go(id, true);
+    }
+
     function matches(el, sel) {
         var fn = el && (el.matches || el.msMatchesSelector || el.webkitMatchesSelector);
         return fn ? fn.call(el, sel) : false;
@@ -66,6 +80,9 @@
             var el = TV.$(ids[i]);
             if (el && (el.classList.contains("is-open") || el.classList.contains("is-on"))) return el;
         }
+        // the page's own overlays (VOD Diagnostics, See All): a tap outside them does nothing on the page below
+        var ov = document.querySelector(".view.is-on .wdiag") || document.querySelector(".view.is-on .wgrid");
+        if (ov) return ov;
         return document.querySelector(".view.is-on") || document.body;
     }
 
@@ -467,6 +484,8 @@
 
     document.addEventListener("touchmove", function (e) {
         if (!touchTracking || !e.touches || e.touches.length !== 1) return;
+        // VOD Diagnostics scrolls by itself (the page under it stays where it is)
+        if (closest(e.target, ".wdiag")) { cancelLongPress(); touchDragged = true; lastDragAt = Date.now(); return; }
         var t = e.touches[0];
         if (seekTrack) {
             if (e.cancelable) e.preventDefault();
@@ -635,12 +654,23 @@
     function handleOsdClick(e, target, osdEl) {
         var popEl = osdEl.querySelector(".osd__pop");
         var popItem = closest(target, ".osd__popitem");
-        if (popEl && popEl.classList.contains("is-on") && popItem) {
-            stepToInList(popEl.querySelectorAll(".osd__popitem"), popItem, K.UP, K.DOWN);
-            sendOk();
+        if (popEl && popEl.classList.contains("is-on")) {
+            if (popItem) {
+                stepToInList(popEl.querySelectorAll(".osd__popitem"), popItem, K.UP, K.DOWN);
+                sendOk();
+                return;
+            }
+            // a tap inside the menu but not on an item (its title, a section name): nothing
+            if (popEl.contains(target)) return;
+            // a tap anywhere else closes the menu, and does nothing more (never the button that opened it)
+            if (TV.osd.touchOutside) TV.osd.touchOutside(); else sendKey(K.RETURN);
             return;
         }
         var crow = closest(target, ".crow");
+        if (osdEl.classList.contains("has-list") && !crow && !closest(target, ".osd__list")) {
+            if (TV.osd.touchOutside) TV.osd.touchOutside(); else sendKey(K.RETURN);
+            return;
+        }
         if (osdEl.classList.contains("has-list") && crow) {
             var vIn = crow.parentNode;
             if (vIn && vIn._vlist && typeof crow._idx === "number") {
@@ -705,6 +735,9 @@
             }
         }
         if (!osdEl.classList.contains("is-shown")) { sendKey(K.INFO); return; }
+        // a tap on the picture, on no button: a button left selected (CC, Audio…) lets go and is never pressed;
+        // with none, the tap plays / pauses as before
+        if (TV.osd.touchOutside && TV.osd.touchOutside()) return;
         sendOk();
     }
 
@@ -757,7 +790,7 @@
                 var tabId = tab.getAttribute("data-tab-id");
                 if (tabId && TV.shell.go) {
                     if (TV.sound && TV.sound.select) TV.sound.select();
-                    TV.shell.go(tabId, true);
+                    goTab(tabId);
                 }
                 return;
             }
@@ -845,7 +878,9 @@
             sendOk();
             return;
         }
-        if (closest(target, ".wdiag")) { sendOk(); return; }
+        // VOD Diagnostics: only its own buttons act (their own listeners); a tap anywhere else never presses the
+        // focused one (Check everything again)
+        if (closest(target, ".wdiag") || matches(scope, ".wdiag")) return;
 
         // 7. On-screen keyboard keys
         var kbKey = closest(target, ".kb__key");
@@ -1024,7 +1059,7 @@
             b.addEventListener("click", function (ev) {
                 ev.stopPropagation();
                 closeDrawer();
-                if (TV.shell && TV.shell.go) TV.shell.go(item.id, true);
+                goTab(item.id);
             });
             mBot.appendChild(b);
         });
@@ -1079,7 +1114,7 @@
                 row.addEventListener("click", function (ev) {
                     ev.stopPropagation();
                     closeDrawer();
-                    if (TV.shell && TV.shell.go) TV.shell.go(t.id, true);
+                    goTab(t.id);
                 });
                 mDrawer.appendChild(row);
             });

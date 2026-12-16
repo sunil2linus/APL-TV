@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.218",
+ "version": "1.4.17.219",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Built-in scrapers keep up to 5 cached streams per size so buffering can step down; MediaFusion (Indian sites) and StremThru Torz added as on-device sources, no setup needed (new APK required)",
+ "notes": "Home rows no longer jump to the next row from their last tile, a clearer Apple TV style focus, and on phones taps outside a menu close it instead of pressing the selected button; the CC menu fits the screen and the Home button returns to your tile. Also in 218: more built-in scraper sources (new APK required)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
