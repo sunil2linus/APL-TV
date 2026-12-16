@@ -628,7 +628,12 @@
        (e.g. a Torrentio "providers=…|qualityfilter=…" path) without a new APK. APKs before 1.4.17.215 lack the bridge. */
     var NATIVE_INDEXES = [
         { name: "Torrentio", url: "https://torrentio.strem.fun" },
-        { name: "TorrentsDB", url: "https://torrentsdb.com" }
+        { name: "TorrentsDB", url: "https://torrentsdb.com", bg: false },   // rate-limits hard: Play / Versions only
+        // MediaFusion (Indian release sites such as TamilMV / TamilBlasters): {mf} = a settings code the APK makes once
+        // (default settings, no debrid service), APKs from 1.4.17.218. StremThru Torz: its P2P store, base64 of
+        // {"stores":[{"c":"p2p","t":""}]}. Both Play / Versions only, as shared ElfHosted instances.
+        { name: "MediaFusion", url: "https://mediafusion.elfhosted.com/{mf}", bg: false },
+        { name: "Torz", url: "https://stremthru.elfhosted.com/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==", bg: false }
     ];
     (function syncNativeIndexes() {
         var b = global.APLAndroid;
