@@ -106,7 +106,8 @@ for name in ("phone-en.html", "phone-fr.html", "phone-pl.html", "phone-it.html",
         sys.exit(name + ": the code placeholder is missing, update tools/make-android.py")
 
 # ---- Aura TV icon & Android TV Leanback banner are pre-baked in android/app/src/main/res/
-# (mipmap-*/ic_launcher.png and drawable/banner.png); keep committed artwork intact.
+# (mipmap-*/ic_launcher*.png, drawable*/banner.png); keep committed artwork intact. The banner is drawn by
+# tools/make-banner.py from the icon foreground, so rerun that after changing the mark.
 
 # ---- the tools (on this PC: E:, where there is room; on GitHub: what the runner provides)
 win = os.name == "nt"

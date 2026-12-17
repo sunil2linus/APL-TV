@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.11",
+ "version": "1.5.0.12",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.11: the phone QR codes (setup keys, playlist, TMDB, subtitles, Edit on Your Phone) answer again; needs the new APK",
+ "notes": "Aura TV 1.5.0.12: the Google TV banner now says Aura TV; with 1.5.0.11 (phone QR codes answer again), needs the new APK",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
