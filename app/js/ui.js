@@ -259,6 +259,7 @@
         this.onFocus = opts.onFocus || function () {};
         this.onSelect = opts.onSelect || function () {};
         this.onLong = opts.onLong || null;
+        this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
         this.index = 0; this.scroll = 0; this.active = false;
         this.gap = opts.gap || 36;
         this.left = opts.left === undefined ? 96 : opts.left;
@@ -314,10 +315,9 @@
             var c = this.cards[i];
             if (!c) continue;
             if (i >= first && i < last) {
-                if (c._art && !c._loaded) { c._loaded = true; c._art(); }
+                if (c._art && !c._loaded && (!this.artGate || this.artGate())) { c._loaded = true; c._art(); }
             } else if (c._loaded && (i < keepLo || i > keepHi)) {
-                var img = c.querySelector ? c.querySelector(".card__img") : null;
-                if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); c._loaded = false; }
+                TV.card.release(c);
             }
         }
     };
@@ -646,6 +646,7 @@
         url = TV.sized(url, size || "w342");
         return function () {
             if (!url) { if (onFail) onFail(); return; }
+            node._artWant = url;          // the picture this card wants now: a late one for an older wish is not put
             var im = new Image();
             im.onerror = function () { if (onFail) onFail(); };
             im.onload = function () {
@@ -656,13 +657,27 @@
                     st.n++; st.w += im.naturalWidth; if (im.naturalWidth > 400) st.big++; if (url.indexOf("image.tmdb.org") >= 0) st.tmdb++; if (im.naturalWidth > st.max) st.max = im.naturalWidth;
                     if (st.n % 40 === 0) TV.log("art stats: " + st.n + " pictures, average width " + Math.round(st.w / st.n) + " px, wider than 400: " + st.big + ", widest " + st.max + ", from TMDB: " + st.tmdb);
                 }
-                var go = function () { TV.later(function () { putArt(node, im); }); };
+                var go = function () { TV.artLater(node, function () { if (node._artWant === url) putArt(node, im); }); };
                 if (im.decode) im.decode().then(go, go); else go();
             };
             im.src = url;
         };
     }
     TV.card = {
+        /* a card far from the screen gives its picture back (memory): its name shows again, its glow goes, a picture
+           still on its way is not put (1.5.0.4 left a blank card with a glow behind it) */
+        release: function (c) {
+            if (!c || !c._loaded) return;
+            c._loaded = false;
+            var art = c.querySelector ? c.querySelector(".card__art") : null;
+            if (art) art._artWant = null;
+            var img = c.querySelector ? c.querySelector(".card__img") : null;
+            if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); }
+            var fb = c.querySelector ? c.querySelector(".card__fallback") : null;
+            if (fb) fb.style.display = "";
+            c.classList.remove("has-glow");
+            if (c.style && c.style.removeProperty) c.style.removeProperty("--glow");
+        },
         poster: function (item) {
             var displayName = (!item.virtual && item.name) ? item.name : (item.title || item.name);
             var c = el("div", "card card--poster"), art = el("div", "card__art");

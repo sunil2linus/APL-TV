@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.7",
+ "version": "1.5.0.8",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Covers no longer blank out and come back: See All keeps its covers when titles arrive or a filter changes, Home rows keep theirs when a title is added, Movies and Series keep their grid when you come back from a title, and search keeps the covers of titles still found as you type; See All counts stay up to date",
+ "notes": "Pictures come first: the focused cover gets its picture even while you move fast; covers far away give their picture back and show their name (no blank cards); Home loads the rows near you first; See All no longer keeps hundreds of pictures in memory",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
