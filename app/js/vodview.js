@@ -98,6 +98,11 @@
                 return best < 0 ? y : best;
             };
             page._vodSnapOn = isMobile;
+            page._vodStops = function () {
+                var spot = spotY(), out = featured.length ? [0] : [];
+                for (var i = 0; i < strips.length; i++) { var t = Math.max(0, rowTop(strips[i]) - spot); if (!out.length || t > out[out.length - 1] + 1) out.push(t); }
+                return out;
+            };
             page._vodMaxY = function () { return strips.length && isMobile() ? Math.max(0, rowTop(strips[strips.length - 1]) - spotY()) : 0; };
             page._vodSettleRow = function (st) {
                 if (!isMobile() || strips.indexOf(st) < 0) return;
@@ -170,11 +175,22 @@
                 }, function () {});
             }
         }
+        /* While a finger moves the page or a row (js/touch.js TV.touchMoving), the plot waits: it is drawn once
+           everything has come to rest, and fades in (css/tv2.css sec 20) */
+        var infoWait = null;
         function showInfo(it) {
-            if (!info || !it || it === infoOf) return;
+            if (!info || !it || it === infoOf) { infoWait = null; return; }
+            if (TV.touchMoving && isMobile()) { infoWait = it; return; }
+            infoWait = null;
             infoOf = it;
             fillInfo(info, it, function () { return infoOf === it; });
         }
+        TV.onSettle = TV.onSettle || [];
+        TV.onSettle.push(function () {
+            if (infoWait && visible) showInfo(infoWait);
+            var g = grid;
+            if (g && g.infoWait) { var w = g.infoWait; g.infoWait = null; if (g.infoOf !== w) { g.infoOf = w; fillInfo(g.info, w, function () { return grid === g && g.infoOf === w; }); } }
+        });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
         function stopPlotScroll(box) {
             if (!box) return;
@@ -742,13 +758,19 @@
                     if (c && c._art && !c._loaded) { c._loaded = true; c._art(); }
                 }
                 if (!g.done && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
-                if (isMobile()) touchFocus(g, Math.round(y / step) * cols + g.col);
+                if (isMobile()) {
+                    // a new line comes into focus at its first cover (as ▼ then the line's start on a TV)
+                    var tl = Math.round(y / step);
+                    if (tl !== g.tline) { if (g.tline !== undefined) g.col = 0; g.tline = tl; }
+                    touchFocus(g, tl * cols + g.col);
+                }
             };
             /* Phones: as in the rows, the cover in focus has its plot above the grid. The line at the top of the
                grid is the line in focus (a flick comes to rest with a line there, the last line too); a sideways
                drag walks the focus along that line, one cover a cover's width. A tap still opens the title. */
             g.col = 0;
             g.inner._vodSnapOn = isMobile;
+            g.inner._vodStops = function () { var st = g.step || 440, out = []; for (var l = 0; l <= lastLine(g); l++) out.push(l * st); return out; };
             g.inner._vodSnapY = function (y) { var st = g.step || 440; return TV.clamp(Math.round(y / st), 0, lastLine(g)) * st; };
             g.inner._vodMaxY = function () { return isMobile() ? lastLine(g) * (g.step || 440) : 0; };
             g.inner._vodHDrag = {
@@ -783,6 +805,7 @@
             g.i = i;
             g.cards[i].classList.add("is-focused");
             var it = g.items[i];
+            if (TV.touchMoving) { g.infoWait = it; return; }      // drawn once the grid has come to rest
             if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
         }
         function addCards(g, limit) {

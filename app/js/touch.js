@@ -217,6 +217,7 @@
         return {
             el: el,
             snap: el._vodSnapY && el._vodSnapOn && el._vodSnapOn() ? el._vodSnapY : null,
+            stops: el._vodStops && el._vodSnapOn && el._vodSnapOn() ? el._vodStops : null,
             get: function () { return Math.max(0, readTranslate(el, "y")); },
             set: function (y) {
                 y = Math.max(0, Math.min(vMax, y));
@@ -270,7 +271,7 @@
 
     var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
     var touchAxis = "", touchTracking = false, touchDragged = false, lastDragAt = 0;
-    var activeScroller = null, scrollerPos = 0, velocity = 0, inertiaRaf = 0;
+    var activeScroller = null, scrollerPos = 0, scrollerStart = 0, velocity = 0, inertiaRaf = 0;
     var longPressTimer = null, longPressFired = false, longPressTarget = null;
     var vlcGesture = "", vlcVal = 0.7, vlcBright = 0.7, vlcVol = 0.6, vlcHud = null, vlcDim = null, vlcTimer = null;
 
@@ -415,35 +416,70 @@
         }
     }
 
-    /* A scroller with snap(pos) (Home on a phone: rows and the page) glides to where it would have stopped,
-       moved to the nearest resting place, easing out as a flick does */
-    function glideTo(scroller, pos, vel) {
-        var target = scroller.snap(pos + vel * 260);
+    /* Moving: from a drag's first step until its glide comes to rest. The page's own heavy work (a title's plot,
+       the focused cover's glow) waits for the rest: TV.onSettle hooks run then (js/vodview.js). */
+    TV.onSettle = TV.onSettle || [];
+    function setMoving(on) {
+        on = !!on;
+        if (!!TV.touchMoving === on) return;
+        TV.touchMoving = on;
+        if (document.body) document.body.classList.toggle("is-touch-moving", on);
+        if (!on) for (var i = 0; i < TV.onSettle.length; i++) { try { TV.onSettle[i](); } catch (e) {} }
+    }
+
+    function nearestStop(stops, x) {
+        var best = stops[0], d = 1e9;
+        for (var i = 0; i < stops.length; i++) { var di = Math.abs(stops[i] - x); if (di < d) { d = di; best = stops[i]; } }
+        return best;
+    }
+    /* Where a page of lines (Home's rows, See All's lines) comes to rest. A slow swipe: one line on from where it
+       started (or back where it was, for a nudge). A fling: as far as its speed carries, slowing down, and at least
+       one line on; always exactly on a line. */
+    function pickStop(stops, start, pos, vel) {
+        var base = nearestStop(stops, start), i = stops.indexOf(base), dir = pos > start ? 1 : -1;
+        var next = stops[Math.max(0, Math.min(stops.length - 1, i + dir))];
+        if (Math.abs(vel) > 0.6) {
+            var far = nearestStop(stops, pos + vel * 320);
+            return dir > 0 ? Math.max(far, next) : Math.min(far, next);
+        }
+        if (Math.abs(pos - start) < 28) return base;
+        return Math.abs(pos - start) > Math.abs(next - start) * 1.3 ? nearestStop(stops, pos) : next;
+    }
+
+    /* A scroller with snap(pos) or stops() (Home on a phone: rows and the page; See All) glides to its resting
+       place, leaving the finger at the speed the finger had and easing out to a stop: one smooth movement */
+    function glideTo(scroller, pos, vel, start) {
+        var stops = scroller.stops ? scroller.stops() : null;
+        var target = stops && stops.length ? pickStop(stops, start, pos, vel) : scroller.snap(pos + vel * 260);
         var dist = target - pos;
-        if (Math.abs(dist) < 0.5) {
-            scroller.set(target);
+        function finish() {
+            inertiaRaf = 0;
             if (scroller.el) scroller.el.classList.remove("is-touch-drag");
             if (scroller.done) scroller.done();
-            return;
+            setMoving(false);
         }
-        var dur = Math.max(220, Math.min(620, 180 + Math.abs(dist) * 0.9)), t0 = 0;
+        if (Math.abs(dist) < 0.5) { scroller.set(target); finish(); return; }
+        var v = Math.abs(vel), fast = v > 0.6;
+        // an ease-out of cubic shape starts at 3 * dist / duration: the finger's speed when it let go
+        var dur = v > 0.05 ? 3 * Math.abs(dist) / v : 420;
+        dur = Math.max(fast ? 360 : 300, Math.min(fast ? 950 : 480, dur));
+        var t0 = 0;
         if (scroller.el) scroller.el.classList.add("is-touch-drag");
         function frame(ts) {
             if (!t0) t0 = ts;
             var k = Math.min(1, (ts - t0) / dur), e = 1 - Math.pow(1 - k, 3);
             scroller.set(pos + dist * e);
             if (k < 1) { inertiaRaf = global.requestAnimationFrame(frame); return; }
-            inertiaRaf = 0;
-            if (scroller.el) scroller.el.classList.remove("is-touch-drag");
-            if (scroller.done) scroller.done();
+            finish();
         }
         inertiaRaf = global.requestAnimationFrame(frame);
     }
 
-    function startInertia(scroller, pos, vel) {
-        if (scroller && scroller.snap && global.requestAnimationFrame) { glideTo(scroller, pos, vel); return; }
+    function startInertia(scroller, pos, vel, start) {
+        if (scroller && (scroller.snap || scroller.stops) && global.requestAnimationFrame) { glideTo(scroller, pos, vel, start); return; }
         if (!scroller || Math.abs(vel) < 0.25 || !global.requestAnimationFrame) {
             if (scroller && scroller.el) scroller.el.classList.remove("is-touch-drag");
+            setMoving(false);
             return;
         }
         var cur = pos, v = vel, lastTs = 0;
@@ -456,6 +492,7 @@
             if (Math.abs(next - cur) < 0.2 || Math.abs(v) < 0.06) {
                 inertiaRaf = 0;
                 if (scroller.el) scroller.el.classList.remove("is-touch-drag");
+                setMoving(false);
                 return;
             }
             cur = next;
@@ -593,8 +630,9 @@
             }
             touchDragged = true;
             lastDragAt = Date.now();
-            scrollerPos = activeScroller.get();
+            scrollerPos = scrollerStart = activeScroller.get();
             if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
+            setMoving(true);
         }
         if (touchAxis === "vlc" && vlcGesture) {
             var vh1 = (document.documentElement && document.documentElement.clientHeight) || 720;
@@ -632,12 +670,14 @@
         }
         if (touchDragged && activeScroller) {
             lastDragAt = Date.now();
-            var sc = activeScroller, pos = scrollerPos, vel = cancelled ? 0 : velocity;
+            // a finger that stopped before letting go has no speed left
+            var sc = activeScroller, pos = scrollerPos, vel = cancelled || Date.now() - touchLastT > 90 ? 0 : velocity;
             activeScroller = null;
-            startInertia(sc, pos, vel);
-        } else if (activeScroller && activeScroller.el) {
-            activeScroller.el.classList.remove("is-touch-drag");
+            startInertia(sc, pos, vel, scrollerStart);
+        } else {
+            if (activeScroller && activeScroller.el) activeScroller.el.classList.remove("is-touch-drag");
             activeScroller = null;
+            if (!inertiaRaf) setMoving(false);
         }
     }
     document.addEventListener("touchend", function () { endTouch(false); }, false);

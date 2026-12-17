@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.2",
+ "version": "1.5.0.4",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Phones: See All shows the plot of the title in focus (swipe up/down for the line, sideways along it) and fits the screen; bigger text everywhere on phones (row names, titles, plots, title page, settings, menus, channels)",
+ "notes": "Phones: smooth scrolling - a slow swipe moves one row (or See All line) and settles into place, a fling glides and lands exactly on a row; the plot fades in once scrolling stops; See All's next line starts at its first cover",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
