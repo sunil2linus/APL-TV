@@ -85,6 +85,7 @@
                 }
                 if (zone !== best || (info && info.style.display === "none")) {
                     page._vodActivateRow(strips[best]);
+                    artRows();
                 }
             };
             /* Phones: a flick of the page comes to rest with a row right under the plot (or the hero at the top),
@@ -385,8 +386,10 @@
         function addRow(row) {
             var items = rowItems(row), kind = row.kind || "poster";
             if (!items.length) return;
+            var pos = strips.length;
             var s = new TV.Strip({
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
+                artGate: function () { var i = s ? strips.indexOf(s) : -1; return nearRow(i < 0 ? pos : i); },
                 make: function (it) {
                     var mk = (s && s._row) || row;
                     var c = it.seeAll ? seeAllCard(it) : mk.make ? mk.make(it) : TV.card.poster(it);
@@ -650,7 +653,12 @@
             if (rowPad < 0 && s.root.offsetParent) rowPad = parseFloat(global.getComputedStyle(s.root).paddingTop) || 0;
             return (s.root.offsetTop || 0) + Math.max(0, rowPad);
         }
+        /* Home's pictures: only the rows near the one in use load theirs (1.5.0.4 loaded every row's covers at once, rows
+           far below included); the others load as the focus comes near them */
+        function nearRow(i) { var z = Math.max(0, zone); return i < 0 || (i >= z - 1 && i <= z + 3); }
+        function artRows() { strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); }); }
         function scrollTo() {
+            artRows();
             var isTouch = document.body && document.body.classList.contains("is-touch");
             var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
             var inRows = zone >= 0 && !!strips[zone];
@@ -839,10 +847,7 @@
                 var line = Math.max(0, Math.floor(y / step));
                 var want = (line + 6) * cols;
                 if (want > g.cards.length && g.cards.length < g.items.length) addCards(g, want + GRID_BATCH);
-                for (var k = Math.max(0, (line - 2) * cols); k < Math.min(g.cards.length, (line + 5) * cols); k++) {
-                    var c = g.cards[k];
-                    if (c && c._art && !c._loaded) { c._loaded = true; c._art(); }
-                }
+                artWindow(g, line, line + 5);
                 if (!g.done && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
                 if (isMobile()) {
                     // a new line comes into focus at its first cover (as ▼ then the line's start on a TV)
@@ -896,6 +901,14 @@
         }
         TV.onLayout = TV.onLayout || [];
         TV.onLayout.push(function () { if (grid) relayoutGrid(grid); });
+        /* See All's pictures: the lines on screen and a couple around them load; lines far away give theirs back (1.5.0.4
+           kept every picture of a 264-title walk) */
+        function artWindow(g, line, to) {
+            var cols = gridCols(g), lo = Math.max(0, (line - 2) * cols), hi = Math.min(g.cards.length, to * cols);
+            for (var k = lo; k < hi; k++) { var c = g.cards[k]; if (c && c._art && !c._loaded) { c._loaded = true; c._art(); } }
+            var keepLo = (line - 8) * cols, keepHi = (to + 6) * cols;
+            for (var r = 0; r < g.cards.length; r++) if ((r < keepLo || r >= keepHi) && g.cards[r]._loaded) TV.card.release(g.cards[r]);
+        }
         function lastLine(g) { return Math.max(0, Math.floor((g.items.length - 1) / gridCols(g))); }
         function colW(g) { return g.cards.length > 1 && g.cards[1].offsetTop === g.cards[0].offsetTop ? (g.cards[1].offsetLeft - g.cards[0].offsetLeft) || 240 : 240; }
         /* the focus on a cover of the grid, the grid left where the finger put it (focusGrid moves it) */
@@ -942,7 +955,7 @@
             g.inner.style.transform = "translate3d(0, " + (-line * step) + "px, 0)";   // the focused line at the top, under its description
             var it = g.items[i];
             if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
-            for (var k = Math.max(0, (line - 2) * cols); k < Math.min(g.cards.length, (line + 4) * cols); k++) { var c = g.cards[k]; if (c._art && !c._loaded) { c._loaded = true; c._art(); } }
+            artWindow(g, line, line + 4);
             // near the end: the next page of the row's lists
             if (!g.done && g.cards.length >= g.items.length && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
         }

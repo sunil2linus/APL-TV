@@ -85,6 +85,31 @@
         if (laterQ.length) { laterWait = true; requestAnimationFrame(laterRun); }
     }
     TV.later = function (fn) { laterQ.push(fn); laterKick(); };
+    /* TV.artLater(node, fn): a decoded picture put on its card. Pictures have a lane of their own ahead of the other
+       small updates: the focused card's first, then the others in order, one or two a frame even while the remote or
+       a finger moves (1.5.0.4 held every picture until 220 ms after the last key, behind ratings and years, so the
+       focused cover stayed blue during a fast run). A picture whose card has left the screen is dropped. */
+    var artQ = [], artWait = false;
+    function artRun() {
+        artWait = false;
+        if (!artQ.length) return;
+        var moving = TV.touchMoving || Date.now() - TV.keyAt < 220, budget = moving ? 2 : 8, t0 = Date.now(), n = 0;
+        while (artQ.length && n < budget && Date.now() - t0 < (moving ? 2 : 6)) {
+            var k = 0;
+            for (var i = 0; i < artQ.length; i++) { var c = artQ[i].node && artQ[i].node.parentNode; if (c && c.classList && c.classList.contains("is-focused")) { k = i; break; } }
+            var job = artQ.splice(k, 1)[0];
+            if (job.node && !job.node.isConnected && job.node.isConnected !== undefined) continue;
+            n++;
+            try { job.fn(); } catch (e) {}
+        }
+        if (artQ.length) { artWait = true; requestAnimationFrame(artRun); }
+    }
+    TV.artLater = function (node, fn) {
+        artQ.push({ node: node, fn: fn });
+        if (!artWait) { artWait = true; requestAnimationFrame(artRun); }
+    };
+    TV.artPending = function () { return artQ.length; };
+    TV.laterPending = function () { return laterQ.length; };
 
     var lifted = [], liftGen = 0, liftDrop = null, LIFT_MAX = 24;
     TV.lift = function () {

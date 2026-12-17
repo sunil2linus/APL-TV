@@ -31,7 +31,8 @@ async function mountHome(page,opt={}){
   await page.evaluate(opt=>{
     const pic='/icon.png', Y=new Date().getFullYear();
     const mk=(p,n,kind)=>Array.from({length:n},(_,i)=>({id:p+i,title:p+' '+i,name:p+' '+i,kind:kind||(opt.mixed&&i%2?'series':'movie'),poster:pic+'?'+p+i,year:Y-(i%3),rating:9-i/50,wVote:9-((i*7)%50)/10,plot:'Plot of '+p+' '+i}));
-    window.qaRows=[{title:'Row A',kind:'poster',items:mk('a',15),all:mk('a',opt.n||90),def:{k:'a'}},{title:'Row B',kind:'poster',items:mk('b',15),all:mk('b',40)}];
+    window.qaRows=[{title:'Row A',kind:'poster',items:mk('a',opt.first||15),all:mk('a',opt.n||90),def:{k:'a'}},{title:'Row B',kind:'poster',items:mk('b',15),all:mk('b',40)}];
+    for(let r=0;r<(opt.extraRows||0);r++)qaRows.push({title:'Row '+r,kind:'poster',items:mk('r'+r+'x',15),all:mk('r'+r+'x',15)});
     window.qaExtra=[];
     const v=TV.vodView({id:'home',data:()=>Promise.resolve({rows:qaRows.map(r=>Object.assign({},r))}),
       more:()=>Promise.resolve(false),items:()=>Promise.resolve(qaRows[0].all.concat(qaExtra))});
