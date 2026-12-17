@@ -1253,5 +1253,13 @@ window.TV_LANG_ES = {
     "Checking connection speed…": "Midiendo la velocidad de conexión…",
     "Not measured yet": "Aún no medida",
     "Measured while you watch, from the stream itself, and updated every play. Play takes the best quality this speed keeps up with. OK measures again from the next play.": "Se mide mientras ves, en el propio stream, y se actualiza en cada reproducción. Reproducir elige la mejor calidad que esta velocidad aguanta. OK la mide de nuevo desde la próxima reproducción.",
-    "Speed is measured again on the next play": "La velocidad se medirá en la próxima reproducción"
+    "Speed is measured again on the next play": "La velocidad se medirá en la próxima reproducción",
+    /* 1.5.0.18: the app package (js/updater.js) */
+    "Install the New App Package": "Instalar el nuevo paquete de la app",
+    "Package {v} is installed. Some changes only come with the new .apk.": "El paquete {v} está instalado. Algunos cambios solo llegan con el nuevo .apk.",
+    "Version {v} is up to date, but the app package's version could not be read.": "La versión {v} está al día, pero no se pudo leer la versión del paquete de la app.",
+    "Install the app package {v} (.apk) once for its own changes: Settings › Updates.": "Instala una vez el paquete de la app {v} (.apk) para sus propios cambios: Ajustes › Actualizaciones.",
+    "Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.": "El paquete {have} está instalado. Descarga aura-tv-android.apk {v} e instálalo encima. Tus listas y ajustes se mantienen.",
+    "Open the Download Page": "Abrir la página de descarga",
+    "This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.": "Esta pantalla usa la versión {run} con el paquete de la app {have}. Los cambios propios de la versión {v} llegan con su .apk: descarga aura-tv-android.apk desde esta página e instálalo encima. Tus listas y ajustes se mantienen."
 };
