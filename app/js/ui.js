@@ -435,6 +435,7 @@
         var at = this.strip.firstChild;
         cards.forEach(function (c) { if (c === at) at = at.nextSibling; else self.strip.insertBefore(c, at); });
         while (at) { var nx = at.nextSibling; this.strip.removeChild(at); at = nx; }
+        for (var gone in old) if (old[gone]._loaded) TV.card.release(old[gone]);   // cards that left: their pictures go
         this.items = items; this.cards = cards;
         var ni = -1;
         if (curId) for (var j = 0; j < items.length; j++) if (idOf(items[j]) === curId) { ni = j; break; }
@@ -731,6 +732,23 @@
     }
     TV.card = {
         refreshMarks: refreshMarks,
+        /* A kept poster card for its title's item again (a corrected name or year): put in place, together. A new
+           picture can't be: false, the caller makes the card again. Cards that are not posters: true, nothing to do. */
+        rebind: function (c, item) {
+            var s = c && c._shown;
+            if (!s || !item) return true;
+            if (s.poster !== (item.poster || "")) return false;
+            var name = (!item.virtual && item.name) ? item.name : (item.title || item.name || "");
+            if (name && s.name !== name) {
+                s.name = name;
+                var cap = c.querySelector(".card__cap"), fb = c.querySelector(".card__fallback");
+                if (cap) cap.textContent = name;
+                if (fb) fb.textContent = name;
+            }
+            var y = item.year ? String(item.year) : "";
+            if (y && s.year !== y) { s.year = y; if (c._artSub) c._artSub.textContent = y; }
+            return true;
+        },
         /* a card far from the screen gives its picture back (memory): its name shows again, its glow goes, a picture
            still on its way is not put (1.5.0.4 left a blank card with a glow behind it) */
         release: function (c) {
@@ -762,6 +780,10 @@
             var sub = el("div", "card__sub", item.year ? String(item.year) : "");
             c.appendChild(sub);
             marks(art, item);
+            // what the card shows (TV.card.rebind compares the next item with this, not with the item it was made
+            // from: a feed that corrected the same object in place left the old caption, 1.5.0.15 audit F5)
+            c._shown = { name: displayName, year: item.year ? String(item.year) : "", poster: item.poster || "" };
+            c._artSub = sub;
             c._art = function () {
                 // The provider's cover first; if it is missing or broken, TMDB's. Only while this load is the card's
                 // own (TV.card.release starts a new one).
