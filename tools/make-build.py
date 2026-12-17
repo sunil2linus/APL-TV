@@ -100,6 +100,11 @@ def write_compat():
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(css)
 
+def notes_version(notes):
+    """the version the notes name ("Aura TV 1.5.0.19: ..."), or "" """
+    m = re.search(r"\b(?:Aura|APL) TV (\d+(?:\.\d+)+)", notes or "")
+    return m.group(1) if m else ""
+
 def build(notes=""):
     config = open(os.path.join(A, "config.xml"), encoding="utf-8").read()
     version = re.search(r'<widget[^>]*\sversion="([^"]+)"', config).group(1)
@@ -124,6 +129,11 @@ if __name__ == "__main__":
         except Exception: notes = ""
     write_compat()
     version, manifest, build_js = build(notes)
+    # notes carried over from the version before name that version: not this one's (1.5.0.18 said "1.5.0.18 is ready:
+    # Aura TV 1.5.0.15: ...", 1.5.0.18 audit U4)
+    if "--notes" not in sys.argv and notes_version(notes) not in ("", version):
+        print("notes dropped: they are " + notes_version(notes) + "'s (give --notes for " + version + ")")
+        version, manifest, build_js = build("")
     with open(os.path.join(A, "version.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, ensure_ascii=False, indent=1); f.write("\n")
     with open(os.path.join(A, "js", "build.js"), "w", encoding="utf-8", newline="\n") as f:

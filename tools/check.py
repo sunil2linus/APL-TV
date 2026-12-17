@@ -62,6 +62,8 @@ try:
     _css = read(os.path.join(APP, _mb.STYLES[-1]))
     if _mb.COMPAT_BEGIN not in _css or _css[_css.index(_mb.COMPAT_BEGIN):] != _mb.compat_css():
         errors.append("the generated spacing at the end of " + _mb.STYLES[-1] + " is out of date: run python tools/make-build.py")
+    if _mb.notes_version(_cur.get("notes", "")) not in ("", _v):
+        errors.append("app/version.json notes are for %s, not %s: run python tools/make-build.py --notes \"...\"" % (_mb.notes_version(_cur.get("notes", "")), _v))
     if _cur != _manifest or read(os.path.join(APP, "js", "build.js")) != _build_js:
         errors.append("app/version.json or app/js/build.js is out of date: run python tools/make-build.py --notes \"...\"")
 except (OSError, ValueError) as e:

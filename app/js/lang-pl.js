@@ -1188,5 +1188,10 @@ window.TV_LANG_PL = {
     "Install the app package {v} (.apk) once for its own changes: Settings › Updates.": "Zainstaluj raz pakiet aplikacji {v} (.apk), aby dostać jego zmiany: Ustawienia › Aktualizacje.",
     "Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.": "Zainstalowany jest pakiet {have}. Pobierz aura-tv-android.apk {v} i zainstaluj go na obecnym. Twoje playlisty i ustawienia zostaną.",
     "Open the Download Page": "Otwórz stronę pobierania",
-    "This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.": "Ten ekran działa w wersji {run} z pakietem aplikacji {have}. Zmiany wersji {v} przychodzą z jej .apk: pobierz aura-tv-android.apk z tej strony i zainstaluj go na obecnym. Twoje playlisty i ustawienia zostaną."
+    "This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.": "Ten ekran działa w wersji {run} z pakietem aplikacji {have}. Zmiany wersji {v} przychodzą z jej .apk: pobierz aura-tv-android.apk z tej strony i zainstaluj go na obecnym. Twoje playlisty i ustawienia zostaną.",
+    "Copy the Link": "Kopiuj link",
+    "Show the Code": "Pokaż kod",
+    "The page didn't open here. Copy the link into your browser, or scan the code with another phone.": "Strona się tu nie otworzyła. Skopiuj link do przeglądarki albo zeskanuj kod innym telefonem.",
+    "Link copied. Paste it into your browser.": "Link skopiowany. Wklej go w przeglądarce.",
+    "Couldn't copy here. The link: {url}": "Nie udało się skopiować. Link: {url}"
 };
