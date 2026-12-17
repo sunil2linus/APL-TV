@@ -75,5 +75,6 @@ jobs:
           if ! gh release view aura-tv-latest > /dev/null 2>&1; then
             gh release create aura-tv-latest --title "Aura TV for Android TV" --notes "Unified Aura TV (Dynamic Home, On-Device Scrapers + Real-Debrid/TorBox, libmpv VOD + Media3 Live TV)."
           fi
-          gh release edit aura-tv-latest --notes "Aura TV $version for Android TV / Shield TV / Fire TV / Mi Box (arm64-v8a + armeabi-v7a). Built from $GITHUB_SHA."
+          # Publish the matching asset before clients can see the new version in the notes.
           gh release upload aura-tv-latest dist/aura-tv-android.apk --clobber
+          gh release edit aura-tv-latest --notes "Aura TV $version for Android TV / Shield TV / Fire TV / Mi Box (arm64-v8a + armeabi-v7a). Built from $GITHUB_SHA."

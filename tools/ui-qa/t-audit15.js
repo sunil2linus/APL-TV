@@ -29,12 +29,13 @@ for(const dev of ['tv','port']){
 {const {page,ctx}=await L.open('tv');
  const out=await page.evaluate(async()=>{const toasts=[];TV.toast=t=>toasts.push(String(t));TV.ANDROID=true;
   const v=JSON.parse(JSON.stringify(window.TV_BUILD));const man={version:TV.updater.running(),platforms:{android:{reinstall:'1.0.3','package':'1.5.0.12'}},scripts:[],styles:[]};
-  window.fetch=()=>Promise.resolve({ok:true,text:()=>Promise.resolve(JSON.stringify(man))});
+  const release={body:'Aura TV 1.5.0.12 for Android',assets:[{name:'aura-tv-android.apk',size:1234,state:'uploaded'}]};
+  window.fetch=url=>Promise.resolve({ok:true,text:()=>Promise.resolve(JSON.stringify(url.includes('/releases/tags/') ? release : man))});
   const res={};
   APLAndroid.version=()=>'1.5.0.4';await TV.updater.check(true);res.old={toast:toasts.slice(-1)[0],need:TV.updater.packageNeeded()};
   APLAndroid.version=()=>'1.5.0.12';await TV.updater.check(true);res.cur={toast:toasts.slice(-1)[0],need:TV.updater.packageNeeded()};
   return res;});
- ck('updater: an old package is told to install the new APK',/app package 1\.5\.0\.12 \(\.apk\)/.test(out.old.toast)&&out.old.need==='1.5.0.12',out.old);
+ ck('updater: an old package is told to install the new APK',/app package 1\.5\.0\.12 or newer \(\.apk\)/.test(out.old.toast)&&out.old.need==='1.5.0.12',out.old);
  ck('updater: the current package is up to date',/up to date/i.test(out.cur.toast)&&!out.cur.need,out.cur);
  await ctx.close();}
 await L.close();process.exit(fails?1:0)})();

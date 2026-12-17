@@ -8,7 +8,8 @@ for(const dev of ['tv','port','land']){
   const rows=()=>[...document.querySelectorAll('#v-settings .srow')],lab=e=>e&&e.querySelector('.srow__label').textContent;
   let opened=[];APLAndroid.openLink=u=>{opened.push(u);return /^https:\/\/www\.youtube\.com\/watch\?v=/.test(u)};   // the 1.5.0.12 bridge
   APLAndroid.version=()=>'1.5.0.4';APLAndroid.isWifi=()=>true;window.TV_UPDATE_RAW='/test/';
-  let delay=0;window.fetch=async()=>{await sleep(delay);return {ok:true,status:200,text:async()=>JSON.stringify({version:TV.VERSION,platforms:{android:{package:'1.5.0.12'}}})}};
+  let delay=0;const release={body:'Aura TV 1.5.0.12 for Android',assets:[{name:'aura-tv-android.apk',size:1234,state:'uploaded'}]};
+  window.fetch=async url=>{await sleep(delay);return {ok:true,status:200,text:async()=>JSON.stringify(url.includes('/releases/tags/') ? release : {version:TV.VERSION,platforms:{android:{package:'1.5.0.12'}}})}};
   // U2: the 1.5.0.15 updater left packageNotified = the package wanted; an automatic check still tells
   TV.setPref('packageNotified','1.5.0.12');TV.setPref('packageNeeded','');
   await TV.updater.check(false);const told=notes.some(n=>/1\.5\.0\.12/.test(n));notes.length=0;

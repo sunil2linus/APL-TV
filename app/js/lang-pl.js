@@ -1193,5 +1193,7 @@ window.TV_LANG_PL = {
     "Show the Code": "Pokaż kod",
     "The page didn't open here. Copy the link into your browser, or scan the code with another phone.": "Strona się tu nie otworzyła. Skopiuj link do przeglądarki albo zeskanuj kod innym telefonem.",
     "Link copied. Paste it into your browser.": "Link skopiowany. Wklej go w przeglądarce.",
-    "Couldn't copy here. The link: {url}": "Nie udało się skopiować. Link: {url}"
+    "The Android download is not confirmed yet. Check again later.": "Pobieranie na Androida nie jest jeszcze potwierdzone. Sprawdź ponownie później.",
+    "{v} or newer": "{v} lub nowszy",
+    "Copy failed. Select the link or scan the code.": "Kopiowanie nie powiodło się. Zaznacz link lub zeskanuj kod."
 };

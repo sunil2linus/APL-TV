@@ -1170,5 +1170,7 @@ window.TV_LANG_FR = {
     "Show the Code": "Afficher le code",
     "The page didn't open here. Copy the link into your browser, or scan the code with another phone.": "La page ne s'est pas ouverte ici. Copie le lien dans ton navigateur, ou scanne le code avec un autre téléphone.",
     "Link copied. Paste it into your browser.": "Lien copié. Colle-le dans ton navigateur.",
-    "Couldn't copy here. The link: {url}": "Copie impossible ici. Le lien : {url}"
+    "The Android download is not confirmed yet. Check again later.": "Le téléchargement Android n’est pas encore confirmé. Réessaie plus tard.",
+    "{v} or newer": "{v} ou plus récent",
+    "Copy failed. Select the link or scan the code.": "Échec de la copie. Sélectionne le lien ou scanne le code."
 };

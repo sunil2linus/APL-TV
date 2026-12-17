@@ -13,8 +13,9 @@ for(const dev of ['tv','port']){
   // walk to the end, mounted pictures stay bounded
   for(let i=0;i<80;i++){await L.key(page,'DOWN',1,0);await page.waitForTimeout(40);}
   await page.waitForTimeout(800);
-  const m=await page.evaluate(()=>({img:document.querySelectorAll('.wgrid .card__img').length,cards:document.querySelectorAll('.wgrid .vod__gridin > .card').length}));
-  ck(dev+' See All: pictures bounded after a 264-title walk',m.img<=120&&m.cards>=200,m);
+  const m=await page.evaluate(()=>{const f=document.querySelector('.wgrid .card.is-focused');return {img:document.querySelectorAll('.wgrid .card__img').length,cards:document.querySelectorAll('.wgrid .vod__gridin > .card').length,at:f?f._wgridIdx:-1}});
+  // 1.5.0.24: See All keeps one band of lines around the focus, so the walk is checked by where the focus got to
+  ck(dev+' See All: pictures bounded after a 264-title walk',m.img<=120&&m.at>=200,m);
   await ctx.close();}
  if(dev==='tv'){const {page,ctx}=await L.open(dev);await L.mountHome(page,{first:60});
   await page.evaluate(()=>TV.shell.toView&&TV.shell.toView());
