@@ -1,5 +1,5 @@
 {
- "version": "1.5.0.15",
+ "version": "1.5.0.18",
  "loader": 1,
  "reinstall": "1.0.1",
  "notes": "Aura TV 1.5.0.15: covers come in faster while scrolling (the newest first, nothing loaded for cards already passed), and long See All lists do less work per move",

@@ -379,12 +379,16 @@
             return items;
         }
         /* a kept card, for its title's new item (the See All card: its list and count) */
-        /* The same title with a new name or picture (a feed that corrected an entry): the name is put in place, a new
-           picture makes the card again (false), so a kept card never shows the old one (1.5.0.12 audit U1) */
+        /* The same title with a new name, year or picture (a feed that corrected an entry, even the same object in
+           place): the name and year are put in place together, a new picture makes the card again (false), so a kept
+           card never shows the old one (1.5.0.12 audit U1, 1.5.0.15 audit F5). Compared with what the card shows. */
         function reuseCard(c, it) {
             var was = c._vodItem;
             if (it.seeAll) { c._vodItem = it; it._countEl = c.querySelector(".card__seeall"); if (it._countEl) it._countEl.textContent = seeAllText(it); return; }
-            if (was && was !== it && c._item) {
+            if (c._shown) {
+                if (TV.card.rebind(c, it) === false) return false;
+                if (c._item === was || c._item === it) c._item = it;
+            } else if (was && was !== it && c._item) {
                 if ((was.poster || "") !== (it.poster || "")) return false;
                 var nameOf = function (x) { return (!x.virtual && x.name) ? x.name : (x.title || x.name || ""); };
                 if (nameOf(was) !== nameOf(it)) {
@@ -482,7 +486,7 @@
         var rowCache = {}, heroSig = "";
         function rowKey(row) { return (row.kind || "poster") + "|" + row.title; }
         // a title's id, and its name and picture: a row whose titles stay but one of them was corrected is not "the same"
-        function itemSig(x) { return (x.id || (x.item && x.item.id) || "") + (x.item ? "" : "~" + (x.name || x.title || "") + "~" + (x.poster || "")); }
+        function itemSig(x) { return (x.id || (x.item && x.item.id) || "") + (x.item ? "" : "~" + (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || "")); }
         function itemsSig(items) { return (items || []).map(itemSig).join(","); }
         function draw(d) {
             var rows = d.rows || [];
@@ -797,7 +801,11 @@
             var at = g.inner.firstChild;
             cards.forEach(function (c) { if (c === at) at = at.nextSibling; else g.inner.insertBefore(c, at); });
             while (at) { var nx = at.nextSibling; g.inner.removeChild(at); at = nx; }
+            /* the cards that left give their pictures back now (1.5.0.15 audit F2: an empty result kept 28 detached
+               covers with pictures, as artWindow, which gives them back, only runs with a card in focus) */
+            for (var gone in old) TV.card.release(old[gone]);
             g.items = next; g.cards = cards;
+            if (g.held) g.held = g.held.filter(function (h) { return h._loaded; });
             addCards(g, cap);
             g.i = 0;
             if (g.cards.length) { if (g.infoOf && g.infoOf.id === (next[j] || {}).id) g.infoOf = next[j]; focusGrid(j); }
@@ -806,15 +814,50 @@
         function sameIds(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i].id !== b[i].id) return false; return true; }
         /* Titles found while the grid is browsed: put in once the grid is at rest (not under a moving finger, between
            key presses, or under an open title page), and only if what the grid shows changes */
+        function gridSig(x) { return (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || "") + "~" + (x.wVote || x.rating || ""); }
+        /* the first series in a list of movies (or the reverse): the Movies / Series filters come, the pill in use stays
+           the same pill (1.5.0.12 audit U2). Only at rest, with the list, in one layout pass: 1.5.0.15 put them in as the
+           titles arrived and the grid moved 36 px under a finger held still (1.5.0.15 audit F4). */
+        function syncPills(g) {
+            var np = pillsOf(g);
+            if (np.length === g.pills.length) return;
+            var curK = g.pills[g.p] && g.pills[g.p].k;
+            g.pills = np; g.p = 0;
+            np.forEach(function (p, i) { if (p.k === curK) g.p = i; });
+            g.pillSig = null;
+            drawPills(g);
+        }
+        /* kept cards for their titles' new items (a corrected name or year in place; a new picture: a new card) */
+        function rebindGrid(g) {
+            var made = false;
+            for (var k = 0; k < g.cards.length; k++) {
+                var c = g.cards[k], it = g.items[k];
+                if (!c || !it || c._item === it || !c._item || c._item.id !== it.id) continue;
+                if (TV.card.rebind(c, it) === false) {
+                    var n = TV.card.poster(it);
+                    n._wgridIdx = k; n._loaded = false;
+                    if (c.classList.contains("is-focused")) n.classList.add("is-focused");
+                    if (c.parentNode) c.parentNode.replaceChild(n, c);
+                    TV.card.release(c);
+                    g.cards[k] = n;
+                    if (g.held) g.held = g.held.filter(function (h) { return h !== c; });
+                    made = true;
+                } else c._item = it;
+                if (k === g.i && !g.inPills) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
+            }
+            if (made) { var cols = gridCols(g), line = Math.floor(g.i / cols); artWindow(g, line, line + 4); }
+        }
         function applyUpdate(g) {
             if (grid !== g || !g.pending) return;
             if (TV.touchMoving || TV.topNav() !== gridScreen) { clearTimeout(g.pendT); g.pendT = setTimeout(function () { applyUpdate(g); }, 700); return; }
             if (Date.now() - TV.keyAt < 400) { TV.calm(function () { applyUpdate(g); }, 400); return; }
             g.pending = false;
+            syncPills(g);
             var cur = g.items[g.i], plain = !g.f.kind && !g.f.year && !g.f.k4 && !g.f.top;
-            if (plain) { g.items = g.src.slice(); addCards(g); focusGrid(g.i); return; }
-            if (sameIds(filtered(g), g.items)) { addCards(g); return; }      // only the count line
+            if (plain) { g.items = g.src.slice(); rebindGrid(g); addCards(g); focusGrid(g.i); return; }
+            if (sameIds(filtered(g), g.items)) { g.items = filtered(g); rebindGrid(g); addCards(g); return; }      // the count line, corrected titles
             refill(g, cur && cur.id);
+            rebindGrid(g);
         }
         TV.onSettle = TV.onSettle || [];
         TV.onSettle.push(function () { if (grid && grid.pending) applyUpdate(grid); });
@@ -1000,21 +1043,18 @@
             if (!g || !g.row.def || !cfg.items) return Promise.resolve();
             return cfg.items(g.row.def).then(function (list) {
                 if (grid !== g) return;
-                var have = {}, n0 = g.src.length;
-                g.src.forEach(function (x) { have[x.id] = 1; });
-                (list || []).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.src.push(x); } });
-                if (g.src.length === n0) return;
+                var have = {}, n0 = g.src.length, fixed = 0;
+                g.src.forEach(function (x, i) { have[x.id] = i + 1; });
+                (list || []).forEach(function (x) {
+                    var at = have[x.id];
+                    if (!at) { have[x.id] = g.src.length + 1; g.src.push(x); return; }
+                    // a title already here, corrected (its name, year, rating or picture): the new item takes its place
+                    // (1.5.0.15 audit F5: See All kept the old name, and the old rating in Top Rated)
+                    var o = g.src[at - 1];
+                    if (o !== x && gridSig(o) !== gridSig(x)) { g.src[at - 1] = x; fixed++; }
+                });
+                if (g.src.length === n0 && !fixed) return;
                 if (g.row) g.row.all = g.src.slice();
-                // the first series in a list of movies (or the reverse): the Movies / Series filters come, the pill in
-                // use stays the same pill (1.5.0.12 audit U2: they only came with a grid opened again)
-                var np = pillsOf(g);
-                if (np.length !== g.pills.length) {
-                    var curK = g.pills[g.p] && g.pills[g.p].k;
-                    g.pills = np; g.p = 0;
-                    np.forEach(function (p, i) { if (p.k === curK) g.p = i; });
-                    g.pillSig = null;
-                    drawPills(g);
-                }
                 g.pending = true;
                 applyUpdate(g);
             });

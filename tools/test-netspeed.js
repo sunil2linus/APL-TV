@@ -112,14 +112,15 @@ FakeXhr.prototype.open = function (m, u) { this.u = u; };
 FakeXhr.prototype.setRequestHeader = function (k, v) { this.h[k] = v; probeHeaders = this.h; };
 FakeXhr.prototype.abort = function () { this.aborted = true; };
 FakeXhr.prototype.send = function () {
-    var x = this, loaded = 0, k = 0;
+    var x = this, loaded = 0;
     now += 900;                                                     // server think time
-    (function tickP() {
-        if (x.aborted || k++ > 40) return;
+    // 1.2 s of the mock clock, all before the probe's real 40 ms window ends: the result no longer depends on how
+    // many real timer ticks fit in 40 ms (Windows timers: ~15 ms, only 400 mock ms came, under the 500 ms the
+    // estimate needs; 1.5.0.15 audit)
+    for (var k = 0; k < 12 && !x.aborted; k++) {
         now += 100; loaded += 1250000;                              // 1.25 MB per 100 ms = 100 Mbps
         x.onprogress({ loaded: loaded });
-        setTimeout(tickP, 2);
-    })();
+    }
 };
 var probeHeaders = null;
 sandbox.XMLHttpRequest = FakeXhr;

@@ -407,8 +407,8 @@
         rows.push(toggleRow(T("Automatic Updates"), "autoUpdate", T("APL TV checks GitHub every 6 hours and updates itself, then restarts when nothing is playing. Your playlists and settings stay.")));
         rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
         // the web part is current but the app package is older than the one it wants (js/updater.js packageNeed)
-        if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded()) rows.push({ label: "Install the New App Package", icon: "star", acc: "chevron",
-            value: TV.updater.packageNeeded(), desc: "Package " + apkVersion() + " is installed. Some changes only come with the new .apk.",
+        if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded()) rows.push({ label: T("Install the New App Package"), icon: "star", acc: "chevron",
+            value: TV.updater.packageNeeded(), desc: T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
             run: function () { TV.updater.showPackage(); } });
         if (TV.updater && TV.updater.fromBundle()) rows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
             desc: TV.TIZEN ? T("Runs the version installed with APL Launcher Setup again, until the next update.") : T("Runs the installed version again, until the next update."), run: function () { TV.updater.reset(); } });
@@ -1704,6 +1704,14 @@
         else TV.shell.go("settings", true);
     };
     TV.settings.inSetup = function () { return !!setupFrom; };
+    /* an update check ended (js/updater.js): Settings' main page, if open, shows its Updates part again, the focus on
+       the same row (the Install row comes below Check for Updates) */
+    TV.settings.updatesChanged = function () {
+        var p = pages[pages.length - 1];
+        if (!visible || !p || p.title !== T("Settings") || !listEl) return;
+        var need = !!(TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded());
+        if (need !== (listEl.textContent.indexOf(T("Install the New App Package")) >= 0)) redraw(nav ? nav.index : 0);
+    };
     TV.settings.keys = {
         onTouch: onTouch, tmdbPrompt: tmdbPrompt, debridPrompt: debridPrompt, verifyDebridKey: verifyDebridKey,
         takeTmdbKey: takeTmdbKey, takeDebridKeys: takeDebridKeys,

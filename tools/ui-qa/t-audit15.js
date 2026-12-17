@@ -34,7 +34,7 @@ for(const dev of ['tv','port']){
   APLAndroid.version=()=>'1.5.0.4';await TV.updater.check(true);res.old={toast:toasts.slice(-1)[0],need:TV.updater.packageNeeded()};
   APLAndroid.version=()=>'1.5.0.12';await TV.updater.check(true);res.cur={toast:toasts.slice(-1)[0],need:TV.updater.packageNeeded()};
   return res;});
- ck('updater: an old package is told to install the new APK',/install Aura TV 1\.5\.0\.12/.test(out.old.toast)&&out.old.need==='1.5.0.12',out.old);
+ ck('updater: an old package is told to install the new APK',/app package 1\.5\.0\.12 \(\.apk\)/.test(out.old.toast)&&out.old.need==='1.5.0.12',out.old);
  ck('updater: the current package is up to date',/up to date/i.test(out.cur.toast)&&!out.cur.need,out.cur);
  await ctx.close();}
 await L.close();process.exit(fails?1:0)})();
