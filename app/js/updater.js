@@ -72,8 +72,10 @@
             return getText(baseUrl + "version.json");
         }).then(function (txt) {
             var v = JSON.parse(txt);
+            var pkgNeed = packageNeed(v);
             if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
-                if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
+                if (pkgNeed) { if (manual || TV.pref("packageNotified") !== pkgNeed) { TV.setPref("packageNotified", pkgNeed); packageToast(pkgNeed); } }
+                else if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
                 return;
             }
             // This TV's own part of the update: Samsung, LG and Android each have their own installed
@@ -106,12 +108,45 @@
                 save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
                 TV.log("update " + v.version + " downloaded");
                 TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
+                if (pkgNeed) TV.setPref("packageNotified", pkgNeed);
                 restartWhenIdle(manual);
             });
         }).catch(function (e) {
             TV.log("update check failed: " + (e && e.message));
             if (manual) TV.toast(T("Update failed: {error}. Try again later.", { error: (e && e.message) || T("no network") }));
         }).then(function () { busy = false; });
+    }
+
+    /* Android: the app package installed (APLAndroid.version(), the APK's versionName) against the one the newest
+       version wants ("package" in version.json's android part: the last version that changed android/). The web part
+       updates by itself on an older package and works there, but what came in the package (1.5.0.11's phone QR codes,
+       1.5.0.12's banner) only comes with the new .apk. 1.5.0.12 said "up to date" on a 1.5.0.4 package running the
+       1.5.0.12 web part (1.5.0.12 audit R4). Returns the package wanted, or "" when the installed one will do. */
+    function installedPackage() { try { var A = global.APLAndroid; return A && A.version ? String(A.version() || "") : ""; } catch (e) { return ""; } }
+    function packageNeed(v) {
+        if (!TV.ANDROID || !v) return "";
+        var want = (v.platforms && v.platforms.android && v.platforms.android["package"]) || "";
+        var have = installedPackage();
+        if (!want || !have || !/^\d+(\.\d+)*$/.test(have)) { setNeed(""); return ""; }
+        var need = U.cmp(want, have) > 0 ? want : "";
+        setNeed(need);
+        return need;
+    }
+    function setNeed(p) { if ((TV.pref("packageNeeded") || "") !== p) TV.setPref("packageNeeded", p); }
+    function packageToast(need) {
+        TV.toast("The app package is " + (installedPackage() || "older") + ": install Aura TV " + need + " (.apk) once for its own changes. Settings › Updates.");
+    }
+    /* Settings › Updates: where the new .apk is (a code to scan, the link) */
+    var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/aura-tv-latest";
+    function showPackage() {
+        var need = TV.pref("packageNeeded") || "", box = document.createElement("div");
+        box.className = "alert__qr";
+        if (TV.qr && TV.qr.canvas) box.appendChild(TV.qr.canvas(RELEASE, 360));
+        var u = document.createElement("div"); u.className = "alert__qrurl"; u.textContent = RELEASE.replace(/^https?:\/\//, ""); box.appendChild(u);
+        TV.alert({ title: "Install the New App Package",
+                   message: "This screen runs version " + U.running + " with app package " + (installedPackage() || "?") + ". Version " + (need || "?") +
+                            "'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.",
+                   node: box });
     }
 
     /* Restarts on Home with nothing open, or while APL TV is in the background */
@@ -140,5 +175,7 @@
     setInterval(auto, 6 * 3600 * 1000);
 
     TV.updater = { check: check, reset: reset, running: function () { return U.running; },
+                   packageNeeded: function () { var p = TV.pref("packageNeeded") || "", h = installedPackage(); return p && h && U.cmp(p, h) > 0 ? p : ""; },
+                   showPackage: showPackage,
                    installed: function () { return U.installed; }, fromBundle: function () { return U.fromBundle; } };
 })(window);

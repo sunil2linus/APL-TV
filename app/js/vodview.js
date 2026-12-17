@@ -892,8 +892,7 @@
             if (grid !== g || !g.cards.length) return;
             g.step = 0; g.pillSig = null;
             fitPills(g);
-            var i = g.i, cols = gridCols(g);
-            g.tline = Math.floor(i / cols); g.col = i % cols;
+            var i = g.i;
             g.inner.style.transition = "none";
             focusGrid(i);
             void g.inner.offsetHeight;
@@ -953,6 +952,10 @@
             if (!g.step && g.cards.length > cols) g.step = g.cards[cols].offsetTop - g.cards[0].offsetTop;
             var line = Math.floor(i / cols), step = g.step || 440;
             g.inner.style.transform = "translate3d(0, " + (-line * step) + "px, 0)";   // the focused line at the top, under its description
+            /* a finger's next sideways drag starts from the cover in focus now, wherever the focus came from (a title
+               found since that moved it, a filter, the order, the remote). 1.5.0.12 kept the old column: after a Top
+               Rated insert the first swipe was spent (1.5.0.12 audit R2). Not under a moving finger: it owns the line. */
+            if (!TV.touchMoving) { g.tline = line; g.col = i % cols; }
             var it = g.items[i];
             if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
             artWindow(g, line, line + 4);

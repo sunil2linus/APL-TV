@@ -1260,10 +1260,6 @@
             if (meta.getAttribute("content") !== content) meta.setAttribute("content", content);
         }
         if (orientChanged && document.querySelectorAll) {
-            var rows = document.querySelectorAll(".row");
-            for (var r = 0; r < rows.length; r++) {
-                if (rows[r]._strip) { rows[r]._strip._cw = 0; rows[r]._strip._step = 0; }
-            }
             var grids = document.querySelectorAll(".vod__gridin");
             for (var g = 0; g < grids.length; g++) {
                 if (grids[g]._grid && grids[g]._grid.relayout) grids[g]._grid.relayout();
@@ -1286,7 +1282,13 @@
         var lk = w + "x" + h + (isPort ? "p" : "");
         if (layoutKey && lk !== layoutKey) {
             stopInertia(); setMoving(false);
-            var fire = function () { for (var i = 0; i < TV.onLayout.length; i++) { try { TV.onLayout[i](isPort); } catch (e) {} } };
+            var fire = function () {
+                // every row of cards on the page (Home, a title's episodes, cast and More Like This, Sports…) measures
+                // again and brings its focused card back on screen; then each screen's own handler
+                var strips = document.querySelectorAll(".row__strip");
+                for (var r = 0; r < strips.length; r++) { var s = strips[r]._strip; if (s && s.relayout) { try { s.relayout(); } catch (e) {} } }
+                for (var i = 0; i < TV.onLayout.length; i++) { try { TV.onLayout[i](isPort); } catch (e) {} }
+            };
             if (global.requestAnimationFrame) global.requestAnimationFrame(function () { global.requestAnimationFrame(fire); }); else setTimeout(fire, 32);
         }
         layoutKey = lk;

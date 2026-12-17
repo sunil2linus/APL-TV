@@ -406,6 +406,10 @@
         rows.push({ section: T("Updates") });
         rows.push(toggleRow(T("Automatic Updates"), "autoUpdate", T("APL TV checks GitHub every 6 hours and updates itself, then restarts when nothing is playing. Your playlists and settings stay.")));
         rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
+        // the web part is current but the app package is older than the one it wants (js/updater.js packageNeed)
+        if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded()) rows.push({ label: "Install the New App Package", icon: "star", acc: "chevron",
+            value: TV.updater.packageNeeded(), desc: "Package " + apkVersion() + " is installed. Some changes only come with the new .apk.",
+            run: function () { TV.updater.showPackage(); } });
         if (TV.updater && TV.updater.fromBundle()) rows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
             desc: TV.TIZEN ? T("Runs the version installed with APL Launcher Setup again, until the next update.") : T("Runs the installed version again, until the next update."), run: function () { TV.updater.reset(); } });
         if (TV.firstRun) rows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron", desc: T("Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start."),
@@ -1414,8 +1418,16 @@
             pin.textContent = T("Code: {code}", { code: s.token });
             state.innerHTML = "<i></i>" + esc(T("Waiting for your phone…"));
             clearInterval(pollTimer);
+            /* One question to the phone page at a time, and its answer only counts while this page and this code are
+               still the ones shown: an answer that comes after Back (the code closed, so "expired") started a new code
+               over the page left to (1.5.0.12 audit R3) */
+            var asking = false, mine = function () { return myPhone === phoneGen && phoneToken === s.token; };
             pollTimer = setInterval(function () {
+                if (asking || !mine()) return;
+                asking = true;
                 TV.helper.pending(s.token).then(function (r) {
+                    asking = false;
+                    if (!mine() || !r) return;
                     if (r.expired) { stopPhone(); drawPhone(addonFor, keyMode); return; }
                     if (!r.items || !r.items.length) return;
                     stopPhone();
@@ -1445,7 +1457,7 @@
                         if (x) { it.server = x.server; it.user = x.user; it.pass = x.pass; }
                     }
                     addAndLoad(it);
-                }).catch(function () {});
+                }).catch(function () { asking = false; });
             }, 1500);
         }).catch(function (e) {
             box.innerHTML = "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-size:24px;padding:20px'>" +
