@@ -2,7 +2,7 @@
  "version": "1.4.17.229",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "No resume question at start-up: Continue Watching resumes movies and episodes, and Live TV opens on Recent playing your last channel.",
+ "notes": "No resume question at start-up: Continue Watching resumes movies and episodes, and Live TV opens on Recent playing your last channel. Streams that fit your measured internet speed are picked first.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -38,6 +38,7 @@
   "js/meta.js",
   "js/mkv.js",
   "js/player.js",
+  "js/netspeed.js",
   "js/ui.js",
   "js/live.js",
   "js/guide.js",

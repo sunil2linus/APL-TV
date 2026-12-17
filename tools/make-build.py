@@ -16,7 +16,7 @@ A = os.path.join(ROOT, "app")
 # Load order (boot.js loads them one by one, in this order). *.local.js are never downloaded.
 SCRIPTS = [
     "js/lang-fr.js", "js/lang-es.js", "js/lang-pl.js", "js/lang-it.js", "js/i18n.js", "js/keys.local.js", "js/dev.local.js", "js/core.js", "js/profiles.js", "js/android.js", "js/nav.js", "js/qr.js", "js/helper.js",
-    "js/smart.js", "js/stalker.js", "js/media.js", "js/stremio.js", "js/freefilms.js", "js/data.js", "js/epg.js", "js/meta.js", "js/mkv.js", "js/player.js", "js/ui.js", "js/live.js", "js/guide.js",
+    "js/smart.js", "js/stalker.js", "js/media.js", "js/stremio.js", "js/freefilms.js", "js/data.js", "js/epg.js", "js/meta.js", "js/mkv.js", "js/player.js", "js/netspeed.js", "js/ui.js", "js/live.js", "js/guide.js",
     "js/sports.js", "js/vod.js", "js/library.js", "js/vodview.js", "js/homevod.js", "js/detail.js", "js/person.js", "js/search.js", "js/settings.js", "js/firstrun.js", "js/multiview.js", "js/subfind.js", "js/osd.js", "js/voice.js",
     "js/saver.js", "js/updater.js", "js/crash.js", "js/touch.js", "js/app.js",
 ]

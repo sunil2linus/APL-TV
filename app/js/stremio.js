@@ -1822,6 +1822,12 @@
             fetchR = versions(keyUrl);
         }
         return fetchR.then(function (r) {
+            /* fork: no reading of this device's speed, or an old one: 2 s of the best link first (js/netspeed.js) */
+            var NS = TV.netSpeed, top = r && r.playable && r.playable[0];
+            if (!NS || !NS.stale() || !TV.ANDROID || !top || !isDebridUri(top.link)) return r;
+            TV.toast(T("Checking connection speed…"));
+            return resolveLink(top.link).then(function (real) { return NS.probe(real); }).then(function () { return r; }, function () { return r; });
+        }).then(function (r) {
             var list = r.playable;
             if (!list.length) {
                 var e1 = new Error(r.any && r.noServer ? T("Your Stremio addons only found torrents. Set a Stremio streaming server in this playlist's settings to play them.")
@@ -1834,6 +1840,16 @@
             var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
                              list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
             var ordered = same ? [same].concat(list.filter(function (x) { return x !== same; })) : list.slice();
+            /* fork: the best streams this connection keeps up with first, the heavier ones after, lightest first.
+               Only the order changes: a manual pick in Versions still wins and every link stays in the list. */
+            var budget = !same && TV.netSpeed ? TV.netSpeed.budgetGigs(u && u.type) : 0;
+            if (budget > 0) {
+                var fits = [], over = [];
+                ordered.forEach(function (x) { var g = gigs(textOf(x)); if (!g || g <= budget) fits.push(x); else over.push(x); });
+                over.sort(function (a, b) { return gigs(textOf(a)) - gigs(textOf(b)); });
+                if (over.length) TV.log("stremio: speed " + Math.round(TV.netSpeed.estimate()) + " Mbps, up to " + budget.toFixed(1) + " GB first, " + over.length + " heavier after");
+                ordered = fits.concat(over);
+            }
             if (!same && sessionMaxGigs > 0 && (sessionMaxKey === keyUrl || sessionMaxKey === url) && (Date.now() - sessionMaxAt) < 1200000) {
                 var comfy = [], heavy = [];
                 ordered.forEach(function (x) {
