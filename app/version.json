@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.10",
+ "version": "1.5.0.11",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Watched ticks: Mark as Watched / Unwatched and finished movies now update the tick and progress bar on every cover right away (Home rows, See All, title pages) instead of only after a row happened to be rebuilt.",
+ "notes": "Aura TV 1.5.0.11: the phone QR codes (setup keys, playlist, TMDB, subtitles, Edit on Your Phone) answer again; needs the new APK",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
