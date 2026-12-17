@@ -371,15 +371,25 @@
         var bgSoon = TV.debounce(function () {
             if (visible && zone >= 0) TV.bg("");
         }, 120);
-        function addRow(row) {
-            var items = row.items || [], kind = row.kind || "poster";
-            if (!items.length) return;
+        function rowItems(row) {
+            var items = row.items || [];
             // a poster row ends with a See All card: the whole list on a page of its own
-            if (kind === "poster") items = items.concat([{ seeAll: true, title: row.title, all: row.all || items, def: row.def || null, id: "seeall:" + row.title }]);
+            if ((row.kind || "poster") === "poster" && items.length) items = items.concat([{ seeAll: true, title: row.title, all: row.all || items, def: row.def || null, id: "seeall:" + row.title }]);
+            return items;
+        }
+        /* a kept card, for its title's new item (the See All card: its list and count) */
+        function reuseCard(c, it) {
+            c._vodItem = it;
+            if (it.seeAll) { it._countEl = c.querySelector(".card__seeall"); if (it._countEl) it._countEl.textContent = seeAllText(it); }
+        }
+        function addRow(row) {
+            var items = rowItems(row), kind = row.kind || "poster";
+            if (!items.length) return;
             var s = new TV.Strip({
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
                 make: function (it) {
-                    var c = it.seeAll ? seeAllCard(it) : row.make ? row.make(it) : TV.card.poster(it);
+                    var mk = (s && s._row) || row;
+                    var c = it.seeAll ? seeAllCard(it) : mk.make ? mk.make(it) : TV.card.poster(it);
                     if (c) c._vodItem = it;
                     if (c && it.seeAll) it._countEl = c.querySelector(".card__seeall");
                     return c;
@@ -394,7 +404,7 @@
                         showInfo(it.item || it);
                         if (TV.meta && TV.meta.enabled && TV.meta.enabled()) {
                             [1, 2].forEach(function (off) {
-                                var nx = items[i + off];
+                                var nx = s.items[i + off];
                                 nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
                                 if (nx && !(TV.meta.known && TV.meta.known(nx))) {
                                     setTimeout(function () {
@@ -407,6 +417,7 @@
                 }
             });
             s._title = row.title;
+            s._row = row;
             s.walkEnd = true;               // a finger's drag can bring every title to the focus (js/ui.js setScrollPx)
             if (kind === "poster") s._seeAll = items[items.length - 1];
             strips.push(s);
@@ -530,6 +541,16 @@
                 if (!(row.items || []).length) return;
                 var k = rowKey(row), sig = itemsSig(row.items), was = oldCache[k];
                 var s = was && was.sig === sig ? was.strip : null;
+                // a poster row with titles added or moved: the same row, its covers kept by title (only new ones made)
+                if (!s && was && (row.kind || "poster") === "poster" && was.strip.setItems && (row.items || []).length) {
+                    s = was.strip; s._row = row;
+                    s.setItems(rowItems(row), reuseCard);
+                    s._seeAll = s.items[s.items.length - 1];
+                    delete oldCache[k];
+                    strips.push(s);
+                    rowCache[k] = { sig: sig, strip: s };
+                    return;
+                }
                 if (s) {
                     delete oldCache[k];
                     // the See All card: the whole list behind it and its count, kept up to date in place
@@ -566,7 +587,16 @@
                 if (mine !== token) return;
                 lastRows = d.rows || [];
                 var sig = rowSig(d.rows);
-                if (sig === lastSig && strips.length) return;
+                if (sig === lastSig && strips.length) {
+                    // the first covers are the same, but a row's whole list (See All) may have grown: its list and count
+                    lastRows.forEach(function (row) {
+                        var c = rowCache[rowKey(row)], sa = c && c.strip._seeAll;
+                        if (!sa || !row.all || sa.all === row.all) return;
+                        sa.all = row.all; sa.def = row.def || null;
+                        if (sa._countEl) sa._countEl.textContent = seeAllText(sa);
+                    });
+                    return;
+                }
                 lastSig = sig;
                 var z = zone, keep = where(), prevCount = Object.keys(keep).length;
                 draw(d);
@@ -726,15 +756,45 @@
             }
             return 7;
         }
+        /* The grid's list again (a filter, the order, titles found since): each title still there keeps its cover card
+           (and its picture), new ones are made, the ones gone leave. 1.5.0.4 emptied the grid: every cover went back to
+           blue and came again. */
         function refill(g, keepId) {
-            g.items = filtered(g);
-            g.cards = []; g.inner.innerHTML = ""; g.step = 0;
-            var j = 0, cols = gridCols(g);
-            if (keepId) g.items.forEach(function (x, k) { if (x.id === keepId) j = k; });
-            addCards(g, Math.max(GRID_BATCH, (Math.floor(j / cols) + 4) * cols));
+            var next = filtered(g), cols = gridCols(g), j = 0, old = {};
+            if (keepId) next.forEach(function (x, k) { if (x.id === keepId) j = k; });
+            g.cards.forEach(function (c, i) { var x = g.items[i]; if (x && !old[x.id]) old[x.id] = c; });
+            if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+            var cap = Math.min(next.length, Math.max(GRID_BATCH, g.cards.length, (Math.floor(j / cols) + 4) * cols)), cards = [];
+            for (var k = 0; k < cap; k++) {
+                var c = old[next[k].id];
+                if (c) delete old[next[k].id]; else c = TV.card.poster(next[k]);
+                c._wgridIdx = k; c.classList.remove("is-focused");
+                cards.push(c);
+            }
+            var at = g.inner.firstChild;
+            cards.forEach(function (c) { if (c === at) at = at.nextSibling; else g.inner.insertBefore(c, at); });
+            while (at) { var nx = at.nextSibling; g.inner.removeChild(at); at = nx; }
+            g.items = next; g.cards = cards;
+            addCards(g, cap);
             g.i = 0;
-            if (g.cards.length) focusGrid(j); else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
+            if (g.cards.length) { if (g.infoOf && g.infoOf.id === (next[j] || {}).id) g.infoOf = next[j]; focusGrid(j); }
+            else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
+        function sameIds(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i].id !== b[i].id) return false; return true; }
+        /* Titles found while the grid is browsed: put in once the grid is at rest (not under a moving finger, between
+           key presses, or under an open title page), and only if what the grid shows changes */
+        function applyUpdate(g) {
+            if (grid !== g || !g.pending) return;
+            if (TV.touchMoving || TV.topNav() !== gridScreen) { clearTimeout(g.pendT); g.pendT = setTimeout(function () { applyUpdate(g); }, 700); return; }
+            if (Date.now() - TV.keyAt < 400) { TV.calm(function () { applyUpdate(g); }, 400); return; }
+            g.pending = false;
+            var cur = g.items[g.i], plain = !g.f.kind && !g.f.year && !g.f.k4 && !g.f.top;
+            if (plain) { g.items = g.src.slice(); addCards(g); focusGrid(g.i); return; }
+            if (sameIds(filtered(g), g.items)) { addCards(g); return; }      // only the count line
+            refill(g, cur && cur.id);
+        }
+        TV.onSettle = TV.onSettle || [];
+        TV.onSettle.push(function () { if (grid && grid.pending) applyUpdate(grid); });
         function openGrid(row) {
             var savedTop = !!TV.pref(TV.profileKey("seeAllSort_" + row.title));
             var g = grid = { row: row, src: row.all.slice(), items: [], cards: [], i: 0, step: 0, done: !row.def || !cfg.more, f: { top: savedTop }, inPills: false, p: 0 };
@@ -906,9 +966,8 @@
                 (list || []).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.src.push(x); } });
                 if (g.src.length === n0) return;
                 if (g.row) g.row.all = g.src.slice();
-                var cur = g.items[g.i], plain = !g.f.kind && !g.f.year && !g.f.k4 && !g.f.top;
-                if (plain) { g.items = g.src.slice(); addCards(g); focusGrid(g.i); }
-                else refill(g, cur && cur.id);
+                g.pending = true;
+                applyUpdate(g);
             });
         }
         var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);

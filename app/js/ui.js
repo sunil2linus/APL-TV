@@ -392,6 +392,32 @@
         return Math.round(Math.max(0, x) / w) * w;
     };
     Strip.prototype.current = function () { return this.items[this.index]; };
+    /* A new list for the row, its cards kept by title: a title still there keeps its card (and its picture), the new
+       ones are made, the ones gone leave; the focus stays on its title. 1.5.0.4 made the whole row again when one title
+       was added (the covers went blank and came back). reuse(card, item) updates a kept card for its new item. */
+    Strip.prototype.setItems = function (items, reuse) {
+        var idOf = function (x) { return (x && (x.id || (x.item && x.item.id))) || ""; };
+        var self = this, cur = this.items[this.index], curId = idOf(cur), old = {};
+        this.cards.forEach(function (c, i) { var k = idOf(self.items[i]); if (k && !old[k]) old[k] = c; });
+        var n = Math.min(items.length, Math.max(this.cards.length, 9)), cards = [];
+        for (var i = 0; i < n; i++) {
+            var k = idOf(items[i]), c = k && old[k];
+            if (c) { delete old[k]; if (reuse) reuse(c, items[i]); }
+            else { c = this.make(items[i], i); c._loaded = false; }
+            c._idx = i;
+            cards.push(c);
+        }
+        var at = this.strip.firstChild;
+        cards.forEach(function (c) { if (c === at) at = at.nextSibling; else self.strip.insertBefore(c, at); });
+        while (at) { var nx = at.nextSibling; this.strip.removeChild(at); at = nx; }
+        this.items = items; this.cards = cards;
+        var ni = -1;
+        if (curId) for (var j = 0; j < items.length; j++) if (idOf(items[j]) === curId) { ni = j; break; }
+        if (ni < 0) ni = Math.min(this.index, items.length - 1);
+        for (var q = 0; q < cards.length; q++) if (q !== ni) cards[q].classList.remove("is-focused");
+        if (ni >= 0) { if (ni >= this.cards.length) this.grow(ni + 3); this.focus(ni, true); }
+        else this.lazy();
+    };
     TV.Strip = Strip;
 
     /* ---------- Grid (covers, 7 columns) ---------- */
@@ -439,6 +465,16 @@
             this.ch = this.baseCh;
             this.viewH = this.baseViewH;
         }
+    };
+    /* Back on the grid (a title page closed): laid out again only if its size changed; otherwise its cards stay as they
+       are (1.5.0.4 made all of them again, and every cover went blank for a moment) */
+    Grid.prototype.refit = function () {
+        var o = [this.cols, this.cw, this.ch, this.viewH];
+        this.syncMetrics();
+        if (this.inner.firstChild && o[0] === this.cols && o[1] === this.cw && o[2] === this.ch && o[3] === this.viewH) { this.draw(); return false; }
+        this.cols = o[0]; this.cw = o[1]; this.ch = o[2]; this.viewH = o[3];
+        this.relayout();
+        return true;
     };
     Grid.prototype.relayout = function () {
         var oldCols = this.cols || 1, oldCh = this.ch || 440, oldScroll = this.scroll || 0;

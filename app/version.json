@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.6",
+ "version": "1.5.0.7",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "The title page no longer flashes: it is made once and only what changes is updated as details, versions and rows arrive; a title always starts on Play; episode names and pictures fill in without the row being rebuilt; a logo that fails to load shows the title's name",
+ "notes": "Covers no longer blank out and come back: See All keeps its covers when titles arrive or a filter changes, Home rows keep theirs when a title is added, Movies and Series keep their grid when you come back from a title, and search keeps the covers of titles still found as you type; See All counts stay up to date",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

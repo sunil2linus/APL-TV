@@ -55,38 +55,56 @@
     var runSoon = TV.debounce(run, 280), asked = 0, ranFor = null;
     function run() {
         ranFor = query;
-        resIn.innerHTML = ""; strips = [];
+        /* The rows of the last search are kept: a title still found keeps its card (and its picture), so typing one more
+           letter no longer makes every card again (1.5.0.4 replaced them all at each letter) */
+        var was = {};
+        strips.forEach(function (x) { was[x.what] = x; });
+        strips = [];
         var my = ++asked;
         if (query.trim().length < 2) {
+            resIn.innerHTML = "";
             if (!query) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("Type at least two letters.")) + "</div></div>";
             return;
         }
         var r = D.search(query, 40);
         function add(title, items, kind, what) {
             if (!items.length) return null;
-            var s = new TV.Strip({ title: title, items: items.slice(), kind: kind, height: kind === "channel" ? 290 : 440,
+            var s = was[what];
+            if (s && s.setItems) { delete was[what]; s.setItems(items.slice()); s.index = Math.min(s.index, items.length - 1); }
+            else s = new TV.Strip({ title: title, items: items.slice(), kind: kind, height: kind === "channel" ? 290 : 440,
                 make: function (it) { return kind === "channel" ? TV.card.channel(it) : TV.card.poster(it); } });
             s.kindOf = kind; s.what = what;
-            strips.push(s); resIn.appendChild(s.root);
+            strips.push(s);
             return s;
         }
         // Asked by voice for movies (or series, or channels): that row comes first
         var rows = [[T("Channels"), r.live, "channel", "live"], [T("Movies"), r.movies, "poster", "movies"], [T("Series"), r.series, "poster", "series"]];
         if (first) rows = rows.filter(function (x) { return x[3] === first; }).concat(rows.filter(function (x) { return x[3] !== first; }));
         rows.forEach(function (x) { add(x[0], x[1], x[2], x[3]); });
-        if (!strips.length) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("No results for “{q}”", { q: query })) + "</div></div>";
+        var at = resIn.firstChild;
+        strips.forEach(function (x) { if (x.root === at) at = at.nextSibling; else resIn.insertBefore(x.root, at); });
+        while (at) { var nx = at.nextSibling; resIn.removeChild(at); at = nx; }
+        // nothing here yet but the addons are still asked: "No results" only once they have answered
+        if (!strips.length) noResults(remoteOn() ? T("Loading…") : "");
         TV.epg.ensure(r.live.slice(0, 12));
         remote(my);
     }
     /* With a Stremio account: the titles TMDB finds in your language that your playlists miss and your addons play
        join the Movies and Series rows (one row each, not a row of their own), as the addons are asked */
     var lastRemote = null;
+    function remoteOn() { return !!(TV.stremio && TV.stremio.account() && TV.meta.enabled()); }
+    function noResults(wait) {
+        resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(wait || T("No results for “{q}”", { q: query })) + "</div></div>";
+    }
     function remote(my) {
         lastRemote = null;
-        if (!TV.stremio || !TV.stremio.account() || !TV.meta.enabled()) return;
+        if (!remoteOn()) return;
         var q = query;
+        var done = function () { if (my === asked && !strips.length) noResults(""); };
         TV.meta.searchTitles(q).then(function (list) {
             if (my !== asked) return;
+            if (!list.length) { done(); return; }
+            setTimeout(done, 8000);
             lastRemote = { my: my, list: list };
             // these first in the addons' queue: they are on the screen
             var soon = TV.debounce(mergeRemote, 250);
@@ -96,7 +114,7 @@
                 TV.stremio.wantHas(tp, x.id, function (v) { if (v) soon(); }, true);
             });
             mergeRemote();
-        });
+        }, done);
     }
     function mergeRemote() {
         var lr = lastRemote;
