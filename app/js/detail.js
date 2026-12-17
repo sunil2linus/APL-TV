@@ -66,7 +66,7 @@
         if (opts.push && item && isOpen) history.push(item);
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
         else if (!opts.push && !opts.back) history = [];
-        item = it; meta = null; certInfo = null; keptTitle = null; keptStrips = {}; titleShown = false; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
+        item = it; meta = null; btnFocus = null; btnIds = []; paintedZone = null; certInfo = null; keptTitle = null; keptStrips = {}; titleShown = false; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
         var my = ++token, wantResume = !!(opts.resume && it.kind === "series");
         isOpen = true;
         root.classList.add("is-open");
@@ -75,18 +75,21 @@
         setBg(it.backdrop || "");
         var oldC = bgEl.querySelector("canvas"); if (oldC) bgEl.removeChild(oldC);
         if (!it.backdrop && it.poster) posterBg(it.poster, my);
-        draw();
-        TV.pushNav(screen);
-        var t0 = Date.now();
-        // Stremio: start scraping immediately on frame 0 if meta or cached TMDB->IMDb mapping is already known
+        // what is already known goes into the first frame (its buttons included), so fewer arrive later
         var cachedMeta = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
         if (cachedMeta) {
             meta = cachedMeta;
             if (it.kind === "series") tmdbTv = cachedMeta.tmdbId;
+        }
+        // Stremio: start scraping immediately on frame 0 if meta or cached TMDB->IMDb mapping is already known
+        stremioFor(it, cachedMeta, my);
+        draw();
+        TV.pushNav(screen);
+        var t0 = Date.now();
+        if (cachedMeta) {
             if (cachedMeta.backdrop && !it.backdrop) laterBg(cachedMeta.backdrop);
             loadExtras(my);
         }
-        stremioFor(it, cachedMeta, my);
         if (!cachedMeta && (it.tmdb || (it._ref && it._ref.id)) && TV.stremio && TV.stremio.imdbOf && TV.stremio.account && TV.stremio.account()) {
             var earlyTid = (it._ref && it._ref.id) || it.tmdb;
             TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", earlyTid).then(function (imdb) {
@@ -233,6 +236,7 @@
        The page is drawn again as its parts arrive (TMDB, the age rating, the saga, More Like This…), up to six times
        in its first second. What did not change is kept, not made again: the title (or its logo, which used to show as
        plain text first and then swap) and each row of covers whose titles are the same, so nothing on screen blinks. */
+    var btnIds = [], btnFocus = null, paintedZone = null;
     var keptTitle = null, keptStrips = {}, titleShown = false, logoOk = TV.logoSeen || (TV.logoSeen = {});
     function titleNode(it, m) {
         var text = (!it.virtual && it.name) ? it.name : (m.title || it.title || it.name), logo = m.logo || "";
@@ -271,7 +275,8 @@
     }
     function draw() {
         var it = item, m = meta || {};
-        var keepZone = zone, keepBtn = btnNav ? btnNav.index : 0, keep = {};
+        var keepZone = zone, keep = {};
+        if (btnNav && btnIds.length) btnFocus = btnIds[btnNav.index] || btnFocus;
         if (epStrip) keep.eps = epStrip.index;
         if (castStrip) keep.cast = castStrip.index;
         extras.forEach(function (x) { keep[x.id] = x.strip.index; });
@@ -306,22 +311,22 @@
             if (er && er.dur) mainEl.appendChild(el("div", "detail__progress", "<div class='bar'><i style='width:" + Math.round(100 * er.pos / er.dur) + "%'></i></div><span>" +
                 esc(T("S{s} E{e}", { s: start.ep.season, e: start.ep.episode }) + " · " + T("{n} min left", { n: Math.max(1, Math.round((er.dur - er.pos) / 60)) })) + "</span>"));
         }
-        var btnsEl = el("div", "detail__btns"), btns = [], acts = [];
-        function add(cls, html, act) { var b = el("div", "btn" + (cls ? " " + cls : ""), html); btnsEl.appendChild(b); btns.push(b); acts.push(act); }
+        var btnsEl = el("div", "detail__btns"), btns = [], acts = [], ids = [];
+        function add(id, cls, html, act) { var b = el("div", "btn" + (cls ? " " + cls : ""), html); b._act = id; btnsEl.appendChild(b); btns.push(b); acts.push(act); ids.push(id); }
         if (it.kind === "movie") {
             if (r && r.pos >= 10 && !r.done) {
-                add("btn--primary", TV.icon("play", 28) + esc(T("Resume")), function () { play(it, r.pos); });
-                add("", TV.icon("restart", 28) + esc(T("Start Over")), function () { play(it, 0); });
-            } else add("btn--primary", TV.icon("play", 28) + esc(T("Play")), function () { play(it, 0); });
+                add("resume", "btn--primary", TV.icon("play", 28) + esc(T("Resume")), function () { play(it, r.pos); });
+                add("restart", "", TV.icon("restart", 28) + esc(T("Start Over")), function () { play(it, 0); });
+            } else add("play", "btn--primary", TV.icon("play", 28) + esc(T("Play")), function () { play(it, 0); });
         } else {
             var first = start ? start.ep : firstEp();
             if (first) {
                 var resuming = start && !start.next && start.pos >= 10;
                 var label = resuming ? T("Resume S{s} E{e}", { s: first.season, e: first.episode }) : T("Play S{s} E{e}", { s: first.season, e: first.episode });
-                add("btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
+                add("play", "btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
                 // fork: show a visible Versions button on Series detail pages (same as Movies) for the current/next episode
                 var epSUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(first) : "";
-                if (epSUrl) add("", TV.icon("quality", 28) + esc(T("Versions")), function () {
+                if (epSUrl) add("versions", "", TV.icon("quality", 28) + esc(T("Versions")), function () {
                     TV.toast(T("Loading…"));
                     TV.stremio.versions(epSUrl).then(function (r) { epVersions(first, epSUrl, r.playable, r.others || []); }, function (e) { TV.toast(e.message); });
                 });
@@ -331,18 +336,18 @@
         // fork: a Stremio movie always shows Versions (while its addons answer, and with a single stream), so a stream can be chosen
         var stWait = it.kind === "movie" && !!it._sUrl && !it._streams;
         if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl)) {
-            add("", TV.icon("quality", 28) + esc(stWait ? T("Versions") : T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () {
+            add("versions", "", TV.icon("quality", 28) + esc(stWait ? T("Versions") : T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () {
                 if (stWait) { TV.toast(T("Loading…")); return; }
                 if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
                 versionsMenu(it, plVers, stVers, stOthers);
             });
         }
         // its trailer, from TMDB, played inside the app (#39)
-        if (m.trailer && TV.video) add("", TV.icon("film", 28) + esc(T("Trailer")), function () {
+        if (m.trailer && TV.video) add("trailer", "", TV.icon("film", 28) + esc(T("Trailer")), function () {
             TV.video.play({ id: m.trailer, title: m.title || it.title || it.name, channel: T("Trailer"), hint: T("OK pause · ◀ ▶ 10 s · Back to the title") });
         });
         var inl = D.inMyList(it.id);
-        add("", TV.icon(inl ? "check" : "plus", 28) + esc(T("My List")), function () {
+        add("mylist", "", TV.icon(inl ? "check" : "plus", 28) + esc(T("My List")), function () {
             var on = D.toggleMyList(it.id);
             TV.toast(on ? T("Added to My List") : T("Removed from My List"));
             draw();
@@ -353,8 +358,18 @@
         if (m.cast && m.cast.length) people.push("<b>" + esc(T("Cast")) + "</b>  " + esc(m.cast.slice(0, 6).map(function (c) { return typeof c === "string" ? c : c.name; }).join(", ")));
         if (people.length) mainEl.appendChild(el("div", "detail__people", people.join("<br>")));
         inner.appendChild(mainEl);
+        /* The button in focus is kept by what it does, not by its place: Versions or Trailer arriving before it used to
+           move the focus onto another button (My List became Versions under the remote). A button that went: the one
+           before it in the old row that is still there, else the first. */
+        var at = btnFocus ? ids.indexOf(btnFocus) : 0;
+        if (at < 0) {
+            at = 0;
+            for (var bi = btnIds.indexOf(btnFocus) - 1; bi >= 0; bi--) { var kk = ids.indexOf(btnIds[bi]); if (kk >= 0) { at = kk; break; } }
+        }
+        btnIds = ids;
+        btnFocus = ids[at] || null;
         btnNav = new TV.Nav({ onSelect: function (i) { acts[i](); } });
-        btnNav.setTiles(btns, Math.min(keepBtn, btns.length - 1));
+        btnNav.setTiles(btns, at);
 
         // ---- below: seasons and episodes, the saga, More Like This, the cast ----
         sectionEl = el("div", "detail__section");
@@ -486,6 +501,11 @@
         // the row in use comes up under the top of the screen; the first screen when on the buttons
         var target = zone === "seasons" || zone === "eps" ? seasonRow : zone === "cast" ? castEl : (extraOf(zone) ? extraOf(zone).strip.root : null);
         var y = target ? topIn(target) - 110 : 0;
+        /* On a phone the finger owns the page's scroll: a redraw (a late stream count, a new row) leaves it where the
+           finger put it; only a change of zone (the remote, a tap on a row) moves it */
+        var touchUi = document.body && document.body.classList.contains("is-touch");
+        if (TV.touchMoving || (touchUi && zone === paintedZone)) return;
+        paintedZone = zone;
         inner.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
     }
 
@@ -619,7 +639,8 @@
             it._streams = (r && r.playable) || [];
             it._others = (r && r.others) || [];
             if (it._onStreamsPart) it._onStreamsPart(it._streams);
-            if (my === token) drawSoon();
+            // the page showing this title now, even if it was closed and opened again since this request started
+            if (isOpen && item === it) drawSoon();
         }
         it._sPromise = TV.stremio.versions(url, got).then(function (r) {
             it._sPending = false;
@@ -630,9 +651,9 @@
             it._streams = []; it._others = [];
             if (e.temporary) {
                 it._sUrl = url; it._sPromise = null; it._streams = null;
-                if (my === token) TV.toast(e.message);
+                if (isOpen && item === it) TV.toast(e.message);
             }
-            if (my === token) drawSoon();
+            if (isOpen && item === it) drawSoon();
         });
     }
     function isStremioSrc(it) { var s = D.sourceOf(it); return !!s && s.type === "stremio"; }

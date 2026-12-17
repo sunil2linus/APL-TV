@@ -1,0 +1,12 @@
+const L=require('./lib');(async()=>{let fails=0;
+const {page,ctx}=await L.open('port');
+await page.evaluate(()=>{TV.osd.vod({title:'T',url:'https://test.invalid/m.mkv',id:'x',item:{id:'x',kind:'movie'}});});
+await page.waitForTimeout(800);
+await page.evaluate(()=>{qa.time=2700000;__aplEvent('time',2700000);});
+await page.setViewportSize({width:1733,height:780});await page.waitForTimeout(400);
+await page.evaluate(()=>{document.getElementById('osd').classList.add('is-shown');});
+await page.evaluate(()=>{__aplEvent('time',2700000)});await page.waitForTimeout(1500);console.log(await page.evaluate(()=>[TV.player.duration(),TV.player.position(),TV.player.state()]));
+const r=await page.evaluate(()=>{const u=document.querySelector('.osd__seek .bar u');if(!u)return null;const b=u.parentNode.getBoundingClientRect(),d=u.getBoundingClientRect();return {bar:Math.round(b.width),dotX:Math.round(d.left+d.width/2-b.left)}});
+console.log(JSON.stringify(r));
+const ok=r&&Math.abs(r.dotX-r.bar/2)<30;console.log(ok?'OK':'FAIL');
+await page.screenshot({path:'/tmp/seek.png'});await L.close();process.exit(ok?0:1)})();

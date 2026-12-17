@@ -1029,6 +1029,7 @@
         var wgPill = closest(target, ".wgrid__pills > div");
         if (wgPill && scope.contains(wgPill)) {
             var pBox = wgPill.parentNode;
+            if (pBox && pBox._pillTap) { pBox._pillTap(typeof wgPill._pillIdx === "number" ? wgPill._pillIdx : indexOf(pBox.querySelectorAll("div"), wgPill)); return; }
             if (pBox) {
                 var pills = pBox.querySelectorAll("div");
                 var pIdx = indexOf(pills, wgPill);
@@ -1280,7 +1281,18 @@
             ensureMobileChrome();
             syncMobileNav();
         }
+        // The layout's size changed (a rotation, split screen): a glide in progress stops, and each screen that keeps
+        // measured sizes (See All's line step, the seek bar's width…) measures again once the new layout is drawn
+        var lk = w + "x" + h + (isPort ? "p" : "");
+        if (layoutKey && lk !== layoutKey) {
+            stopInertia(); setMoving(false);
+            var fire = function () { for (var i = 0; i < TV.onLayout.length; i++) { try { TV.onLayout[i](isPort); } catch (e) {} } };
+            if (global.requestAnimationFrame) global.requestAnimationFrame(function () { global.requestAnimationFrame(fire); }); else setTimeout(fire, 32);
+        }
+        layoutKey = lk;
     }
+    var layoutKey = "";
+    TV.onLayout = TV.onLayout || [];
 
     // Left-edge swipe right: opens portrait side drawer when browsing, or Live TV channel picker in fullscreen
     var edgeStartX = -1, edgeStartY = -1;

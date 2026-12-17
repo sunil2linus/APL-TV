@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.4",
+ "version": "1.5.0.5",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Phones: smooth scrolling - a slow swipe moves one row (or See All line) and settles into place, a fling glides and lands exactly on a row; the plot fades in once scrolling stops; See All's next line starts at its first cover",
+ "notes": "Fixes from the 1.5.0.4 UI audit: See All filter taps on phones never open a title; the title page keeps the focused button when Versions or Trailer arrive; See All keeps the focused cover through a rotation; the seek dot follows a rotation; See All filters no longer cover the plot; reopening a title shows its Versions count; late results no longer scroll a phone's title page back to the top",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

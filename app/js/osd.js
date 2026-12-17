@@ -1769,8 +1769,9 @@
         put("left", "-" + TV.duration(Math.max(0, dur - pos)), function (t) { vb.left.textContent = t; });
         put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
         put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
-        if (!vb.w) vb.w = vb.dot.parentNode.offsetWidth || 1700;
-        var x = Math.round(vb.w * pct / 100);
+        // the bar's width, measured once it is laid out (0 while hidden is not kept) and again after a rotation or resize
+        if (!vb.w) vb.w = vb.dot.parentNode.offsetWidth || 0;
+        var x = Math.round((vb.w || 1700) * pct / 100);
         put("dot", x, function (px) { vb.dot.style.transform = "translate3d(" + px + "px,0,0)"; });
         put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
         if (scrub) {
@@ -1787,6 +1788,8 @@
         });
     }
     function drawBar() { if (mode === "live") drawLive(); else drawVod(); }
+    TV.onLayout = TV.onLayout || [];
+    TV.onLayout.push(function () { if (vb) { vb.w = 0; vb.last.dot = null; if (open && mode === "vod") drawVod(); } });
 
     /* ---------- moving in the video: a cursor on the timeline, one jump when you stop ----------
        The picture keeps playing while you choose. Measured on the M8: pausing first made Samsung's player
