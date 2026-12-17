@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.22",
+ "version": "1.5.0.23",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.22: covers download a few at a time, the one in focus first, and stop for cards already passed",
+ "notes": "Aura TV 1.5.0.23: See All builds 12 lines of covers to start and adds the next ones ahead of you as you scroll",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

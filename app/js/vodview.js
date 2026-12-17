@@ -780,7 +780,14 @@
             if (f.top) out = out.map(function (x, i) { return { x: x, v: +(x.wVote || x.rating || 0), i: i }; }).sort(function (a, b) { return b.v - a.v || a.i - b.i; }).map(function (o) { return o.x; });
             return out;
         }
-        var GRID_BATCH = 42;
+        /* See All builds its covers by lines, ahead of the focus: 12 lines to start, and when the focus reaches the
+           7th line from the last one built, the lines up to 11 past it (with 4 lines on screen: at line 5 of 12,
+           lines 13 to 16 come). Pictures only load around the focus (artWindow, the picture gate). */
+        var GRID_START = 12, GRID_AHEAD = 11, GRID_NEAR = 7;
+        function gridAhead(g, line) {
+            var cols = gridCols(g), built = Math.ceil(g.cards.length / cols);
+            if (g.cards.length < g.items.length && line + 1 >= built - GRID_NEAR) addCards(g, (line + 1 + GRID_AHEAD) * cols);
+        }
         function gridCols(g) {
             if (document.body && document.body.classList.contains("is-portrait")) return 3;
             if (g && g.cards && g.cards.length > 1) {
@@ -799,7 +806,7 @@
             if (keepId) next.forEach(function (x, k) { if (x.id === keepId) j = k; });
             g.cards.forEach(function (c, i) { var x = g.items[i]; if (x && !old[x.id]) old[x.id] = c; });
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
-            var cap = Math.min(next.length, Math.max(GRID_BATCH, g.cards.length, (Math.floor(j / cols) + 4) * cols)), cards = [];
+            var cap = Math.min(next.length, Math.max(GRID_START * cols, g.cards.length, (Math.floor(j / cols) + 1 + GRID_AHEAD) * cols)), cards = [];
             for (var k = 0; k < cap; k++) {
                 var c = old[next[k].id];
                 if (c) delete old[next[k].id]; else c = TV.card.poster(next[k]);
@@ -916,8 +923,7 @@
                 if (grid !== g) return;
                 var cols = gridCols(g), step = g.step || 440;
                 var line = Math.max(0, Math.floor(y / step));
-                var want = (line + 6) * cols;
-                if (want > g.cards.length && g.cards.length < g.items.length) addCards(g, want + GRID_BATCH);
+                gridAhead(g, line);
                 artWindow(g, line, line + 5);
                 if (!g.done && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
                 if (isMobile()) {
@@ -1002,7 +1008,7 @@
             if (it) gridInfo(g, it);
         }
         function addCards(g, limit) {
-            var cap = Math.min(g.items.length, limit || Math.max(g.cards.length, GRID_BATCH));
+            var cap = Math.min(g.items.length, limit || Math.max(g.cards.length, GRID_START * gridCols(g)));
             if (cap > g.cards.length) {
                 var frag = document.createDocumentFragment();
                 for (var k = g.cards.length; k < cap; k++) {
@@ -1020,9 +1026,7 @@
             if (!g || !g.items.length) return;
             var cols = gridCols(g);
             i = TV.clamp(i, 0, g.items.length - 1);
-            if (i >= g.cards.length - cols * 2 && g.cards.length < g.items.length) {
-                addCards(g, Math.max(i + cols * 3, g.cards.length + GRID_BATCH));
-            }
+            gridAhead(g, Math.floor(i / cols));
             if (!g.cards.length) return;
             i = TV.clamp(i, 0, g.cards.length - 1);
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
