@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.20",
+ "version": "1.5.0.21",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.20: with the new app package, phones open the download page and the setup sign-up pages in the browser",
+ "notes": "Aura TV 1.5.0.21: a changed cover loads behind the old one, which stays if the new one fails, and corrected titles show the same on the card and in the header",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

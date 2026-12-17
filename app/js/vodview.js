@@ -178,19 +178,27 @@
         }
         /* While a finger moves the page or a row (js/touch.js TV.touchMoving), the plot waits: it is drawn once
            everything has come to rest, and fades in (css/tv2.css sec 20) */
-        var infoWait = null;
+        var infoWait = null, infoSig = "";
+        /* the header is drawn again when its title's item changes, or the same item was corrected in place (compared
+           with what was drawn, not the object: 1.5.0.18 audit M1) */
         function showInfo(it) {
-            if (!info || !it || it === infoOf) { infoWait = null; return; }
+            if (!info || !it || (it === infoOf && infoSig === gridSig(it))) { infoWait = null; return; }
             if (TV.touchMoving && isMobile()) { infoWait = it; return; }
             infoWait = null;
-            infoOf = it;
+            infoOf = it; infoSig = gridSig(it);
             fillInfo(info, it, function () { return infoOf === it; });
+        }
+        /* See All's header: the same rule. g.infoSig is what it shows. */
+        function gridInfo(g, it, force) {
+            if (!it || (!force && g.infoOf === it && g.infoSig === gridSig(it))) return;
+            g.infoOf = it; g.infoSig = gridSig(it);
+            fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; });
         }
         TV.onSettle = TV.onSettle || [];
         TV.onSettle.push(function () {
             if (infoWait && visible) showInfo(infoWait);
             var g = grid;
-            if (g && g.infoWait) { var w = g.infoWait; g.infoWait = null; if (g.infoOf !== w) { g.infoOf = w; fillInfo(g.info, w, function () { return grid === g && g.infoOf === w; }); } }
+            if (g && g.infoWait) { var w = g.infoWait; g.infoWait = null; gridInfo(g, w); }
         });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
         function stopPlotScroll(box) {
@@ -808,7 +816,9 @@
             if (g.held) g.held = g.held.filter(function (h) { return h._loaded; });
             addCards(g, cap);
             g.i = 0;
-            if (g.cards.length) { if (g.infoOf && g.infoOf.id === (next[j] || {}).id) g.infoOf = next[j]; focusGrid(j); }
+            /* the same title, drawn as it is now: the header keeps it (no redraw). Corrected: drawn again, its new
+               identity taken only once its contents are (1.5.0.18 audit M1: the header read the old name) */
+            if (g.cards.length) { if (g.infoOf && next[j] && g.infoOf.id === next[j].id && g.infoSig === gridSig(next[j])) g.infoOf = next[j]; focusGrid(j); }
             else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
         function sameIds(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i].id !== b[i].id) return false; return true; }
@@ -832,7 +842,9 @@
             var made = false;
             for (var k = 0; k < g.cards.length; k++) {
                 var c = g.cards[k], it = g.items[k];
-                if (!c || !it || c._item === it || !c._item || c._item.id !== it.id) continue;
+                if (!c || !it || !c._item || c._item.id !== it.id) continue;
+                // the same object, corrected in place, counts too (1.5.0.18 audit M1): compared with what the card shows
+                if (c._item === it && !TV.card.differs(c, it)) continue;
                 if (TV.card.rebind(c, it) === false) {
                     var n = TV.card.poster(it);
                     n._wgridIdx = k; n._loaded = false;
@@ -843,7 +855,7 @@
                     if (g.held) g.held = g.held.filter(function (h) { return h !== c; });
                     made = true;
                 } else c._item = it;
-                if (k === g.i && !g.inPills) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
+                if (k === g.i && !g.inPills) gridInfo(g, it);
             }
             if (made) { var cols = gridCols(g), line = Math.floor(g.i / cols); artWindow(g, line, line + 4); }
         }
@@ -865,6 +877,7 @@
             var savedTop = !!TV.pref(TV.profileKey("seeAllSort_" + row.title));
             var g = grid = { row: row, src: row.all.slice(), items: [], cards: [], i: 0, step: 0, done: !row.def || !cfg.more, f: { top: savedTop }, inPills: false, p: 0 };
             g.pills = pillsOf(g);
+            g.sigs = {}; g.src.forEach(function (x) { if (x && x.id) g.sigs[x.id] = gridSig(x); });
             g.el = el("div", "wgrid");
             g.el.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:1080px;z-index:20;background:#06070b;";
             g.el.appendChild(el("div", "", "<div class='wgrid__head' style='position:absolute;left:96px;top:40px;font-size:30px;font-weight:700;color:rgba(255,255,255,0.7)'>" + esc(row.title) +
@@ -986,7 +999,7 @@
             g.cards[i].classList.add("is-focused");
             var it = g.items[i];
             if (TV.touchMoving) { g.infoWait = it; return; }      // drawn once the grid has come to rest
-            if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
+            if (it) gridInfo(g, it);
         }
         function addCards(g, limit) {
             var cap = Math.min(g.items.length, limit || Math.max(g.cards.length, GRID_BATCH));
@@ -1023,7 +1036,7 @@
                Rated insert the first swipe was spent (1.5.0.12 audit R2). Not under a moving finger: it owns the line. */
             if (!TV.touchMoving) { g.tline = line; g.col = i % cols; }
             var it = g.items[i];
-            if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
+            if (it) gridInfo(g, it);
             artWindow(g, line, line + 4);
             // near the end: the next page of the row's lists
             if (!g.done && g.cards.length >= g.items.length && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
@@ -1047,11 +1060,13 @@
                 g.src.forEach(function (x, i) { have[x.id] = i + 1; });
                 (list || []).forEach(function (x) {
                     var at = have[x.id];
-                    if (!at) { have[x.id] = g.src.length + 1; g.src.push(x); return; }
+                    if (!at) { have[x.id] = g.src.length + 1; g.src.push(x); g.sigs[x.id] = gridSig(x); return; }
                     // a title already here, corrected (its name, year, rating or picture): the new item takes its place
                     // (1.5.0.15 audit F5: See All kept the old name, and the old rating in Top Rated)
-                    var o = g.src[at - 1];
-                    if (o !== x && gridSig(o) !== gridSig(x)) { g.src[at - 1] = x; fixed++; }
+                    // compared with the title as the grid last took it (g.sigs), not the object: a feed that corrects
+                    // the same object in place looked unchanged (1.5.0.18 audit M1)
+                    var o = g.src[at - 1], sig = gridSig(x);
+                    if ((g.sigs[x.id] || gridSig(o)) !== sig) { g.src[at - 1] = x; g.sigs[x.id] = sig; fixed++; }
                 });
                 if (g.src.length === n0 && !fixed) return;
                 if (g.row) g.row.all = g.src.slice();

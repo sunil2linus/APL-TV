@@ -732,12 +732,26 @@
     }
     TV.card = {
         refreshMarks: refreshMarks,
-        /* A kept poster card for its title's item again (a corrected name or year): put in place, together. A new
-           picture can't be: false, the caller makes the card again. Cards that are not posters: true, nothing to do. */
+        /* what the card shows differs from this item (its name, year or picture) */
+        differs: function (c, item) {
+            var s = c && c._shown;
+            if (!s || !item) return false;
+            var name = (!item.virtual && item.name) ? item.name : (item.title || item.name || "");
+            return s.poster !== (item.poster || "") || (!!name && s.name !== name) || (!!item.year && s.year !== String(item.year));
+        },
+        /* A kept poster card for its title's item again (a corrected name, year or picture): put in place, together.
+           A new picture loads behind the one shown, which stays until the new one is ready, and stays if it never comes
+           (1.5.0.18 audit A1: the card was made again, blank until the new picture came, and the old one was lost when
+           it didn't). Never across titles: the caller only rebinds the same id. Cards that are not posters: true. */
         rebind: function (c, item) {
             var s = c && c._shown;
             if (!s || !item) return true;
-            if (s.poster !== (item.poster || "")) return false;
+            c._item = item;
+            if (s.poster !== (item.poster || "")) {
+                s.poster = item.poster || "";
+                // a card with a picture (or one on its way) loads the new one now; the others when they come on screen
+                if (c._loaded && c._art) c._art();
+            }
             var name = (!item.virtual && item.name) ? item.name : (item.title || item.name || "");
             if (name && s.name !== name) {
                 s.name = name;
@@ -770,6 +784,7 @@
         },
         poster: function (item) {
             hookMarks();
+            var item0 = item;
             var displayName = (!item.virtual && item.name) ? item.name : (item.title || item.name);
             var c = el("div", "card card--poster"), art = el("div", "card__art");
             art.appendChild(el("div", "card__fallback", esc(displayName)));
@@ -786,7 +801,8 @@
             c._artSub = sub;
             c._art = function () {
                 // The provider's cover first; if it is missing or broken, TMDB's. Only while this load is the card's
-                // own (TV.card.release starts a new one).
+                // own (TV.card.release starts a new one), for the item the card has now (TV.card.rebind).
+                var item = c._item || item0;
                 var found = null, failed = !item.poster, swapped = false, gen = c._artGen = (c._artGen || 0) + 1;
                 function live() { return c._artGen === gen; }
                 function fromTmdb() { if (live() && failed && found && found.poster && !swapped) { swapped = true; artLoader(art, found.poster, null, null, live)(); } }
@@ -795,8 +811,11 @@
                     if (!m) return;
                     found = m; fromTmdb();
                     if (m.imdb || (!item.year && m.year)) TV.later(function () {
+                        // a later load, or a year the feed has given since, wins (1.5.0.18 audit M1: a late answer put
+                        // 1994 over the corrected 2021)
+                        if (!live()) return;
                         if (m.imdb) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
-                        if (!item.year && m.year) sub.textContent = m.year;
+                        if (!c._shown.year && !(c._item && c._item.year) && m.year) sub.textContent = m.year;
                     });
                 });
             };
