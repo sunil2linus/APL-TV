@@ -1194,7 +1194,7 @@ body.is-touch .empty__btns .btn:active { background: rgba(255,255,255,0.24); }
 /* A title's name waits unseen for its logo (js/detail.js titleNode, js/vodview.js drawHero), then fades in once;
    a logo that arrives fades in rather than jumping in */
 .detail__title, .hero__title { transition: opacity 320ms ease; }
-.detail__heading.has-logo .detail__title, .hero__title.is-waiting { opacity: 0; }
+.detail__title.is-waiting, .hero__title.is-waiting { opacity: 0; }
 .detail__logo.is-new, .hero__logo.is-new { animation: logoIn 360ms ease both; }
 @keyframes logoIn { from { opacity: 0; } to { opacity: 1; } }
 .reduce-motion .detail__logo.is-new, .reduce-motion .hero__logo.is-new { animation: none; }
@@ -1390,14 +1390,6 @@ body.is-touch .alert__url { -webkit-user-select: text; user-select: text; -webki
 .wgrid .card__sub { height: 26px; line-height: 26px; }
 body.is-mobile .wgrid .card__cap { line-height: 32px; }
 body.is-mobile .wgrid .card__sub { height: 28px; line-height: 28px; }
-
-/* The readable name stays in the accessibility tree after the logo fades in. */
-.detail__heading { position: relative; height: 170px; margin-bottom: 20px; display: flex; align-items: flex-end; }
-.detail__heading .detail__title, .detail__heading .detail__logo { margin-bottom: 0; }
-.detail__heading .detail__logo { position: absolute; left: 0; bottom: 0; height: 100%; width: 100%; }
-body.is-portrait .detail__heading, body.is-mobile-land .detail__heading { height: 120px; margin-bottom: 12px; }
-body.is-touch .detail__heading .detail__title, body.is-touch .detail__heading .detail__logo { margin-bottom: 0; }
-.reduce-motion .detail__heading .detail__title { transition: none; }
 
 /* Package actions stay next to the code, including on a short landscape screen. */
 .alert__copyerror { color: #ffcdaa; font-size: 23px; margin-top: 10px; }

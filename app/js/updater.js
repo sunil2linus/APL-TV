@@ -225,7 +225,7 @@
             return;
         }
         TV.alert({ title: T("Install the New App Package"),
-                   message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: minimum(need) }),
+                   message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
                    node: linkBox(true) });
     }
     /* true: the page opened */

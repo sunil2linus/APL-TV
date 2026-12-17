@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.23",
+ "version": "1.5.0.24",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "See All loads covers as you scroll and releases them when you leave. Titles appear immediately and Android update links are easier to use.",
+ "notes": "Aura TV 1.5.0.24: See All keeps only the covers near you and frees its picture loads when you leave; a broken new cover keeps the old one; the app package prompt waits for the published APK",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
