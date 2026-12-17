@@ -11,6 +11,9 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
+    /* Opened from the first-run setup (js/firstrun.js): the page at this depth is the bottom one, and Back from it
+       (or a playlist added) goes back to the setup, never to Settings' main page */
+    var setupFrom = 0;
 
     function build() {
         root = TV.$("v-settings");
@@ -402,6 +405,8 @@
         rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
         if (TV.updater && TV.updater.fromBundle()) rows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
             desc: TV.TIZEN ? T("Runs the version installed with APL Launcher Setup again, until the next update.") : T("Runs the installed version again, until the next update."), run: function () { TV.updater.reset(); } });
+        if (TV.firstRun) rows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron", desc: T("Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start."),
+            run: function () { TV.firstRun.open(null, true); } });
         rows.push({ section: T("About") });
         rows.push({ label: T("Refresh All Playlists"), icon: "refresh", run: function () { refreshAll(); } });
         // js/crash.js: after a stop without warning, a report for the developer
@@ -551,7 +556,7 @@
             run: function () { hc.setFlag("showRecommended", !showRecommended); redraw(); }
         });
         rows.push({
-            label: "Reset to Default (English, Telugu, Hindi)",
+            label: "Reset to Default (English)",
             desc: "Restore the default Home languages, genres, and rows.",
             run: function () { hc.reset(); TV.toast("Home reset to default"); redraw(); }
         });
@@ -1215,8 +1220,15 @@
     function addAndLoad(src) {
         var added = D.addSource(src);
         loadWithProgress(added, function (ok) {
-            if (!ok) { pages = [mainPage(), sourcePage(added.id)]; redraw(); return; }
+            if (!ok) { pages = [mainPage(), sourcePage(added.id)]; if (setupFrom) setupFrom = 1; redraw(); return; }
             if (added.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+            if (setupFrom) {
+                // the first-run setup: back to its next step, Home filling in behind it
+                backToSetup("iptv");
+                TV.toast(T("“{name}” is ready", { name: added.name }), true);
+                TV.epg.loadAll(true);
+                return;
+            }
             pages = [mainPage()];
             redraw();
             TV.toast(D.stillComing(added.id) ? T("“{name}” is ready. Its other movies and series keep coming in the background.", { name: added.name }) : T("“{name}” is ready", { name: added.name }), true);
@@ -1476,6 +1488,7 @@
     }
     function push(p) { var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave(); pages.push(p); redraw(0); }
     function pop() {
+        if (setupFrom && pages.length <= setupFrom + 1) { backToSetup(); return; }
         var cur = pages.pop(); if (cur && cur.onLeave) cur.onLeave();
         if (!pages.length) pages = [mainPage()];
         // pages below are rebuilt (counts, names may have changed)
@@ -1484,6 +1497,12 @@
         var i0 = pages[0]._index;
         pages[0] = mainPage(); pages[0]._index = i0;
         redraw(pages[pages.length - 1]._index || 0);
+    }
+    function backToSetup(what) {
+        var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave();
+        setupFrom = 0;
+        pages = [mainPage()];
+        if (TV.firstRun) TV.firstRun.resume(what);
     }
     function replaceTop(p) { var idx = nav ? nav.index : 0; pages[pages.length - 1] = p; redraw(idx); }
     function redraw(index) {
@@ -1650,6 +1669,23 @@
         pages = [mainPage()];
         TV.shell.go("settings", true);
         push(addPage());
+    };
+    /* The first-run setup (js/firstrun.js) opens these pages; Back from them returns to it */
+    TV.settings.openForSetup = function (which) {
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        var p = which === "home" ? homeConfigPage() : which === "phone" ? phonePage() : which === "remote" ? formPage({ type: "xtream" }) : mediaPage();
+        pages = [mainPage(), p];
+        setupFrom = 1;
+        if (TV.shell.current() === "settings") { TV.shell.go("settings", true); redraw(0); }
+        else TV.shell.go("settings", true);
+    };
+    TV.settings.inSetup = function () { return !!setupFrom; };
+    TV.settings.keys = {
+        onTouch: onTouch, tmdbPrompt: tmdbPrompt, debridPrompt: debridPrompt, verifyDebridKey: verifyDebridKey,
+        takeTmdbKey: takeTmdbKey, takeDebridKeys: takeDebridKeys,
+        debridOk: function () { return !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys && global.APLAndroid.debridStatus); },
+        debridStatus: function () { var d = { rd: false, tb: false }; try { d = JSON.parse(global.APLAndroid.debridStatus() || "{}") || d; } catch (e) {} return d; }
     };
     TV.setup = {
         phone: function () { view.openPage("phone"); TV.shell.go("settings", true); },

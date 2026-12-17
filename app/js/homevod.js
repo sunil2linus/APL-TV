@@ -68,9 +68,7 @@
 
     var DEFAULT = {
         categories: [
-            { kind: "lang", code: "en", type: "both", genres: [] },
-            { kind: "lang", code: "te", type: "both", genres: [] },
-            { kind: "lang", code: "hi", type: "both", genres: [] }
+            { kind: "lang", code: "en", type: "both", genres: [] }
         ],
         showMyList: true,
         showRecommended: true
@@ -146,7 +144,12 @@
     }
 
     var currentCfg = null, cfgListeners = [];
+    /* The default became English only (1.4.17.227). A Home already set up with the old default (English, Telugu,
+       Hindi, never customized) keeps it: written once as its own config. */
+    var OLD_DEFAULT = { categories: [{ kind: "lang", code: "en", type: "both", genres: [] }, { kind: "lang", code: "te", type: "both", genres: [] },
+                                     { kind: "lang", code: "hi", type: "both", genres: [] }], showMyList: true, showRecommended: true };
     function getCfg() {
+        if (!currentCfg && !TV.load("auraHomeConfig", null) && !kidsOn() && TV.load("auraHomeSetupV1", 0) && !TV.load("auraFirstRunV2", 0)) TV.save("auraHomeConfig", normalizeConfig(OLD_DEFAULT));
         if (!currentCfg) currentCfg = normalizeConfig(TV.load("auraHomeConfig", null) || (kidsOn() ? KIDS_DEFAULT : null));
         return cloneConfig(currentCfg);
     }
@@ -255,7 +258,7 @@
             if (TV.load("auraHomeSetupV1", 0)) return;
             TV.alert({
                 title: "Welcome to Aura TV",
-                message: "Your Home screen starts with English \u2192 Telugu \u2192 Hindi. Keep this or customize your languages, genre categories (like Horror, Thriller, Action), and their order now?",
+                message: "Your Home screen starts with English. Keep this or customize your languages, genre categories (like Horror, Thriller, Action), and their order now?",
                 buttons: [
                     { label: "Keep Default", run: function () { TV.save("auraHomeSetupV1", 1); } },
                     { label: "Customize", run: function () {
