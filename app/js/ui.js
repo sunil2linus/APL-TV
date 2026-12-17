@@ -427,8 +427,8 @@
         var n = Math.min(items.length, Math.max(this.cards.length, 9)), cards = [];
         for (var i = 0; i < n; i++) {
             var k = idOf(items[i]), c = k && old[k];
-            if (c) { delete old[k]; if (reuse) reuse(c, items[i]); }
-            else { c = this.make(items[i], i); c._loaded = false; }
+            if (c) { delete old[k]; if (reuse && reuse(c, items[i]) === false) { if (c._loaded) TV.card.release(c); c = null; } }
+            if (!c) { c = this.make(items[i], i); c._loaded = false; }
             c._idx = i;
             cards.push(c);
         }
@@ -705,18 +705,22 @@
         if (seen) art.appendChild(el("div", "card__seen", TV.icon("check", 22)));
         else if (pct >= 0) { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + pct + "%'></i>"; art.appendChild(b); }
     }
-    function refreshMarks() {
+    /* ids: only the covers of these titles (one title ticked by hand: 1.5.0.12 checked all 1,009 covers of a long
+       grid, 1.5.0.12 audit A2); none: every cover (a video ended, the media server's history, a profile change) */
+    function refreshMarks(ids) {
+        var want = null;
+        if (ids && ids.length) { want = {}; for (var k = 0; k < ids.length; k++) want[ids[k]] = 1; }
         var cards = document.querySelectorAll(".card--poster");
         for (var i = 0; i < cards.length; i++) {
             var c = cards[i];
-            if (c._item && c._artBox) marks(c._artBox, c._item);
+            if (c._item && c._artBox && (!want || want[c._item.id])) marks(c._artBox, c._item);
         }
     }
     var marksHooked = false;
     function hookMarks() {
         if (marksHooked || !TV.data || !TV.data.onChange) return;
         marksHooked = true;
-        TV.data.onChange(function (what) { if (what === "resume") refreshMarks(); });
+        TV.data.onChange(function (what, ids) { if (what === "resume") refreshMarks(ids); });
     }
     TV.card = {
         refreshMarks: refreshMarks,
