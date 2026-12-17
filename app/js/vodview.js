@@ -919,9 +919,17 @@
            kept every picture of a 264-title walk) */
         function artWindow(g, line, to) {
             var cols = gridCols(g), lo = Math.max(0, (line - 2) * cols), hi = Math.min(g.cards.length, to * cols);
-            for (var k = lo; k < hi; k++) { var c = g.cards[k]; if (c && c._art && !c._loaded) { c._loaded = true; c._art(); } }
-            var keepLo = (line - 8) * cols, keepHi = (to + 6) * cols;
-            for (var r = 0; r < g.cards.length; r++) if ((r < keepLo || r >= keepHi) && g.cards[r]._loaded) TV.card.release(g.cards[r]);
+            g.held = g.held || [];
+            for (var k = lo; k < hi; k++) { var c = g.cards[k]; if (c && c._art && !c._loaded) { c._loaded = true; c._art(); g.held.push(c); } }
+            /* only the cards holding a picture are looked at (1.5.0.14 walked all 1,000 cards of a long grid at every
+               move: 1.5.0.12 audit A2); a card's place is its _wgridIdx (refill keeps it right) */
+            var keepLo = (line - 8) * cols, keepHi = (to + 6) * cols, still = [];
+            for (var r = 0; r < g.held.length; r++) {
+                var h = g.held[r], ix = h._wgridIdx;
+                if (!h._loaded) continue;
+                if (g.cards[ix] !== h || ix < keepLo || ix >= keepHi) TV.card.release(h); else still.push(h);
+            }
+            g.held = still;
         }
         function lastLine(g) { return Math.max(0, Math.floor((g.items.length - 1) / gridCols(g))); }
         function colW(g) { return g.cards.length > 1 && g.cards[1].offsetTop === g.cards[0].offsetTop ? (g.cards[1].offsetLeft - g.cards[0].offsetLeft) || 240 : 240; }

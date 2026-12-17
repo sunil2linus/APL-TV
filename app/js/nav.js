@@ -90,22 +90,36 @@
        a finger moves (1.5.0.4 held every picture until 220 ms after the last key, behind ratings and years, so the
        focused cover stayed blue during a fast run). A picture whose card has left the screen is dropped. */
     var artQ = [], artWait = false;
+    /* 1.5.0.15 (1.5.0.12 audit A3): a picture for a card that gave its picture back (or wants another one now) is
+       dropped before it takes a turn; the same card asking twice keeps only its latest; while the remote or a finger
+       moves, the newest pictures go first (the cards just come on screen, in the direction of travel), at rest in order */
+    function artStale(job) {
+        var n = job.node;
+        if (n && n.isConnected === false) return true;
+        return !!(job.url && n && n._artWant !== job.url);
+    }
     function artRun() {
         artWait = false;
         if (!artQ.length) return;
         var moving = TV.touchMoving || Date.now() - TV.keyAt < 220, budget = moving ? 2 : 8, t0 = Date.now(), n = 0;
         while (artQ.length && n < budget && Date.now() - t0 < (moving ? 2 : 6)) {
-            var k = 0;
-            for (var i = 0; i < artQ.length; i++) { var c = artQ[i].node && artQ[i].node.parentNode; if (c && c.classList && c.classList.contains("is-focused")) { k = i; break; } }
+            var k = -1;
+            for (var i = artQ.length - 1; i >= 0; i--) {
+                if (artStale(artQ[i])) { artQ.splice(i, 1); continue; }
+                var c = artQ[i].node && artQ[i].node.parentNode;
+                if (c && c.classList && c.classList.contains("is-focused")) { k = i; break; }
+            }
+            if (!artQ.length) break;
+            if (k < 0 || k >= artQ.length) k = moving ? artQ.length - 1 : 0;
             var job = artQ.splice(k, 1)[0];
-            if (job.node && !job.node.isConnected && job.node.isConnected !== undefined) continue;
             n++;
             try { job.fn(); } catch (e) {}
         }
         if (artQ.length) { artWait = true; requestAnimationFrame(artRun); }
     }
-    TV.artLater = function (node, fn) {
-        artQ.push({ node: node, fn: fn });
+    TV.artLater = function (node, fn, url) {
+        for (var i = 0; i < artQ.length; i++) if (artQ[i].node === node) { artQ.splice(i, 1); break; }
+        artQ.push({ node: node, fn: fn, url: url || "" });
         if (!artWait) { artWait = true; requestAnimationFrame(artRun); }
     };
     TV.artPending = function () { return artQ.length; };

@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.14",
+ "version": "1.5.0.15",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.14: a corrected title shows its new name and picture, See All gets Movies and Series filters as soon as both kinds are there, and ticking a title as watched only touches its own covers",
+ "notes": "Aura TV 1.5.0.15: covers come in faster while scrolling (the newest first, nothing loaded for cards already passed), and long See All lists do less work per move",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
