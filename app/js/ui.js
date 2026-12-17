@@ -94,7 +94,7 @@
     VList.prototype.current = function () { return this.items[this.index]; };
     VList.prototype.makeRow = function (i) {
         var r = this.render(this.items[i], i);
-        r._idx = i;
+        r._idx = i; r._item = this.items[i];
         r.style.position = "absolute"; r.style.left = "0"; r.style.right = "0";
         r.style.top = (this.top + i * this.rowH) + "px";
         this.rows[i] = r;
@@ -144,8 +144,13 @@
     VList.prototype.setActive = function (on) { this.active = on; this.mark(); };
     /* The rows on screen made again (new guide data): the others are made when they come into view */
     VList.prototype.refresh = function () {
-        for (var k in this.rows) { this.inner.removeChild(this.rows[k]); }
-        this.rows = {}; this.marked = -1;
+        // a row that can update itself (row._update, js/live.js: programme, progress, playing) is kept; others made again
+        for (var k in this.rows) {
+            var r = this.rows[k];
+            if (r._update && r._item === this.items[k]) { r._update(); continue; }
+            this.inner.removeChild(r); delete this.rows[k];
+            if (+k === this.marked) this.marked = -1;
+        }
         this.draw();
     };
     VList.prototype.rowOf = function (i) { return this.rows[i] || null; };
