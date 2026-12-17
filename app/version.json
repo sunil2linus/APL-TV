@@ -1,5 +1,5 @@
 {
- "version": "1.5.0.9",
+ "version": "1.5.0.12",
  "loader": 1,
  "reinstall": "1.0.1",
  "notes": "Live TV and the Guide stay still: a step in the Guide only moves the focus, the channel list and the live bar update their text in place instead of being rebuilt, and media server tabs, VOD Diagnostics and Multiview no longer redraw on unrelated changes",
