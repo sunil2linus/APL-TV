@@ -134,15 +134,25 @@
         var logo = el("div", "tvlive__logo");
         TV.logoBox(logo, ch);
         var body = el("div", "tvlive__chbody");
-        var n = TV.epg.now(ch), cur = n && n.cur;
-        var pLine = cur ? esc(cur[2]) : esc(T("No information"));
         body.innerHTML = "<div class='tvlive__chname'>" + esc(ch.name) +
             (ch.q && ch.q !== "SD" ? "<span class='tvlive__q'>" + esc(ch.q) + "</span>" : "") + "</div>" +
-            "<div class='tvlive__chprog'>" + pLine + "</div>" +
-            "<div class='bar tvlive__chbar'" + (cur ? "" : " style='display:none'") + "><i style='width:" + (cur ? Math.round(TV.epg.progress(cur) * 100) : 0) + "%'></i></div>";
+            "<div class='tvlive__chprog'></div><div class='bar tvlive__chbar'><i></i></div>";
         r.appendChild(logo);
         r.appendChild(body);
-        if (D.isFav(ch.id)) r.appendChild(el("div", "tvlive__fav", TV.icon("star", 24)));
+        var progEl = body.childNodes[1], barEl = body.childNodes[2], favEl = null, was = {};
+        /* the guide's news and the clock: the programme, its progress, playing and favourite updated in place (1.5.0.4
+           made every row of the list again at each refresh, logos included) */
+        r._update = function () {
+            var n = TV.epg.now(ch), cur = n && n.cur;
+            var t = cur ? cur[2] : T("No information"), w = cur ? Math.round(TV.epg.progress(cur) * 100) : -1;
+            if (was.t !== t) { was.t = t; progEl.textContent = t; }
+            if (was.w !== w) { was.w = w; barEl.style.display = w < 0 ? "none" : ""; barEl.firstChild.style.width = Math.max(0, w) + "%"; }
+            r.classList.toggle("is-playing", !!(playing && playing.id === ch.id));
+            var fav = D.isFav(ch.id);
+            if (fav && !favEl) { favEl = el("div", "tvlive__fav", TV.icon("star", 24)); r.appendChild(favEl); }
+            else if (!fav && favEl) { r.removeChild(favEl); favEl = null; }
+        };
+        r._update();
         r.addEventListener("click", function (ev) {
             ev.stopPropagation();
             clearTimeout(previewTimer);

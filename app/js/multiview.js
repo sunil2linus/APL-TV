@@ -196,7 +196,9 @@
             else if (TV.isBack(code)) { closeMv(true); return; }
             else { TV.sound.edge(); return; }
             TV.sound.tick();
-            draw();
+            // a focus step only moves the focus ring (1.5.0.4 made every tile again)
+            if (tiles.length === rects().length) tiles.forEach(function (t, i) { t.classList.toggle("is-focused", i === focus); });
+            else draw();
         },
         ok: function () {
             var ch = slots[focus];

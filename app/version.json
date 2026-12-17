@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.5",
+ "version": "1.5.0.9",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fixes from the 1.5.0.4 UI audit: See All filter taps on phones never open a title; the title page keeps the focused button when Versions or Trailer arrive; See All keeps the focused cover through a rotation; the seek dot follows a rotation; See All filters no longer cover the plot; reopening a title shows its Versions count; late results no longer scroll a phone's title page back to the top",
+ "notes": "Live TV and the Guide stay still: a step in the Guide only moves the focus, the channel list and the live bar update their text in place instead of being rebuilt, and media server tabs, VOD Diagnostics and Multiview no longer redraw on unrelated changes",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
