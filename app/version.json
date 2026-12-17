@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.5",
+ "version": "1.5.0.10",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fixes from the 1.5.0.4 UI audit: See All filter taps on phones never open a title; the title page keeps the focused button when Versions or Trailer arrive; See All keeps the focused cover through a rotation; the seek dot follows a rotation; See All filters no longer cover the plot; reopening a title shows its Versions count; late results no longer scroll a phone's title page back to the top",
+ "notes": "Watched ticks: Mark as Watched / Unwatched and finished movies now update the tick and progress bar on every cover right away (Home rows, See All, title pages) instead of only after a row happened to be rebuilt.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
