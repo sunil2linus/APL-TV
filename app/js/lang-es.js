@@ -1249,5 +1249,9 @@ window.TV_LANG_ES = {
     "Home appears once every step is done or skipped.": "Inicio aparece cuando cada paso está hecho u omitido.",
     "Finish or skip the steps to start watching": "Termina u omite los pasos para empezar a ver",
     "First-Time Setup": "Configuración inicial",
-    "Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start.": "Tu nombre, Inicio, IPTV, proveedor de servicio y clave TMDB, paso a paso, como en el primer inicio."
+    "Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start.": "Tu nombre, Inicio, IPTV, proveedor de servicio y clave TMDB, paso a paso, como en el primer inicio.",
+    "Checking connection speed…": "Midiendo la velocidad de conexión…",
+    "Not measured yet": "Aún no medida",
+    "Measured while you watch, from the stream itself, and updated every play. Play takes the best quality this speed keeps up with. OK measures again from the next play.": "Se mide mientras ves, en el propio stream, y se actualiza en cada reproducción. Reproducir elige la mejor calidad que esta velocidad aguanta. OK la mide de nuevo desde la próxima reproducción.",
+    "Speed is measured again on the next play": "La velocidad se medirá en la próxima reproducción"
 };
