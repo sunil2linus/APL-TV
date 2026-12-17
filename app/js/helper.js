@@ -12,7 +12,7 @@
     var bases = null, baseIndex = 0, starting = null, lastAnswer = "";
     /* A helper that didn't start is not asked to start again for 10 minutes: each try took 17 s of the TV's time, and
        every guide and every lookup tried again (#27: a Tizen 6.0 TV where it never starts, tried every 20 s) */
-    var deadUntil = 0, deadWhy = null;
+    var deadUntil = 0, deadWhy = null, closing = Promise.resolve(), editClosing = Promise.resolve();
 
     /* Samsung: the service is "<package>.Helper". Apps2Samsung can give the package another id on a TV (#22: an id
        blocked there, or taken by another app) and rewrites it in the installed files, not in the code that comes
@@ -211,7 +211,9 @@
                 return r.text || "";
             });
         },
-        session: function () { return call("/session", { method: "POST", body: "{}", timeout: 5000 }).then(json); },
+        /* The phone page's code. A new code waits for the closes asked before it: a close that arrived after the new
+           code ended it at once (the QR code then said "expired" over and over) */
+        session: function () { return closing.then(function () { return call("/session", { method: "POST", body: "{}", timeout: 5000 }).then(json); }); },
         /* Stremio's torrent engine started by the service (Samsung): { ok, base } (an older service: not known) */
         stremioEngine: function () {
             return call("/stremio/engine", { timeout: 32000 }).then(function (r) {
@@ -221,14 +223,14 @@
         },
         /* The phone editor (1.0.11): the playlist goes to the helper, the phone's changes come back */
         editStart: function (data) {
-            return call("/edit/start", { method: "POST", timeout: 30000, body: JSON.stringify(data) }).then(function (r) {
+            return editClosing.then(function () { return call("/edit/start", { method: "POST", timeout: 30000, body: JSON.stringify(data) }).then(function (r) {
                 if (r.status === 404) { var n = new Error("helper too old"); n.old = true; throw n; }
                 if (r.status !== 200) { var e2 = new Error("HTTP " + r.status); e2.status = r.status; throw e2; }
                 return json(r);
-            });
+            }); });
         },
         editPending: function (token) { return call("/edit/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json); },
-        editClose: function () { return call("/edit/close", { timeout: 5000 }).catch(function () {}); },
+        editClose: function () { editClosing = call("/edit/close", { timeout: 5000 }).catch(function () {}); return editClosing; },
         /* Timeshift (1.0.11): the service keeps the channel; the player reads it back from tsUrl */
         tsStart: function (url) {
             return call("/ts/start", { method: "POST", timeout: 30000, body: JSON.stringify({ url: url }) }).then(function (r) {
@@ -241,7 +243,8 @@
         tsStop: function () { return call("/ts/stop", { timeout: 5000 }).catch(function () {}); },
         tsUrl: function (id, t) { return hosts()[baseIndex] + "/ts/stream.ts?id=" + encodeURIComponent(id) + "&t=" + Math.floor(t); },
         pending: function (token) { return call("/pending?k=" + encodeURIComponent(token), { timeout: 8000 }).then(json); },
-        close: function () { return call("/session/close", { timeout: 5000 }).catch(function () {}); },
+        /* token: only that code is closed (an APK from before 1.5.0.11 closes whichever is open) */
+        close: function (token) { closing = call("/session/close" + (token ? "?k=" + encodeURIComponent(token) : ""), { timeout: 5000 }).catch(function () {}); return closing; },
         shelf: function (data) { return call("/shelf", { method: "POST", timeout: 8000, body: JSON.stringify(data) }).catch(function () {}); },
         sendLog: function (lines, dev) { return call("/log", { method: "POST", timeout: 8000, body: JSON.stringify({ lines: lines, dev: !!dev }) }).catch(function () {}); }
     };

@@ -856,10 +856,12 @@
     }
 
     /* ---------- edit on the phone: a QR code, the phone's page (service.js), its changes applied here ---------- */
-    var editTimer = null;
+    var editTimer = null, editGen = 0;
     function editPhonePage() { return { title: T("Edit on Your Phone"), custom: drawEditPhone, onLeave: stopEditPhone, rows: [] }; }
-    function stopEditPhone() { if (editTimer) { clearInterval(editTimer); editTimer = null; TV.helper.editClose(); } }
+    // also when the code had not come yet: its answer, coming later, then starts nothing
+    function stopEditPhone() { editGen++; if (editTimer) { clearInterval(editTimer); editTimer = null; } TV.helper.editClose(); }
     function drawEditPhone() {
+        var myEdit = ++editGen;
         root.innerHTML = "";
         var qr = el("div", "qr");
         var box = el("div", "qr__box", "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;color:#888;font-size:24px'>" + esc(T("Starting…")) + "</div>");
@@ -878,6 +880,7 @@
         if (TV.shell.focusOn() !== "view") nav.blur();
         if (editTimer) { clearInterval(editTimer); editTimer = null; }
         TV.helper.editStart(D.editData()).then(function (s) {
+            if (myEdit !== editGen) return;
             var link = s.urls && s.urls[0];
             if (!link) throw new Error(T("The screen is not on a network."));
             box.innerHTML = "";
@@ -1399,6 +1402,9 @@
         nav.setTiles(tiles, 0);
         if (TV.shell.focusOn() !== "view") nav.blur();
         TV.helper.session().then(function (s) {
+            // left already (Back while the code was coming): that code is closed, the page is not drawn over another
+            if (myPhone !== phoneGen) { TV.helper.close(s.token); return; }
+            phoneToken = s.token;
             var baseLink = s.urls && s.urls[0];
             if (!baseLink) throw new Error(T("The screen is not on a network."));
             var link = keyMode ? baseLink + (baseLink.indexOf("?") >= 0 ? "&" : "?") + "mode=" + encodeURIComponent(keyMode) : baseLink;
@@ -1413,6 +1419,7 @@
                     if (r.expired) { stopPhone(); drawPhone(addonFor, keyMode); return; }
                     if (!r.items || !r.items.length) return;
                     stopPhone();
+                    var gotGen = phoneGen;              // stopPhone moved it on: still this page while it equals this
                     var it = r.items[r.items.length - 1];
                     // the TMDB / Debrid keys typed on the phone, with the playlist or alone
                     var keyJobs = [];
@@ -1423,7 +1430,7 @@
                     if (it.type === "key") {
                         state.innerHTML = "<i></i>" + esc(T("Received! Loading…"));
                         Promise.all(keyJobs).then(function () {
-                            if (myPhone === phoneGen && visible) { pop(); redraw(); }
+                            if (gotGen === phoneGen && visible) { pop(); redraw(); }
                         });
                         return;
                     }
@@ -1445,7 +1452,8 @@
                 esc(T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";
         });
     }
-    function stopPhone() { phoneGen++; clearInterval(pollTimer); pollTimer = null; TV.helper.close(); }
+    var phoneToken = "";
+    function stopPhone() { phoneGen++; clearInterval(pollTimer); pollTimer = null; TV.helper.close(phoneToken); phoneToken = ""; }
 
     /* ---------- loading, with progress ---------- */
     function loadWithProgress(src, done) {

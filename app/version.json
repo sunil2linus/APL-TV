@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.8",
+ "version": "1.5.0.11",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Pictures come first: the focused cover gets its picture even while you move fast; covers far away give their picture back and show their name (no blank cards); Home loads the rows near you first; See All no longer keeps hundreds of pictures in memory",
+ "notes": "Aura TV 1.5.0.11: the phone QR codes (setup keys, playlist, TMDB, subtitles, Edit on Your Phone) answer again; needs the new APK",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
