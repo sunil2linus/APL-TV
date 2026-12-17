@@ -547,9 +547,28 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the
-           screen chooses). YouTube's own addresses only. */
+           screen chooses). Aura TV also opens its own release page (Settings › Updates, js/updater.js) and the sign-up
+           pages of its first-time setup (js/firstrun.js) in the browser: these addresses only. Before 1.5.0.20 only
+           YouTube's were allowed, so the phone's "Open the Download Page" did nothing (1.5.0.18 audit U1). false: not
+           opened (not allowed, or nothing to open it with), the page shows the link instead. */
+        private final String[] LINKS = {
+            "https://www.youtube.com/watch?v=",
+            "https://github.com/sunil2linus/APL-TV/releases/",
+            "https://real-debrid.com", "https://torbox.app", "https://www.themoviedb.org/signup"
+        };
+        private boolean linkAllowed(String url) {
+            if (url == null || url.indexOf('\\') >= 0 || url.indexOf('@') >= 0) return false;
+            for (String p : LINKS) {
+                if (!url.startsWith(p)) continue;
+                if (p.endsWith("/") || p.endsWith("=")) return true;
+                // a site's own root: nothing after it but a path (not "https://torbox.app.example.com")
+                String rest = url.substring(p.length());
+                if (rest.isEmpty() || rest.startsWith("/")) return true;
+            }
+            return false;
+        }
         @JavascriptInterface public boolean openLink(String url) {
-            if (url == null || !url.startsWith("https://www.youtube.com/watch?v=")) return false;
+            if (!linkAllowed(url)) return false;
             try {
                 Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
                 i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);

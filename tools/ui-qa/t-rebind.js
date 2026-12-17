@@ -12,8 +12,9 @@ for(const dev of ['tv','port']){
   ck(dev+' Home: a corrected name shows on the kept card',r.cap==='Updated edition'&&r.kept,r);
   await page.evaluate(()=>{const it=Object.assign({},qaRows[0].items[1],{poster:'/icon.png?newpic'});qaRows[0].items=[qaRows[0].items[0],it].concat(qaRows[0].items.slice(2));qaView.changed&&qaView.changed();qaView.probed&&qaView.probed();});
   await page.waitForTimeout(2500);
-  const p=await page.evaluate(()=>{const c=document.querySelectorAll('.rows .row:first-child .card')[1];const im=c.querySelector('.card__img');return {fresh:c.__keep!==1,img:im?im.src:''}});
-  ck(dev+' Home: a new picture for the same title replaces the card',p.fresh&&!/\?a1$/.test(p.img),p);
+  const p=await page.evaluate(()=>{const c=document.querySelectorAll('.rows .row:first-child .card')[1];const im=c.querySelector('.card__img');return {kept:c.__keep===1,img:im?im.src:''}});
+  // 1.5.0.21: the card stays, its picture swapped once the new one is ready (1.5.0.18 audit A1)
+  ck(dev+' Home: a new picture for the same title replaces the old one on the kept card',p.kept&&/\?newpic$/.test(p.img),p);
   await ctx.close();}
  // U2
  {const {page,ctx}=await L.open(dev);await L.mountHome(page);await L.openSeeAll(page);

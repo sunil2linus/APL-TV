@@ -20,7 +20,7 @@ for(const dev of ['tv','land']){
   APLAndroid.version=()=>'';notes.length=0;byText('Check for Updates')._srowRun();await sleep(1200);
   return {before,after,note,btns,unknown:notes.at(-1)}});
  ck(dev+' Check for Updates: the Install row comes on the open page',!r.before&&r.after&&/1\.5\.0\.12/.test(r.note||''),r);
- ck(dev+' package dialog: every button in sight'+(dev==='land'?', the download page a tap away':''),r.btns.length&&r.btns.every(b=>b.inView)&&(dev!=='land'||r.btns.some(b=>/Download/.test(b.t))),r.btns);
+ ck(dev+' package dialog: every button in sight'+(dev==='land'?', the download page (or its link, 1.5.0.18 audit U1) a tap away':''),r.btns.length&&r.btns.every(b=>b.inView)&&(dev!=='land'||r.btns.some(b=>/Download|Copy the Link/.test(b.t))),r.btns);
  ck(dev+' unreadable package version: not "up to date" alone',/could not be read/.test(r.unknown||''),r.unknown);
  await ctx.close();
 }

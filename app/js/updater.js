@@ -74,7 +74,7 @@
             var v = JSON.parse(txt);
             var pkgNeed = packageNeed(v);
             if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
-                if (pkgNeed) { if (manual || TV.pref("packageNotified") !== pkgNeed) { TV.setPref("packageNotified", pkgNeed); packageToast(pkgNeed); } }
+                if (pkgNeed) { if (manual || TV.pref("packageToldV2") !== pkgNeed) { TV.setPref("packageToldV2", pkgNeed); packageToast(pkgNeed); } }
                 else if (manual && pkgUnknown) TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
                 else if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
                 return;
@@ -149,29 +149,64 @@
     }
     /* Settings › Updates: where the new .apk is (a code to scan, the link) */
     var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/aura-tv-latest";
-    function showPackage() {
-        var need = TV.pref("packageNeeded") || "", have = installedPackage() || "?";
-        // phones: short, with the page a tap away and OK in sight (1.5.0.15 audit F7: in landscape the QR code pushed
-        // OK below the box). TVs: a code to scan with a phone.
-        if (TV.touchOn && TV.touchOn()) {
-            TV.alert({ title: T("Install the New App Package"),
-                       message: T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: need || "?" }),
-                       buttons: [{ label: T("Open the Download Page"), run: function () { openLink(RELEASE); } }, { label: T("Later") }] });
-            return;
-        }
+    /* The installed package opens the release page itself from 1.5.0.20 (MainActivity openLink). Older ones only
+       open YouTube links: their phones get the link to copy and a code to scan instead of a button that did nothing
+       (1.5.0.18 audit U1). */
+    var OPENS_PAGES = "1.5.0.20";
+    function canOpenPage() {
+        var have = installedPackage();
+        return !!(have && /^\d+(\.\d+)*$/.test(have) && U.cmp(have, OPENS_PAGES) >= 0 && global.APLAndroid && global.APLAndroid.openLink);
+    }
+    function linkBox(withQr) {
         var box = document.createElement("div");
         box.className = "alert__qr";
-        if (TV.qr && TV.qr.canvas) box.appendChild(TV.qr.canvas(RELEASE, 360));
-        var u = document.createElement("div"); u.className = "alert__qrurl"; u.textContent = RELEASE.replace(/^https?:\/\//, ""); box.appendChild(u);
+        if (withQr && TV.qr && TV.qr.canvas) box.appendChild(TV.qr.canvas(RELEASE, 360));
+        var u = document.createElement("div"); u.className = "alert__qrurl alert__url"; u.textContent = RELEASE.replace(/^https?:\/\//, ""); box.appendChild(u);
+        return box;
+    }
+    function showPackage(o) {
+        o = o || {};
+        var need = TV.pref("packageNeeded") || "", have = installedPackage() || "?";
+        // phones: short, the link always on screen (selectable), OK in sight (1.5.0.15 audit F7: in landscape the QR
+        // code pushed OK below the box). TVs: a code to scan with a phone.
+        if (TV.touchOn && TV.touchOn()) {
+            var opens = canOpenPage() && !o.failed, buttons = [];
+            if (opens) buttons.push({ label: T("Open the Download Page"), run: function () { if (!openLink(RELEASE)) showPackage({ failed: true }); } });
+            buttons.push({ label: T("Copy the Link"), run: function () { copyText(RELEASE); } });
+            buttons.push({ label: T("Show the Code"), run: function () { showPackage({ qr: true }); } });
+            buttons.push({ label: T("Later") });
+            TV.alert({ title: T("Install the New App Package"),
+                       message: (o.failed ? T("The page didn't open here. Copy the link into your browser, or scan the code with another phone.") + " " : "") +
+                                T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: need || "?" }),
+                       node: linkBox(!!o.qr), buttons: buttons, focus: o.qr || o.failed ? buttons.length - 1 : 0 });
+            return;
+        }
         TV.alert({ title: T("Install the New App Package"),
                    message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
-                   node: box });
+                   node: linkBox(true) });
     }
+    /* true: the page opened */
     function openLink(url) {
         var A = global.APLAndroid;
-        if (A && A.openLink) { try { if (A.openLink(url)) return; } catch (e) {} }
-        if (!TV.ANDROID && global.open) { global.open(url, "_blank"); return; }
-        TV.toast(url.replace(/^https?:\/\/(www\.)?/, ""));
+        if (A && A.openLink) { try { if (A.openLink(url)) return true; } catch (e) {} }
+        if (!TV.ANDROID && global.open) { global.open(url, "_blank"); return true; }
+        return false;
+    }
+    /* the link on the clipboard: the WebView's clipboard API where it has one, else a selected text field */
+    function copyText(text) {
+        function done() { TV.toast(T("Link copied. Paste it into your browser.")); }
+        function old() {
+            var ok = false, t = document.createElement("textarea");
+            t.value = text; t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+            document.body.appendChild(t);
+            try { t.select(); t.setSelectionRange(0, text.length); ok = document.execCommand && document.execCommand("copy"); } catch (e) { ok = false; }
+            document.body.removeChild(t);
+            if (ok) done(); else TV.toast(T("Couldn't copy here. The link: {url}", { url: text.replace(/^https?:\/\//, "") }));
+        }
+        try {
+            if (global.navigator && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, old); return; }
+        } catch (e) {}
+        old();
     }
 
     /* Restarts on Home with nothing open, or while APL TV is in the background */

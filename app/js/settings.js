@@ -1528,8 +1528,12 @@
         if (TV.firstRun) TV.firstRun.resume(what);
     }
     function replaceTop(p) { var idx = nav ? nav.index : 0; pages[pages.length - 1] = p; redraw(idx); }
-    function redraw(index) {
+    function redraw(index, keepRow) {
         if (!root) build();
+        /* the row in focus, by what it is, not by its number: a row put in above it (Install the New App Package, when
+           a check comes back) moved the focus onto another action (1.5.0.18 audit U3) */
+        var wasPage = listEl && listEl._sPage, wasRow = keepRow !== undefined ? keepRow
+            : (typeof index !== "number" && nav && listEl && listEl._sRows && listEl._sRows[nav.index] ? listEl._sRows[nav.index].label : null);
         var p = pages[pages.length - 1];
         if (p.title === T("Settings")) { p = pages[pages.length - 1] = mainPage(); }
         else if (p.rebuild && !p.custom) { var idx0 = p._index; p = pages[pages.length - 1] = p.rebuild(); p._index = idx0; }
@@ -1565,6 +1569,7 @@
         listEl._sPage = p;
         listEl._sRows = rows;
         listEl._sDesc = heroDesc;
+        if (wasRow != null && wasPage && wasPage.title === p.title) { var best = -1; rows.forEach(function (r, i) { if (r.label === wasRow && (best < 0 || Math.abs(i - keep) < Math.abs(best - keep))) best = i; }); if (best >= 0) keep = best; }
         nav.setTiles(tiles, Math.min(keep, tiles.length - 1));
         if (TV.shell.focusOn() !== "view" || !visible) nav.blur();
         if (!tiles.length) heroDesc.textContent = p.desc || "";
@@ -1710,7 +1715,9 @@
         var p = pages[pages.length - 1];
         if (!visible || !p || p.title !== T("Settings") || !listEl) return;
         var need = !!(TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded());
-        if (need !== (listEl.textContent.indexOf(T("Install the New App Package")) >= 0)) redraw(nav ? nav.index : 0);
+        if (need === (listEl.textContent.indexOf(T("Install the New App Package")) >= 0)) return;
+        var rows = listEl._sRows || [], r = nav && rows[nav.index];
+        redraw(nav ? nav.index : 0, r ? r.label : null);
     };
     TV.settings.keys = {
         onTouch: onTouch, tmdbPrompt: tmdbPrompt, debridPrompt: debridPrompt, verifyDebridKey: verifyDebridKey,

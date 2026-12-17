@@ -668,6 +668,42 @@
         var fb = node.querySelector(".card__fallback");
         if (fb) fb.style.display = "none";
     }
+    /* The picture gate: how many covers download and decode at once (1.5.0.18 audit A2: a fast jump started every
+       cover it passed, 874 at once, 739 finishing for cards already given back, and the selected one came last).
+       4 at once in Light Mode, 6 elsewhere, one more for the cover in focus. Waiting loads start newest first (where
+       the focus is now), the focused one before all; a load whose card has moved on or given its picture back never
+       starts, and one already on its way is stopped (TV.card.release). Only pictures: streams and providers don't
+       come here. */
+    var gate = { q: [], busy: 0, stats: { start: 0, done: 0, late: 0, cancel: 0, drop: 0, peak: 0 } };
+    function gateMax() { return TV.SMALL ? 4 : 6; }
+    function gateRun() {
+        for (;;) {
+            var live = [];
+            for (var i = 0; i < gate.q.length; i++) { if (gate.q[i].stale()) gate.stats.drop++; else live.push(gate.q[i]); }
+            gate.q = live;
+            if (!live.length) return;
+            // the focused cover first; then the newest burst of asks (where the focus is now), in its own order (the
+            // line in view before the lines below it)
+            var k = 0;
+            for (var j = 1; j < live.length; j++) if (live[j].at > live[k].at) k = j;
+            for (var f = live.length - 1; f >= 0; f--) if (live[f].focused()) { k = f; break; }
+            var job = live[k];
+            if (gate.busy >= gateMax() + (job.focused() ? 1 : 0)) return;
+            gate.q.splice(k, 1);
+            gate.busy++; if (gate.busy > gate.stats.peak) gate.stats.peak = gate.busy;
+            job.start();
+        }
+    }
+    TV.artGate = { stats: function () { var o = {}; for (var k in gate.stats) o[k] = gate.stats[k]; o.busy = gate.busy; o.waiting = gate.q.length; return o; },
+                   reset: function () { for (var k in gate.stats) gate.stats[k] = 0; } };
+    /* a load on its way that its card no longer wants: stopped, its place in the gate freed */
+    function artCancel(want) {
+        if (!want || !want.im || want.freed) return;
+        var im = want.im;
+        im.onload = im.onerror = null;
+        if (want.started) { gate.stats.cancel++; try { im.src = ""; } catch (e) {} }
+        want.free();
+    }
     function artLoader(node, url, size, onFail, live) {
         url = TV.sized(url, size || "w342");
         return function () {
@@ -675,10 +711,20 @@
             if (!url) { if (onFail) onFail(); return; }
             // the load this card wants now (a ticket of its own, not the URL: the same picture loaded again after the
             // card gave it back is another load): a late picture for an older load is not put
+            if (node._artWant && node._artWant.url !== url) artCancel(node._artWant);   // an older picture still on its way
             var want = node._artWant = { url: url };
-            var im = new Image();
-            im.onerror = function () { if (onFail) onFail(); };
+            var im = want.im = new Image();
+            want.free = function () {
+                if (want.freed) return;
+                want.freed = true;
+                if (want.started) gate.busy--;
+                else { var at = gate.q.indexOf(want.job); if (at >= 0) gate.q.splice(at, 1); }
+                gateRun();
+            };
+            im.onerror = function () { want.free(); if (node._artWant !== want) return; if (onFail) onFail(); };
             im.onload = function () {
+                want.free(); gate.stats.done++;
+                if (node._artWant !== want) gate.stats.late++;
                 // a provider's "no picture" image (a few pixels, or a tiny logo) counts as no cover
                 if (im.naturalWidth < 60 || im.naturalHeight < 60) { if (onFail) onFail(); return; }
                 if (TV.DEV) {
@@ -695,7 +741,14 @@
                 };
                 if (im.decode) im.decode().then(go, go); else go();
             };
-            im.src = url;
+            want.job = {
+                stale: function () { return node._artWant !== want || !!(live && !live()); },
+                focused: function () { var c = node.parentNode; return !!(c && c.classList && c.classList.contains("is-focused")); },
+                start: function () { want.started = true; gate.stats.start++; im.src = url; },
+                at: Math.floor(Date.now() / 50)
+            };
+            gate.q.push(want.job);
+            gateRun();
         };
     }
     /* A movie cover's tick (watched) or progress bar, from its resume point. Drawn when the card is made, and
@@ -732,12 +785,26 @@
     }
     TV.card = {
         refreshMarks: refreshMarks,
-        /* A kept poster card for its title's item again (a corrected name or year): put in place, together. A new
-           picture can't be: false, the caller makes the card again. Cards that are not posters: true, nothing to do. */
+        /* what the card shows differs from this item (its name, year or picture) */
+        differs: function (c, item) {
+            var s = c && c._shown;
+            if (!s || !item) return false;
+            var name = (!item.virtual && item.name) ? item.name : (item.title || item.name || "");
+            return s.poster !== (item.poster || "") || (!!name && s.name !== name) || (!!item.year && s.year !== String(item.year));
+        },
+        /* A kept poster card for its title's item again (a corrected name, year or picture): put in place, together.
+           A new picture loads behind the one shown, which stays until the new one is ready, and stays if it never comes
+           (1.5.0.18 audit A1: the card was made again, blank until the new picture came, and the old one was lost when
+           it didn't). Never across titles: the caller only rebinds the same id. Cards that are not posters: true. */
         rebind: function (c, item) {
             var s = c && c._shown;
             if (!s || !item) return true;
-            if (s.poster !== (item.poster || "")) return false;
+            c._item = item;
+            if (s.poster !== (item.poster || "")) {
+                s.poster = item.poster || "";
+                // a card with a picture (or one on its way) loads the new one now; the others when they come on screen
+                if (c._loaded && c._art) c._art();
+            }
             var name = (!item.virtual && item.name) ? item.name : (item.title || item.name || "");
             if (name && s.name !== name) {
                 s.name = name;
@@ -761,7 +828,7 @@
                1.5.0.12 audit A1). A picture left there anyway goes too. */
             c._artGen = (c._artGen || 0) + 1;
             var art = c.querySelector ? c.querySelector(".card__art") : null;
-            if (art) art._artWant = null;
+            if (art) { artCancel(art._artWant); art._artWant = null; }
             if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); }
             var fb = c.querySelector ? c.querySelector(".card__fallback") : null;
             if (fb) fb.style.display = "";
@@ -770,6 +837,7 @@
         },
         poster: function (item) {
             hookMarks();
+            var item0 = item;
             var displayName = (!item.virtual && item.name) ? item.name : (item.title || item.name);
             var c = el("div", "card card--poster"), art = el("div", "card__art");
             art.appendChild(el("div", "card__fallback", esc(displayName)));
@@ -786,7 +854,8 @@
             c._artSub = sub;
             c._art = function () {
                 // The provider's cover first; if it is missing or broken, TMDB's. Only while this load is the card's
-                // own (TV.card.release starts a new one).
+                // own (TV.card.release starts a new one), for the item the card has now (TV.card.rebind).
+                var item = c._item || item0;
                 var found = null, failed = !item.poster, swapped = false, gen = c._artGen = (c._artGen || 0) + 1;
                 function live() { return c._artGen === gen; }
                 function fromTmdb() { if (live() && failed && found && found.poster && !swapped) { swapped = true; artLoader(art, found.poster, null, null, live)(); } }
@@ -795,8 +864,11 @@
                     if (!m) return;
                     found = m; fromTmdb();
                     if (m.imdb || (!item.year && m.year)) TV.later(function () {
+                        // a later load, or a year the feed has given since, wins (1.5.0.18 audit M1: a late answer put
+                        // 1994 over the corrected 2021)
+                        if (!live()) return;
                         if (m.imdb) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
-                        if (!item.year && m.year) sub.textContent = m.year;
+                        if (!c._shown.year && !(c._item && c._item.year) && m.year) sub.textContent = m.year;
                     });
                 });
             };
