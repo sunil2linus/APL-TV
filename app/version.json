@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.13",
+ "version": "1.5.0.14",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.13: rows keep the selected title on screen after a rotation, the first swipe after a new Top Rated title works, Back no longer brings the phone code back, and an older app package is told to install the new APK",
+ "notes": "Aura TV 1.5.0.14: a corrected title shows its new name and picture, See All gets Movies and Series filters as soon as both kinds are there, and ticking a title as watched only touches its own covers",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

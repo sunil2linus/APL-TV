@@ -379,9 +379,22 @@
             return items;
         }
         /* a kept card, for its title's new item (the See All card: its list and count) */
+        /* The same title with a new name or picture (a feed that corrected an entry): the name is put in place, a new
+           picture makes the card again (false), so a kept card never shows the old one (1.5.0.12 audit U1) */
         function reuseCard(c, it) {
+            var was = c._vodItem;
+            if (it.seeAll) { c._vodItem = it; it._countEl = c.querySelector(".card__seeall"); if (it._countEl) it._countEl.textContent = seeAllText(it); return; }
+            if (was && was !== it && c._item) {
+                if ((was.poster || "") !== (it.poster || "")) return false;
+                var nameOf = function (x) { return (!x.virtual && x.name) ? x.name : (x.title || x.name || ""); };
+                if (nameOf(was) !== nameOf(it)) {
+                    var cap = c.querySelector(".card__cap"), fb = c.querySelector(".card__fallback");
+                    if (cap) cap.textContent = nameOf(it);
+                    if (fb) fb.textContent = nameOf(it);
+                }
+                if (c._item === was) c._item = it;
+            }
             c._vodItem = it;
-            if (it.seeAll) { it._countEl = c.querySelector(".card__seeall"); if (it._countEl) it._countEl.textContent = seeAllText(it); }
         }
         function addRow(row) {
             var items = rowItems(row), kind = row.kind || "poster";
@@ -468,7 +481,9 @@
            page again at each change (My List, a title found) reloaded every poster and flickered the page. */
         var rowCache = {}, heroSig = "";
         function rowKey(row) { return (row.kind || "poster") + "|" + row.title; }
-        function itemsSig(items) { return (items || []).map(function (x) { return x.id || (x.item && x.item.id) || ""; }).join(","); }
+        // a title's id, and its name and picture: a row whose titles stay but one of them was corrected is not "the same"
+        function itemSig(x) { return (x.id || (x.item && x.item.id) || "") + (x.item ? "" : "~" + (x.name || x.title || "") + "~" + (x.poster || "")); }
+        function itemsSig(items) { return (items || []).map(itemSig).join(","); }
         function draw(d) {
             var rows = d.rows || [];
             if (heroEl.parentNode !== page || rowsEl.parentNode !== page || page.childNodes.length !== 2) {
@@ -578,7 +593,7 @@
         var lastSig = "";
         function rowSig(rows) {
             return (rows || []).map(function (r) {
-                return r.title + ":" + (r.items || []).map(function (x) { return x.id || (x.item && x.item.id) || ""; }).join(",");
+                return r.title + ":" + itemsSig(r.items);
             }).join("|");
         }
         function render() {
@@ -982,6 +997,16 @@
                 (list || []).forEach(function (x) { if (!have[x.id]) { have[x.id] = 1; g.src.push(x); } });
                 if (g.src.length === n0) return;
                 if (g.row) g.row.all = g.src.slice();
+                // the first series in a list of movies (or the reverse): the Movies / Series filters come, the pill in
+                // use stays the same pill (1.5.0.12 audit U2: they only came with a grid opened again)
+                var np = pillsOf(g);
+                if (np.length !== g.pills.length) {
+                    var curK = g.pills[g.p] && g.pills[g.p].k;
+                    g.pills = np; g.p = 0;
+                    np.forEach(function (p, i) { if (p.k === curK) g.p = i; });
+                    g.pillSig = null;
+                    drawPills(g);
+                }
                 g.pending = true;
                 applyUpdate(g);
             });

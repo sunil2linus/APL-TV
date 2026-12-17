@@ -331,7 +331,8 @@
     var merged = null;
     var listeners = [];
     function onChange(fn) { listeners.push(fn); }
-    function fire(what) { if (TV.mark) TV.mark("data:" + (what || "catalog")); listeners.forEach(function (fn) { try { fn(what || "catalog"); } catch (e) { TV.log("listener: " + e.message); } }); }
+    /* ids (optional, "resume" only): the titles whose resume point changed, so a screen updates only their covers */
+    function fire(what, ids) { if (TV.mark) TV.mark("data:" + (what || "catalog")); listeners.forEach(function (fn) { try { fn(what || "catalog", ids); } catch (e) { TV.log("listener: " + e.message); } }); }
 
     function rebuild() {
         var list = sources(), many = list.length > 1;
@@ -1086,7 +1087,7 @@
         });
         trimResumes(r);
         TV.save("resume", r);
-        fire("resume");
+        fire("resume", [item.id]);
         if (resave) TV.idb.set("catm:" + item.src, pack(cats[item.src].movies, "movies", item.src));
         // the same on your Jellyfin or Emby server (js/media.js; other sources: nothing)
         if (TV.media && TV.media.played) TV.media.played(item, eps, on).then(function (ok) { if (ok && on) serverHas(keys); });
@@ -1111,7 +1112,7 @@
             if (keys.length > 500) keys.sort(function (a, b) { return f[a] - f[b]; }).slice(0, keys.length - 500).forEach(function (k) { delete f[k]; });
             TV.save("resumeForgot", f);
         }
-        fire("resume");
+        fire("resume", [item.id]);
     }
     /* When each title was taken out of Continue Watching: a media server's older resume point does not bring it back */
     function forgotten() { return TV.load("resumeForgot", {}) || {}; }
@@ -1152,7 +1153,7 @@
         if (!changed) return false;
         trimResumes(r);
         TV.save("resume", r);
-        fire("resume");
+        fire("resume");          // many titles at once, and the media server's deletions: every cover checked
         return true;
     }
     /* "Recently Watched": what you played lately, finished or not, the latest first (marks by hand left out) */
