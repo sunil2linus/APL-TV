@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.229",
+ "version": "1.5.0.0",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "No resume question at start-up: Continue Watching resumes movies and episodes, and Live TV opens on Recent playing your last channel. Streams that fit your measured internet speed are picked first.",
+ "notes": "Aura TV 1.5.0: no resume question at start-up (Continue Watching resumes, Live TV opens on Recent playing your last channel), and streams that fit your internet speed are picked first.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
