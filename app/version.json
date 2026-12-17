@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.9",
+ "version": "1.5.0.10",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Live TV and the Guide stay still: a step in the Guide only moves the focus, the channel list and the live bar update their text in place instead of being rebuilt, and media server tabs, VOD Diagnostics and Multiview no longer redraw on unrelated changes",
+ "notes": "Watched ticks: Mark as Watched / Unwatched and finished movies now update the tick and progress bar on every cover right away (Home rows, See All, title pages) instead of only after a row happened to be rebuilt.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
