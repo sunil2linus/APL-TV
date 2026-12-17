@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.21",
+ "version": "1.5.0.22",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.21: a changed cover loads behind the old one, which stays if the new one fails, and corrected titles show the same on the card and in the header",
+ "notes": "Aura TV 1.5.0.22: covers download a few at a time, the one in focus first, and stop for cards already passed",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
