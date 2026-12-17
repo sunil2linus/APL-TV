@@ -684,7 +684,7 @@
                     if (st.n % 40 === 0) TV.log("art stats: " + st.n + " pictures, average width " + Math.round(st.w / st.n) + " px, wider than 400: " + st.big + ", widest " + st.max + ", from TMDB: " + st.tmdb);
                 }
                 if (live && !live()) return;
-                var go = function () { TV.artLater(node, function () { if (node._artWant === url && (!live || live())) putArt(node, im); }); };
+                var go = function () { TV.artLater(node, function () { if (node._artWant === url && (!live || live())) putArt(node, im); }, url); };
                 if (im.decode) im.decode().then(go, go); else go();
             };
             im.src = url;
