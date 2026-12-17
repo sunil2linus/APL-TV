@@ -1288,31 +1288,80 @@ body.is-mobile .frun__finish { width: 100%; max-width: 640px; }
 body.is-mobile .wfocus { top: 0 !important; left: 0 !important; right: 0 !important; width: auto !important; box-sizing: border-box;
     background: linear-gradient(180deg, #06070b 0%, #06070b 74%, rgba(6,7,11,0) 100%) !important; }
 body.is-mobile .home.is-rows .hero { opacity: 0 !important; }
-body.is-mobile-land .wfocus { height: 236px !important; padding: 22px 30% 0 48px !important; }
-body.is-mobile-land .wfocus .wfocus__title { font-size: 40px !important; margin-bottom: 8px !important; }
-body.is-mobile-land .wfocus .wfocus__meta { font-size: 20px !important; margin-bottom: 10px !important; }
-body.is-mobile-land .wfocus .wfocus__plot { font-size: 21px !important; line-height: 1.42 !important; height: 60px !important; }
-body.is-portrait .wfocus { height: 300px !important; padding: 28px 24px 0 24px !important; }
-body.is-portrait .wfocus .wfocus__title { font-size: 36px !important; white-space: normal !important; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-body.is-portrait .wfocus .wfocus__meta { font-size: 19px !important; margin-bottom: 10px !important; }
-body.is-portrait .wfocus .wfocus__plot { font-size: 20px !important; line-height: 1.42 !important; height: 114px !important; }
+body.is-mobile-land .wfocus { height: 270px !important; padding: 22px 26% 0 48px !important; }
+body.is-mobile-land .wfocus .wfocus__title { font-size: 48px !important; margin-bottom: 8px !important; }
+body.is-mobile-land .wfocus .wfocus__meta { font-size: 25px !important; margin-bottom: 10px !important; }
+body.is-mobile-land .wfocus .wfocus__plot { font-size: 27px !important; line-height: 1.4 !important; height: 76px !important; }
+body.is-portrait .wfocus { height: 340px !important; padding: 28px 24px 0 24px !important; }
+body.is-portrait .wfocus .wfocus__title { font-size: 42px !important; white-space: normal !important; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+body.is-portrait .wfocus .wfocus__meta { font-size: 24px !important; margin-bottom: 10px !important; }
+body.is-portrait .wfocus .wfocus__plot { font-size: 25px !important; line-height: 1.42 !important; height: 107px !important; }
 /* the cover in focus grows from its top edge: down and out, never up over the row's title */
 body.is-mobile:not(.is-light) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; }
 body.is-mobile .card { transform-origin: 50% 0; }
 
 /* See All on a phone held sideways: its name, filters and the title's plot below the top bar (still there to go to
-   another tab), the plot shorter, the covers right under it */
-body.is-mobile-land .wgrid .wgrid__head { left: 48px !important; top: 126px !important; font-size: 26px !important; }
+   another tab); once the covers are scrolled the bar slides away and all of it moves up into its room */
+body.is-mobile-land .wgrid .wgrid__head { left: 48px !important; top: 126px !important; font-size: 30px !important; }
 body.is-mobile-land .wgrid__pills { right: 48px !important; top: 120px !important; }
-body.is-mobile-land .wgrid__pills > div { font-size: 20px !important; padding: 7px 18px !important; margin-right: 10px !important; }
-body.is-mobile-land .wgrid__info { left: 48px !important; right: 48px !important; top: 176px !important; height: 150px !important; }
-body.is-mobile-land .wgrid__info .wfocus__title { font-size: 32px !important; margin-bottom: 6px !important; }
-body.is-mobile-land .wgrid__info .wfocus__meta { font-size: 19px !important; margin-bottom: 8px !important; }
-body.is-mobile-land .wgrid__info .wfocus__plot { font-size: 20px !important; line-height: 1.4 !important; height: 56px !important; }
-body.is-mobile-land .wgrid .vod__grid { top: 330px !important; }
+body.is-mobile-land .wgrid__pills > div { font-size: 24px !important; padding: 8px 20px !important; margin-right: 10px !important; }
+body.is-mobile-land .wgrid__info { left: 48px !important; right: 48px !important; top: 180px !important; height: 180px !important; }
+body.is-mobile-land .wgrid__info .wfocus__title { font-size: 40px !important; margin-bottom: 6px !important; }
+body.is-mobile-land .wgrid__info .wfocus__meta { font-size: 24px !important; margin-bottom: 8px !important; }
+body.is-mobile-land .wgrid__info .wfocus__plot { font-size: 26px !important; line-height: 1.4 !important; height: 73px !important; }
+body.is-mobile-land .wgrid .vod__grid { top: 366px !important; }
+/* as many covers a line as the phone's width holds, edge to edge (seven at TV width ran off the screen) */
+body.is-mobile-land .wgrid .vod__gridin { left: 0; right: 0; grid-template-columns: repeat(auto-fill, 220px); justify-content: space-between; }
+body.is-mobile-land .wgrid > *, body.is-mobile-land .wgrid .wgrid__head { transition: transform 200ms ease; }
+body.is-mobile-land.is-scrolled .wgrid > *, body.is-mobile-land.is-scrolled .wgrid .vod__grid { transform: translateY(-100px); }
+body.is-mobile-land.is-scrolled .wgrid .vod__grid { bottom: -100px !important; }
+body.is-portrait .wgrid__head { font-size: 30px !important; }
+body.is-portrait .wgrid__pills > div { font-size: 23px !important; }
+body.is-portrait .wgrid__info { top: 214px !important; height: 190px !important; }
+body.is-portrait .wgrid__info .wfocus__title { font-size: 36px !important; margin-bottom: 6px !important; }
+body.is-portrait .wgrid__info .wfocus__meta { font-size: 23px !important; margin-bottom: 8px !important; }
+body.is-portrait .wgrid__info .wfocus__plot { font-size: 24px !important; line-height: 1.4 !important; height: 100px !important; }
+body.is-portrait .wgrid .vod__grid { top: 410px !important; }
+/* the cover in focus: a white ring (it does not grow, so it never crosses the grid's edge) */
+body.is-mobile .wgrid .card.is-focused .card__art { box-shadow: 0 0 0 4px #fff, 0 16px 30px rgba(0,0,0,0.5) !important; }
 /* a tap opens the title straight away: the cover in focus only marks whose plot shows, without growing past the grid's edge */
 body.is-mobile .wgrid .card.is-focused { transform: none !important; }
 body.is-mobile .wgrid .card.is-focused::before { opacity: 0 !important; }
+
+/* ---------- 19. Phones: text big enough to read at a glance ----------
+   A phone shows the 1920-wide TV page squeezed into a few inches, so its text is sized up here: row names, the
+   covers' names, plots, the title page, episodes, settings, menus, dialogs and the channel lists. */
+body.is-mobile .row__title { font-size: 34px !important; height: 56px !important; }
+body.is-mobile .row__title small { font-size: 24px !important; }
+body.is-mobile .card__cap, body.is-mobile .card__title { font-size: 27px !important; }
+body.is-mobile .card__sub { font-size: 23px !important; }
+body.is-mobile .card__wtitle { font-size: 30px !important; }
+body.is-mobile .card__wsub { font-size: 23px !important; }
+body.is-mobile-land .hero__title { font-size: 56px !important; }
+body.is-mobile .hero__meta, body.is-mobile .detail__meta { font-size: 25px !important; }
+body.is-mobile .hero__desc, body.is-mobile .detail__desc { font-size: 27px !important; line-height: 1.4 !important; }
+body.is-mobile-land .hero__desc { width: 920px !important; }
+body.is-mobile-land .detail__desc { width: 1000px !important; }
+body.is-mobile-land .detail__title { font-size: 54px !important; }
+body.is-mobile .detail__people { font-size: 23px !important; }
+body.is-mobile .ep__n { font-size: 22px !important; }
+body.is-mobile .ep__t { font-size: 27px !important; }
+body.is-mobile .ep__d { font-size: 23px !important; line-height: 1.38 !important; }
+body.is-mobile .srow { font-size: 28px !important; }
+body.is-mobile .srow__value { font-size: 25px !important; }
+body.is-mobile .srow__section { font-size: 23px !important; }
+body.is-mobile .sheet__desc { font-size: 25px !important; }
+body.is-mobile .menu__item { font-size: 29px !important; }
+body.is-mobile .alert__msg, body.is-mobile .alert__text { font-size: 26px !important; }
+body.is-mobile .person__meta, body.is-mobile .person__bio { font-size: 25px !important; }
+body.is-mobile-land .tab { font-size: 26px !important; }
+body.is-mobile .tvlive__chname { font-size: 25px !important; }
+body.is-mobile .tvlive__chprog { font-size: 20px !important; }
+body.is-mobile .tvlive__epgdesc, body.is-mobile .tvlive__epgntime { font-size: 21px !important; }
+body.is-mobile .tvlive__cat, body.is-mobile .vodsplit__cat { font-size: 24px !important; }
+body.is-mobile .lv__desc { font-size: 25px !important; }
+body.is-mobile .mlive__prog { font-size: 21px !important; }
+body.is-mobile .mlive__stitle { font-size: 29px !important; }
 
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }

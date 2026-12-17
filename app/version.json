@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.1",
+ "version": "1.5.0.2",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Phones: the plot of the title in focus shows again while you swipe the rows, every title (the last ones too) can reach the focus spot, rows settle neatly under the plot; the focused cover no longer covers its row's name; the top bar works from See All",
+ "notes": "Phones: See All shows the plot of the title in focus (swipe up/down for the line, sideways along it) and fits the screen; bigger text everywhere on phones (row names, titles, plots, title page, settings, menus, channels)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
