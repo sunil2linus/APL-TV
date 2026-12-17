@@ -308,6 +308,7 @@
 
         /* ---------- the hero ---------- */
         function drawHero(item) {
+            var heroKeep = heroNav && heroNav.index === 1 ? 1 : 0;     // the next featured title keeps Play or More Info in focus
             heroEl.innerHTML = "";
             if (!item) return;
             heroEl.appendChild(el("div", "hero__kicker", esc((cfg.kicker && cfg.kicker(item)) || "VOD")));
@@ -343,7 +344,7 @@
             if (heroOnDots && zone === -1 && TV.shell.focusOn() === "view") dots.classList.add("is-focused");
             heroEl.appendChild(dots);
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
-            heroNav.setTiles([play, more], 0);
+            heroNav.setTiles([play, more], heroKeep);
             if (zone !== -1 || heroOnDots || TV.shell.focusOn() !== "view") heroNav.blur();
             if (visible && zone === -1) TV.bg(item.backdrop || "");
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
@@ -686,10 +687,23 @@
             g.pills.forEach(function (p, i) {
                 var t = p.k === "sort" ? "Order: " + (g.f.top ? "Top Rated" : "Newest") : p.t, on = pillOn(g, p), foc = g.inPills && g.p === i;
                 var b = el("div", "", esc(t));
+                b._pillIdx = i;
                 b.style.cssText = "display:inline-block;margin-right:16px;padding:8px 22px;border-radius:30px;font-size:22px;font-weight:600;" +
                     (foc ? "background:#fff;color:#000;" : on ? "background:rgba(255,255,255,0.28);color:#fff;" : "background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.75);");
                 g.pillsEl.appendChild(b);
             });
+            fitPills(g);
+        }
+        /* Phones: room for the pills. When they wrap to a second line (Movies and Series both there, long labels), the
+           plot and the grid move down by what they need (css/tv2.css sec 21, --wgp). Measured only when the labels change. */
+        function fitPills(g) {
+            if (!isMobile() || !g.info || !g.el.parentNode) return;
+            var sig = g.pillsEl.textContent + "|" + document.body.className.indexOf("is-portrait");
+            if (g.pillSig === sig) return;
+            g.pillSig = sig;
+            g.el.style.setProperty("--wgp", "0px");
+            var need = Math.ceil(g.pillsEl.getBoundingClientRect().bottom + 10 - g.info.getBoundingClientRect().top);
+            if (need > 0) g.el.style.setProperty("--wgp", need + "px");
         }
         function filtered(g) {
             var f = g.f, out = g.src.filter(function (x) {
@@ -731,6 +745,18 @@
                 " <span class='wgrid__n' style='font-size:22px;font-weight:500;color:rgba(255,255,255,0.5);margin-left:14px'></span></div>"));
             g.pillsEl = el("div", "wgrid__pills");
             g.pillsEl.style.cssText = "position:absolute;right:96px;top:34px;";
+            // a tap on a pill (js/touch.js) switches that pill itself: it no longer goes through ▲ ◀ ▶ OK, which from
+            // a lower line stayed in the grid and opened a title instead (1.5.0.4 audit)
+            g.pillsEl._pillTap = function (idx) {
+                if (grid !== g || idx < 0 || idx >= g.pills.length) return;
+                if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+                g.p = idx;
+                pillOk(g);
+                g.inPills = false;
+                drawPills(g);
+                if (g.cards[g.i]) g.cards[g.i].classList.add("is-focused");
+                if (TV.sound && TV.sound.select) TV.sound.select();
+            };
             g.el.appendChild(g.pillsEl);
             // the focused title, described above the grid (as in the rows)
             g.info = el("div", "wgrid__info");
@@ -794,6 +820,22 @@
             TV.pushNav(gridScreen);
             gridUpdate(g);
         }
+        /* A rotation (or any change of the layout's size): the line step and the columns are measured again and the
+           cover in focus is put back at the top line at once, without a slide (1.5.0.4 kept the old step: the focused
+           cover ended up ~1,900 px off screen) */
+        function relayoutGrid(g) {
+            if (grid !== g || !g.cards.length) return;
+            g.step = 0; g.pillSig = null;
+            fitPills(g);
+            var i = g.i, cols = gridCols(g);
+            g.tline = Math.floor(i / cols); g.col = i % cols;
+            g.inner.style.transition = "none";
+            focusGrid(i);
+            void g.inner.offsetHeight;
+            g.inner.style.transition = "";
+        }
+        TV.onLayout = TV.onLayout || [];
+        TV.onLayout.push(function () { if (grid) relayoutGrid(grid); });
         function lastLine(g) { return Math.max(0, Math.floor((g.items.length - 1) / gridCols(g))); }
         function colW(g) { return g.cards.length > 1 && g.cards[1].offsetTop === g.cards[0].offsetTop ? (g.cards[1].offsetLeft - g.cards[0].offsetLeft) || 240 : 240; }
         /* the focus on a cover of the grid, the grid left where the finger put it (focusGrid moves it) */
