@@ -305,6 +305,10 @@
                 ]);
             }
         });
+        // fork: the speed Play goes by (js/netspeed.js); OK forgets it, the next play measures again
+        if (TV.netSpeed) rows.push({ label: T("Connection Speed"), value: TV.netSpeed.label(), acc: "chevron",
+            desc: T("Measured while you watch, from the stream itself, and updated every play. Play takes the best quality this speed keeps up with. OK measures again from the next play."),
+            run: function () { TV.netSpeed.forget(); TV.toast(T("Speed is measured again on the next play")); redraw(); } });
         // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),

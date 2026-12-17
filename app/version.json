@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.227",
+ "version": "1.4.17.228",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.4.17.227: a new five-step first-run setup over Home (name, Customize Home, IPTV / Media Server, Service Provider, TMDB key); Home starts with English only",
+ "notes": "Play now picks the best quality your connection keeps up with: speed is measured during real playback (every play updates it), with a 2-second check only when there is no recent reading. Settings › Connection Speed shows it.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -38,6 +38,7 @@
   "js/meta.js",
   "js/mkv.js",
   "js/player.js",
+  "js/netspeed.js",
   "js/ui.js",
   "js/live.js",
   "js/guide.js",
