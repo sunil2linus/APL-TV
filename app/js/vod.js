@@ -461,7 +461,7 @@
                 if (dirty) render(true);
                 else {
                     if (coverStale) grid.refreshCard(grid.index);
-                    grid.relayout();
+                    grid.refit();
                     paintFocus();
                 }
                 coverStale = false;
