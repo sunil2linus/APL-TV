@@ -784,44 +784,75 @@
            7th line from the last one built, the lines up to 11 past it (with 4 lines on screen: at line 5 of 12,
            lines 13 to 16 come). Pictures only load around the focus (artWindow, the picture gate). */
         var GRID_START = 12, GRID_AHEAD = 11, GRID_NEAR = 7;
+        // Sparse slots keep absolute item indices for touch, sort and paging. Only
+        // one contiguous band of complete rows owns DOM nodes. Padding preserves
+        // the global scroll coordinate, including while dragging backwards.
+        function rowsBehind() { return TV.SMALL ? 16 : 36; }
         function gridAhead(g, line) {
-            var cols = gridCols(g), built = Math.ceil(g.cards.length / cols);
-            if (g.cards.length < g.items.length && line + 1 >= built - GRID_NEAR) addCards(g, (line + 1 + GRID_AHEAD) * cols);
+            var cols = gridCols(g), built = Math.ceil(g.cards.length / cols), start = g.first || 0;
+            var first = Math.max(0, line - rowsBehind()) * cols;
+            if (start % cols || (start && line * cols < start + 8 * cols) ||
+                    first > start + 6 * cols || built > line + 1 + GRID_AHEAD + 8) {
+                mountBand(g, g.items, first, Math.min(g.items.length, (line + GRID_START) * cols));
+            } else if (g.cards.length < g.items.length && line + 1 >= built - GRID_NEAR) {
+                addCards(g, (line + 1 + GRID_AHEAD) * cols);
+            }
         }
         function gridCols(g) {
             if (document.body && document.body.classList.contains("is-portrait")) return 3;
-            if (g && g.cards && g.cards.length > 1) {
-                var t0 = g.cards[0].offsetTop;
-                for (var c = 1; c < Math.min(g.cards.length, 10); c++) {
-                    if (g.cards[c].offsetTop > t0 + 10) return c;
+            var start = g.first || 0;
+            if (g.cards.length > start + 1) {
+                var t0 = g.cards[start].offsetTop;
+                for (var c = 1; c < Math.min(g.cards.length - start, 10); c++) {
+                    if (g.cards[start + c].offsetTop > t0 + 10) return c;
                 }
             }
+            if (g.inner && isMobile()) {
+                var tracks = getComputedStyle(g.inner).gridTemplateColumns;
+                if (tracks && /^[\d.]+px( [\d.]+px)*$/.test(tracks)) return tracks.split(" ").length;
+            }
             return 7;
+        }
+        function mountBand(g, next, first, cap) {
+            var old = new Map(), cards = [], k;
+            for (k = g.first || 0; k < g.cards.length; k++) old.set(g.items[k].id, g.cards[k]);
+            for (k = first; k < cap; k++) {
+                var it = next[k], c = old.get(it.id) || TV.card.poster(it);
+                old.delete(it.id);
+                c._wgridIdx = k;
+                cards[k] = c;
+            }
+            // Remove the outgoing rows first. Advancing the band should never
+            // detach and reinsert every retained cover just to skip a prefix.
+            var gone = [];
+            for (k = g.first || 0; k < g.cards.length; k++) {
+                var prev = g.cards[k];
+                if (cards[prev._wgridIdx] === prev) continue;
+                gone.push(prev);
+                g.inner.removeChild(prev);
+            }
+            var at = g.inner.firstChild;
+            for (k = first; k < cap; k++) {
+                if (cards[k] === at) at = at.nextSibling;
+                else g.inner.insertBefore(cards[k], at);
+            }
+            if (gone.length) TV.card.releaseAll(gone);
+            g.first = first; g.items = next; g.cards = cards;
+            if (g.held) g.held = g.held.filter(function (h) { return h._loaded; });
+            g.inner.style.paddingTop = (first ? first / gridCols(g) * g.step : 0) + "px";
+            addCards(g, cap);
         }
         /* The grid's list again (a filter, the order, titles found since): each title still there keeps its cover card
            (and its picture), new ones are made, the ones gone leave. 1.5.0.4 emptied the grid: every cover went back to
            blue and came again. */
         function refill(g, keepId) {
-            var next = filtered(g), cols = gridCols(g), j = 0, old = {};
+            var next = filtered(g), cols = gridCols(g), j = 0;
             if (keepId) next.forEach(function (x, k) { if (x.id === keepId) j = k; });
-            g.cards.forEach(function (c, i) { var x = g.items[i]; if (x && !old[x.id]) old[x.id] = c; });
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
-            var cap = Math.min(next.length, Math.max(GRID_START * cols, g.cards.length, (Math.floor(j / cols) + 1 + GRID_AHEAD) * cols)), cards = [];
-            for (var k = 0; k < cap; k++) {
-                var c = old[next[k].id];
-                if (c) delete old[next[k].id]; else c = TV.card.poster(next[k]);
-                c._wgridIdx = k; c.classList.remove("is-focused");
-                cards.push(c);
-            }
-            var at = g.inner.firstChild;
-            cards.forEach(function (c) { if (c === at) at = at.nextSibling; else g.inner.insertBefore(c, at); });
-            while (at) { var nx = at.nextSibling; g.inner.removeChild(at); at = nx; }
-            /* the cards that left give their pictures back now (1.5.0.15 audit F2: an empty result kept 28 detached
-               covers with pictures, as artWindow, which gives them back, only runs with a card in focus) */
-            for (var gone in old) TV.card.release(old[gone]);
-            g.items = next; g.cards = cards;
-            if (g.held) g.held = g.held.filter(function (h) { return h._loaded; });
-            addCards(g, cap);
+            var line = Math.floor(j / cols), first = Math.max(0, line - rowsBehind()) * cols;
+            var cap = Math.min(next.length, Math.max((line + GRID_START) * cols,
+                Math.min(g.cards.length, (line + GRID_START + 8) * cols)));
+            mountBand(g, next, first, cap);
             g.i = 0;
             /* the same title, drawn as it is now: the header keeps it (no redraw). Corrected: drawn again, its new
                identity taken only once its contents are (1.5.0.18 audit M1: the header read the old name) */
@@ -844,10 +875,10 @@
             g.pillSig = null;
             drawPills(g);
         }
-        /* kept cards for their titles' new items (a corrected name or year in place; a new picture: a new card) */
+        /* Refresh a kept card in place when its title changes. */
         function rebindGrid(g) {
             var made = false;
-            for (var k = 0; k < g.cards.length; k++) {
+            for (var k = g.first || 0; k < g.cards.length; k++) {
                 var c = g.cards[k], it = g.items[k];
                 if (!c || !it || !c._item || c._item.id !== it.id) continue;
                 // the same object, corrected in place, counts too (1.5.0.18 audit M1): compared with what the card shows
@@ -862,8 +893,9 @@
                     if (g.held) g.held = g.held.filter(function (h) { return h !== c; });
                     made = true;
                 } else c._item = it;
-                if (k === g.i && !g.inPills) gridInfo(g, it);
             }
+            // Rating-only edits can change the header without changing a card.
+            if (!g.inPills) gridInfo(g, g.items[g.i]);
             if (made) { var cols = gridCols(g), line = Math.floor(g.i / cols); artWindow(g, line, line + 4); }
         }
         function applyUpdate(g) {
@@ -968,6 +1000,12 @@
         function relayoutGrid(g) {
             if (grid !== g || !g.cards.length) return;
             g.step = 0; g.pillSig = null;
+            // Re-align the first mounted index to the new column count.
+            if (g.first) {
+                var cols = gridCols(g), line = Math.floor(g.i / cols);
+                mountBand(g, g.items, Math.max(0, line - rowsBehind()) * cols,
+                    Math.min(g.items.length, (line + GRID_START) * cols));
+            }
             fitPills(g);
             var i = g.i;
             g.inner.style.transition = "none";
@@ -994,7 +1032,7 @@
             g.held = still;
         }
         function lastLine(g) { return Math.max(0, Math.floor((g.items.length - 1) / gridCols(g))); }
-        function colW(g) { return g.cards.length > 1 && g.cards[1].offsetTop === g.cards[0].offsetTop ? (g.cards[1].offsetLeft - g.cards[0].offsetLeft) || 240 : 240; }
+        function colW(g) { return g.cards.length > g.first + 1 && g.cards[g.first + 1].offsetTop === g.cards[g.first].offsetTop ? (g.cards[g.first + 1].offsetLeft - g.cards[g.first].offsetLeft) || 240 : 240; }
         /* the focus on a cover of the grid, the grid left where the finger put it (focusGrid moves it) */
         function touchFocus(g, i) {
             if (grid !== g || !g.cards.length) return;
@@ -1032,7 +1070,10 @@
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
             g.i = i;
             if (!g.inPills) g.cards[i].classList.add("is-focused");
-            if (!g.step && g.cards.length > cols) g.step = g.cards[cols].offsetTop - g.cards[0].offsetTop;
+            if (!g.step && g.cards.length > g.first + cols) {
+                g.step = g.cards[g.first + cols].offsetTop - g.cards[g.first].offsetTop;
+                if (g.first) g.inner.style.paddingTop = (g.first / cols * g.step) + "px";
+            }
             var line = Math.floor(i / cols), step = g.step || 440;
             g.inner.style.transform = "translate3d(0, " + (-line * step) + "px, 0)";   // the focused line at the top, under its description
             /* a finger's next sideways drag starts from the cover in focus now, wherever the focus came from (a title
@@ -1081,6 +1122,9 @@
         var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);
         function closeGrid() {
             if (!grid) return;
+            clearTimeout(grid.pendT);
+            TV.card.releaseAll(grid.held || []);
+            grid.held = [];
             if (grid.el.parentNode) grid.el.parentNode.removeChild(grid.el);
             grid = null;
             TV.popNav(gridScreen);

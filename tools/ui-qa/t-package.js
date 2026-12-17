@@ -7,7 +7,8 @@ for(const dev of ['tv','land']){
   const sleep=ms=>new Promise(r=>setTimeout(r,ms)),notes=[];TV.toast=x=>notes.push(x);
   const rows=()=>[...document.querySelectorAll('#v-settings .srow')],byText=s=>rows().find(x=>x.querySelector('.srow__label')?.textContent===s);
   APLAndroid.version=()=>'1.5.0.4';window.TV_UPDATE_RAW='/test/';
-  window.fetch=async()=>({ok:true,status:200,text:async()=>JSON.stringify({version:TV.VERSION,platforms:{android:{package:'1.5.0.12'}}})});
+  const release={body:'Aura TV 1.5.0.12 for Android',assets:[{name:'aura-tv-android.apk',size:1234,state:'uploaded'}]};
+  window.fetch=async url=>({ok:true,status:200,text:async()=>JSON.stringify(url.includes('/releases/tags/') ? release : {version:TV.VERSION,platforms:{android:{package:'1.5.0.12'}}})});
   TV.setPref('packageNeeded','');
   TV.shell.go('settings',true);await sleep(500);
   const before=!!byText('Install the New App Package');

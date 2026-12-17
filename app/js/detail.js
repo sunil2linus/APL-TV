@@ -66,7 +66,7 @@
         if (opts.push && item && isOpen) history.push(item);
         else if (opts.push && item && !isOpen && lastClosed) history.push(lastClosed);
         else if (!opts.push && !opts.back) history = [];
-        item = it; meta = null; pg = null; btnFocus = null; btnMoved = false; btnIds = []; paintedZone = null; certInfo = null; keptTitle = null; keptStrips = {}; titleShown = false; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
+        item = it; meta = null; pg = null; btnFocus = null; btnMoved = false; btnIds = []; paintedZone = null; certInfo = null; keptTitle = null; keptStrips = {}; seasons = {}; seasonKeys = []; seasonIndex = 0; epStrip = null; castStrip = null; extras = []; extraLists = {}; zone = "btns"; tmdbTv = 0;
         var my = ++token, wantResume = !!(opts.resume && it.kind === "series");
         isOpen = true;
         root.classList.add("is-open");
@@ -234,46 +234,31 @@
 
     /* ---------- drawing ----------
        The page is drawn again as its parts arrive (TMDB, the age rating, the saga, More Like This…), up to six times
-       in its first second. What did not change is kept, not made again: the title (or its logo, which used to show as
-       plain text first and then swap) and each row of covers whose titles are the same, so nothing on screen blinks. */
+       in its first second. Keep the heading and every unchanged row in place. */
     var btnIds = [], btnFocus = null, btnMoved = false, paintedZone = null;
-    var keptTitle = null, keptStrips = {}, titleShown = false, logoOk = TV.logoSeen || (TV.logoSeen = {});
+    var keptTitle = null, keptStrips = {};
     function titleNode(it, m) {
         var text = (!it.virtual && it.name) ? it.name : (m.title || it.title || it.name), logo = m.logo || "";
-        var k = text + "|" + logo + "|" + (meta === null ? 0 : 1);
-        if (keptTitle && keptTitle.k === k) return keptTitle.node;
-        if (keptTitle && keptTitle.logo && keptTitle.logo === logo && keptTitle.node.tagName === "IMG") { keptTitle.k = k; return keptTitle.node; }
-        var title = el("div", "detail__title", esc(text)), box = { k: k, node: title, logo: logo };
-        keptTitle = box;
-        if (logo && logoOk[logo]) {                   // its logo seen before: straight away
-            var im0 = el("img", "detail__logo"); box.node = im0; titleShown = true;
-            // seen before but not loading now (offline, gone): the name again, never a broken picture
-            im0.onerror = function () {
-                delete logoOk[logo];
-                if (keptTitle !== box || box.node !== im0) return;
-                box.node = title; box.logo = "";
-                if (im0.parentNode) im0.parentNode.replaceChild(title, im0);
-            };
-            im0.src = logo;
-            return im0;
+        if (keptTitle && keptTitle.logo === logo) {
+            if (keptTitle.title.textContent !== text) keptTitle.title.textContent = text;
+            return keptTitle.node;
         }
-        // The name waits a moment, unseen, for the logo (or for TMDB to say there is none), then fades in once
-        if (!titleShown && (logo || meta === null)) {
-            title.classList.add("is-waiting");
-            setTimeout(function () { title.classList.remove("is-waiting"); titleShown = true; }, logo ? 900 : 700);
-        } else titleShown = true;
+        // Leave the name readable until the logo has loaded. Both share a single
+        // layout slot so late artwork cannot move the description or actions.
+        var node = el("div", "detail__heading"), title = el("div", "detail__title", esc(text));
+        var box = keptTitle = { node: node, title: title, logo: logo };
+        node.appendChild(title);
         if (logo) {
             var im = el("img", "detail__logo is-new");
+            im.alt = "";
             im.onload = function () {
-                logoOk[logo] = 1;
                 if (keptTitle !== box) return;
-                box.node = im; titleShown = true;
-                if (title.parentNode) title.parentNode.replaceChild(im, title);
+                node.appendChild(im);
+                node.classList.add("has-logo");
             };
-            im.onerror = function () { if (keptTitle === box) { title.classList.remove("is-waiting"); titleShown = true; } };
             im.src = logo;
         }
-        return title;
+        return node;
     }
     function keptStrip(id, items, make, idOf) {
         var sig = items.map(idOf || function (x) { return x && (x.id || ""); }).join(","), was = keptStrips[id];

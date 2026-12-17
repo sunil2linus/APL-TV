@@ -656,6 +656,26 @@
     Grid.prototype.cardAt = function (i) { return this.cards[i]; };
     TV.Grid = Grid;
 
+    // Bounded session fallback. Only URLs are retained, never image elements.
+    var covers = new Map();
+    if (TV.profiles && TV.profiles.onChange) TV.profiles.onChange(function () { covers.clear(); });
+    function rememberCover(key, value) {
+        if (!key) return;
+        covers.delete(key);
+        if (covers.size >= 256) {
+            // Give failed replacements priority over ordinary recent successes.
+            var oldest = covers.keys().next().value;
+            if (covers.get(oldest).bad) {
+                var keys = covers.keys(), entry;
+                while (!(entry = keys.next()).done) {
+                    if (!covers.get(entry.value).bad) { oldest = entry.value; break; }
+                }
+            }
+            covers.delete(oldest);
+        }
+        covers.set(key, value);
+    }
+
     /* ---------- cards ---------- */
     function putArt(node, im) {
         var old = node.querySelector(".card__img");
@@ -674,9 +694,10 @@
        the focus is now), the focused one before all; a load whose card has moved on or given its picture back never
        starts, and one already on its way is stopped (TV.card.release). Only pictures: streams and providers don't
        come here. */
-    var gate = { q: [], busy: 0, stats: { start: 0, done: 0, late: 0, cancel: 0, drop: 0, peak: 0 } };
+    var gate = { q: [], busy: 0, paused: 0, stats: { start: 0, done: 0, late: 0, cancel: 0, drop: 0, peak: 0 } };
     function gateMax() { return TV.SMALL ? 4 : 6; }
     function gateRun() {
+        if (gate.paused) return;
         for (;;) {
             var live = [];
             for (var i = 0; i < gate.q.length; i++) { if (gate.q[i].stale()) gate.stats.drop++; else live.push(gate.q[i]); }
@@ -704,47 +725,67 @@
         if (want.started) { gate.stats.cancel++; try { im.src = ""; } catch (e) {} }
         want.free();
     }
-    function artLoader(node, url, size, onFail, live) {
+    function artLoader(node, url, size, onFail, live, onShown) {
         url = TV.sized(url, size || "w342");
         return function () {
             if (live && !live()) return;
             if (!url) { if (onFail) onFail(); return; }
             // the load this card wants now (a ticket of its own, not the URL: the same picture loaded again after the
             // card gave it back is another load): a late picture for an older load is not put
-            if (node._artWant && node._artWant.url !== url) artCancel(node._artWant);   // an older picture still on its way
+            if (node._artWant) artCancel(node._artWant);   // an older picture still on its way
             var want = node._artWant = { url: url };
             var im = want.im = new Image();
             want.free = function () {
                 if (want.freed) return;
                 want.freed = true;
+                clearTimeout(want.timer);
                 if (want.started) gate.busy--;
                 else { var at = gate.q.indexOf(want.job); if (at >= 0) gate.q.splice(at, 1); }
                 gateRun();
             };
-            im.onerror = function () { want.free(); if (node._artWant !== want) return; if (onFail) onFail(); };
+            function current() { return node._artWant === want && (!live || live()); }
+            function fail() {
+                if (want.freed) return;
+                want.free();
+                if (current() && onFail) onFail();
+            }
+            im.onerror = fail;
             im.onload = function () {
-                want.free(); gate.stats.done++;
-                if (node._artWant !== want) gate.stats.late++;
-                // a provider's "no picture" image (a few pixels, or a tiny logo) counts as no cover
-                if (im.naturalWidth < 60 || im.naturalHeight < 60) { if (onFail) onFail(); return; }
+                if (want.freed) return;
+                if (!current()) { gate.stats.late++; want.free(); return; }
+                if (im.naturalWidth < 60 || im.naturalHeight < 60) { fail(); return; }
                 if (TV.DEV) {
                     var st = TV._artStats = TV._artStats || { n: 0, w: 0, big: 0, tmdb: 0, max: 0 };
                     st.n++; st.w += im.naturalWidth; if (im.naturalWidth > 400) st.big++; if (url.indexOf("image.tmdb.org") >= 0) st.tmdb++; if (im.naturalWidth > st.max) st.max = im.naturalWidth;
                     if (st.n % 40 === 0) TV.log("art stats: " + st.n + " pictures, average width " + Math.round(st.w / st.n) + " px, wider than 400: " + st.big + ", widest " + st.max + ", from TMDB: " + st.tmdb);
                 }
-                if (live && !live()) return;
-                // the card may have given its picture back (and asked again) while this one decoded: checked before it
-                // takes a place in the picture lane, and again when it is put (1.5.0.15 audit F1)
-                var go = function () {
-                    if (node._artWant !== want || (live && !live())) return;
-                    TV.artLater(node, function () { if (node._artWant === want && (!live || live())) putArt(node, im); }, want);
-                };
-                if (im.decode) im.decode().then(go, go); else go();
+                // Keep the slot until decode settles. Painting has its own frame budget.
+                function ready() {
+                    if (want.freed) return;
+                    gate.stats.done++;
+                    want.free();
+                    if (!current()) return;
+                    TV.artLater(node, function () {
+                        if (!current()) return;
+                        putArt(node, im);
+                        if (onShown) onShown(url);
+                    }, want);
+                }
+                if (!im.decode) { ready(); return; }
+                try { im.decode().then(ready, fail); } catch (e) { fail(); }
             };
             want.job = {
                 stale: function () { return node._artWant !== want || !!(live && !live()); },
                 focused: function () { var c = node.parentNode; return !!(c && c.classList && c.classList.contains("is-focused")); },
-                start: function () { want.started = true; gate.stats.start++; im.src = url; },
+                start: function () {
+                    want.started = true; gate.stats.start++;
+                    want.timer = setTimeout(function () {
+                        if (want.freed) return;
+                        artCancel(want);
+                        if (current() && onFail) onFail();
+                    }, 15000);
+                    im.src = url;
+                },
                 at: Math.floor(Date.now() / 50)
             };
             gate.q.push(want.job);
@@ -785,12 +826,19 @@
     }
     TV.card = {
         refreshMarks: refreshMarks,
+        // Cancel a batch before running any newly freed slot. Otherwise queued work
+        // from a screen being discarded can start while its siblings are released.
+        releaseAll: function (cards) {
+            gate.paused++;
+            try { cards.forEach(TV.card.release); }
+            finally { gate.paused--; gateRun(); }
+        },
         /* what the card shows differs from this item (its name, year or picture) */
         differs: function (c, item) {
             var s = c && c._shown;
             if (!s || !item) return false;
             var name = (!item.virtual && item.name) ? item.name : (item.title || item.name || "");
-            return s.poster !== (item.poster || "") || (!!name && s.name !== name) || (!!item.year && s.year !== String(item.year));
+            return s.poster !== (item.poster || "") || (!!name && s.name !== name) || (item.year !== undefined && s.year !== String(item.year || ""));
         },
         /* A kept poster card for its title's item again (a corrected name, year or picture): put in place, together.
            A new picture loads behind the one shown, which stays until the new one is ready, and stays if it never comes
@@ -813,7 +861,7 @@
                 if (fb) fb.textContent = name;
             }
             var y = item.year ? String(item.year) : "";
-            if (y && s.year !== y) { s.year = y; if (c._artSub) c._artSub.textContent = y; }
+            if (item.year !== undefined && s.year !== y) { s.year = y; if (c._artSub) c._artSub.textContent = y; }
             return true;
         },
         /* a card far from the screen gives its picture back (memory): its name shows again, its glow goes, a picture
@@ -858,8 +906,32 @@
                 var item = c._item || item0;
                 var found = null, failed = !item.poster, swapped = false, gen = c._artGen = (c._artGen || 0) + 1;
                 function live() { return c._artGen === gen; }
-                function fromTmdb() { if (live() && failed && found && found.poster && !swapped) { swapped = true; artLoader(art, found.poster, null, null, live)(); } }
-                if (item.poster) artLoader(art, item.poster, null, function () { failed = true; fromTmdb(); }, live)();
+                var key = item.id && TV.profileKey("cover:" + (item.kind || "") + ":" + item.id);
+                var previous = key && covers.get(key), requested = item.poster || "";
+                function shown(url) { if (live()) rememberCover(key, { url: url }); }
+                function fromTmdb() {
+                    if (live() && failed && found && found.poster && !swapped) {
+                        swapped = true;
+                        artLoader(art, found.poster, null, null, live, shown)();
+                    }
+                }
+                function restore() {
+                    if (!live()) return;
+                    failed = true;
+                    if (!previous || previous.url === TV.sized(requested, "w342")) { fromTmdb(); return; }
+                    if (previous.bad !== requested || !(previous.until > Date.now())) {
+                        previous = { url: previous.url, bad: requested, until: Date.now() + 60000 };
+                        rememberCover(key, previous);
+                    }
+                    swapped = true;
+                    if (art.querySelector(".card__img")) return;
+                    artLoader(art, previous.url, null, function () {
+                        if (covers.get(key) === previous) covers.delete(key);
+                        swapped = false; fromTmdb();
+                    }, live)();
+                }
+                if (!requested || (previous && previous.bad === requested && previous.until > Date.now())) restore();
+                else artLoader(art, requested, null, restore, live, shown)();
                 if (TV.meta.enabled()) TV.meta.want(item, function (m) {
                     if (!m) return;
                     found = m; fromTmdb();
@@ -1053,7 +1125,7 @@
         if (closeOpenAlert) { var prev = closeOpenAlert; closeOpenAlert = null; prev(); }
         var root = TV.$("alert");
         root.innerHTML = "";
-        var box = el("div", "alert__box");
+        var box = el("div", "alert__box" + (o.boxClass ? " " + o.boxClass : ""));
         box.appendChild(el("h2", "alert__title", esc(o.title || "")));
         if (o.message) box.appendChild(el("p", "alert__msg", esc(o.message)));
         if (o.node) box.appendChild(o.node);                     // a QR code, a picture…
@@ -1064,7 +1136,11 @@
         root.appendChild(box);
         var closed = false;
         var nav = new TV.Nav({
-            onSelect: function (i) { close(); if (buttons[i].run) buttons[i].run(); },
+            onSelect: function (i) {
+                var b = buttons[i];
+                if (!b.keepOpen) close();
+                if (b.run) b.run();
+            },
             onBack: function () { close(); if (o.onCancel) o.onCancel(); }
         });
         function close() { if (closed) return; closed = true; if (closeOpenAlert === close) closeOpenAlert = null; root.classList.remove("is-open"); TV.popNav(nav); }

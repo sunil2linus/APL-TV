@@ -72,9 +72,15 @@
             return getText(baseUrl + "version.json");
         }).then(function (txt) {
             var v = JSON.parse(txt);
-            var pkgNeed = packageNeed(v);
+            return packageAvailable(v).then(function (available) {
+                return { version: v, available: available };
+            });
+        }).then(function (result) {
+            var v = result.version, pkgNeed = result.available;
             if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
-                if (pkgNeed) { if (manual || TV.pref("packageToldV2") !== pkgNeed) { TV.setPref("packageToldV2", pkgNeed); packageToast(pkgNeed); } }
+                if (pkgNeed === null) {
+                    if (manual) TV.toast(T("The Android download is not confirmed yet. Check again later."));
+                } else if (pkgNeed) { if (manual || TV.pref("packageToldV2") !== pkgNeed) { TV.setPref("packageToldV2", pkgNeed); packageToast(pkgNeed); } }
                 else if (manual && pkgUnknown) TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
                 else if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
                 return;
@@ -108,7 +114,8 @@
             return Promise.all(paths.map(function (p) { return getText(baseUrl + p).then(function (t) { files[p] = t; }); })).then(function () {
                 save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
                 TV.log("update " + v.version + " downloaded");
-                TV.toast(v.notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: v.notes }) : T("APL TV {v} is ready", { v: v.version }));
+                var notes = (v.notes || "").replace(/^(?:Aura|APL) TV [\d.]+:\s*/i, "");
+                TV.toast(notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: notes }) : T("APL TV {v} is ready", { v: v.version }));
                 // the package warning is not marked shown here: only "ready" was said. It comes after the restart,
                 // at the next check (1.5.0.15 audit F8: it was marked shown and never came)
                 restartWhenIdle(manual);
@@ -139,13 +146,35 @@
         var have = installedPackage();
         if (want && (!have || !/^\d+(\.\d+)*$/.test(have))) { pkgUnknown = true; TV.log("update: app package version unreadable (" + have + ")"); }
         if (!want || !have || !/^\d+(\.\d+)*$/.test(have)) { setNeed(""); return ""; }
-        var need = U.cmp(want, have) > 0 ? want : "";
-        setNeed(need);
-        return need;
+        return U.cmp(want, have) > 0 ? want : "";
+    }
+    // The OTA can land before the signed APK. Confirm the public asset once per
+    // package level. A missing or unreachable release must not block the web UI.
+    function packageAvailable(v) {
+        var need = packageNeed(v);
+        if (!need) { setNeed(""); return Promise.resolve(""); }
+        if (TV.pref("packageVerified") === need) { setNeed(need); return Promise.resolve(need); }
+        setNeed("");
+        var timer, deadline = new Promise(function (resolve) { timer = setTimeout(function () { resolve(false); }, 4000); });
+        var url = "https://api.github.com/repos/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tags/aura-tv-latest";
+        var ready = getText(url).then(function (text) {
+            var release = JSON.parse(text), version = /^Aura TV (\d+(?:\.\d+)+)\s/.exec(release.body || "");
+            return !!(version && U.cmp(version[1], need) >= 0 && (release.assets || []).some(function (a) {
+                return a.name === "aura-tv-android.apk" && a.state === "uploaded" && a.size > 0;
+            }));
+        }).catch(function () { return false; });
+        return Promise.race([ready, deadline]).then(function (ok) {
+            clearTimeout(timer);
+            if (!ok) return null;
+            TV.setPref("packageVerified", need);
+            setNeed(need);
+            return need;
+        });
     }
     function setNeed(p) { if ((TV.pref("packageNeeded") || "") !== p) TV.setPref("packageNeeded", p); }
+    function minimum(need) { return T("{v} or newer", { v: need || "?" }); }
     function packageToast(need) {
-        TV.toast(T("Install the app package {v} (.apk) once for its own changes: Settings › Updates.", { v: need }));
+        TV.toast(T("Install the app package {v} (.apk) once for its own changes: Settings › Updates.", { v: minimum(need) }));
     }
     /* Settings › Updates: where the new .apk is (a code to scan, the link) */
     var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/aura-tv-latest";
@@ -172,17 +201,31 @@
         if (TV.touchOn && TV.touchOn()) {
             var opens = canOpenPage() && !o.failed, buttons = [];
             if (opens) buttons.push({ label: T("Open the Download Page"), run: function () { if (!openLink(RELEASE)) showPackage({ failed: true }); } });
-            buttons.push({ label: T("Copy the Link"), run: function () { copyText(RELEASE); } });
+            var link = linkBox(!!o.qr), copying = false;
+            buttons.push({ label: T("Copy the Link"), keepOpen: true, run: function () {
+                if (copying) return;
+                copying = true;
+                copyText(RELEASE, function (ok) {
+                    copying = false;
+                    if (!link.isConnected || !TV.$("alert").classList.contains("is-open")) return;
+                    if (ok) { dismiss(); TV.toast(T("Link copied. Paste it into your browser.")); return; }
+                    if (link.querySelector(".alert__copyerror")) return;
+                    var error = document.createElement("div");
+                    error.className = "alert__copyerror"; error.setAttribute("role", "alert");
+                    error.textContent = T("Copy failed. Select the link or scan the code.");
+                    link.appendChild(error);
+                });
+            } });
             buttons.push({ label: T("Show the Code"), run: function () { showPackage({ qr: true }); } });
             buttons.push({ label: T("Later") });
-            TV.alert({ title: T("Install the New App Package"),
+            var dismiss = TV.alert({ boxClass: o.qr ? "package package--code" : "package", title: T("Install the New App Package"),
                        message: (o.failed ? T("The page didn't open here. Copy the link into your browser, or scan the code with another phone.") + " " : "") +
-                                T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: need || "?" }),
-                       node: linkBox(!!o.qr), buttons: buttons, focus: o.qr || o.failed ? buttons.length - 1 : 0 });
+                                T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) }),
+                       node: link, buttons: buttons, focus: 0 });
             return;
         }
         TV.alert({ title: T("Install the New App Package"),
-                   message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
+                   message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: minimum(need) }),
                    node: linkBox(true) });
     }
     /* true: the page opened */
@@ -193,18 +236,17 @@
         return false;
     }
     /* the link on the clipboard: the WebView's clipboard API where it has one, else a selected text field */
-    function copyText(text) {
-        function done() { TV.toast(T("Link copied. Paste it into your browser.")); }
+    function copyText(text, done) {
         function old() {
             var ok = false, t = document.createElement("textarea");
             t.value = text; t.setAttribute("readonly", ""); t.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
             document.body.appendChild(t);
             try { t.select(); t.setSelectionRange(0, text.length); ok = document.execCommand && document.execCommand("copy"); } catch (e) { ok = false; }
             document.body.removeChild(t);
-            if (ok) done(); else TV.toast(T("Couldn't copy here. The link: {url}", { url: text.replace(/^https?:\/\//, "") }));
+            done(ok);
         }
         try {
-            if (global.navigator && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, old); return; }
+            if (global.navigator && navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(function () { done(true); }, old); return; }
         } catch (e) {}
         old();
     }
@@ -235,7 +277,7 @@
     setInterval(auto, 6 * 3600 * 1000);
 
     TV.updater = { check: check, reset: reset, running: function () { return U.running; },
-                   packageNeeded: function () { var p = TV.pref("packageNeeded") || "", h = installedPackage(); return p && h && U.cmp(p, h) > 0 ? p : ""; },
+                   packageNeeded: function () { var p = TV.pref("packageNeeded") || "", h = installedPackage(); return p && TV.pref("packageVerified") === p && h && U.cmp(p, h) > 0 ? p : ""; },
                    showPackage: showPackage,
                    installed: function () { return U.installed; }, fromBundle: function () { return U.fromBundle; } };
 })(window);
