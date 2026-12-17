@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.8",
+ "version": "1.5.0.9",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Pictures come first: the focused cover gets its picture even while you move fast; covers far away give their picture back and show their name (no blank cards); Home loads the rows near you first; See All no longer keeps hundreds of pictures in memory",
+ "notes": "Live TV and the Guide stay still: a step in the Guide only moves the focus, the channel list and the live bar update their text in place instead of being rebuilt, and media server tabs, VOD Diagnostics and Multiview no longer redraw on unrelated changes",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

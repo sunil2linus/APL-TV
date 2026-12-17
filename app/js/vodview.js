@@ -1108,7 +1108,8 @@
             h.push("<div style='font-size:24px;color:rgba(255,255,255,0.6);margin-bottom:8px'>Each row: titles shown / unique TMDB titles</div><div style='columns:2;column-gap:60px;font-size:23px;line-height:1.55'>");
             lastRows.forEach(function (r) { if (r.listed !== undefined) h.push("<div>" + esc(r.title) + ": <b>" + (r.all || r.items || []).length + "</b> / " + r.listed + "</div>"); });
             h.push("</div>");
-            diag.body.innerHTML = h.join("");
+            var dh = h.join("");
+            if (diag.body._h !== dh) { diag.body._h = dh; diag.body.innerHTML = dh; }     // drawn again only when a number changed
         }
         var diagRefreshing = false;
         function refreshDiagRows() {

@@ -210,7 +210,9 @@
                 if (it) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) { render(); paint(); } }, { continueRow: !!it.item });
             }
         };
-        D.onChange(function () { dirty = true; if (visible && TV.topNav() === TV.shell.screen) { var z = zone; render(); zone = Math.min(z, strips.length - 1); paint(); } });
+        // only the changes that touch a media server's shelves draw them again (1.5.0.4: any change, a favourite channel too)
+        var IGNORE = { favs: 1, genre: 1, groups: 1, top: 1, trend: 1, virtual: 1 };
+        D.onChange(function (w) { if (IGNORE[w]) return; dirty = true; if (visible && TV.topNav() === TV.shell.screen) { var z = zone; render(); zone = Math.min(z, strips.length - 1); paint(); } });
         return view;
     }
 

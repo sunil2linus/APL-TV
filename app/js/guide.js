@@ -169,6 +169,20 @@
         for (var i = 0; i < list.length; i++) { var p = list[i]._p; if (p[0] <= focusTime && p[1] > focusTime) return list[i]; }
         return list[0] || null;
     }
+    /* ▲ ▼ inside the rows already drawn: the focus moves and the list slides; the rows are made again only when the
+       screen would show rows past the ones drawn (1.5.0.4 made all 14+ rows and 84+ programmes again at every step) */
+    function stepRow(n) {
+        var first = rowsEl._firstRow || 0, last = rowsEl._lastRow || 0;
+        if (!cells[n]) { row = n; drawRows(); return; }
+        var vh = (rowsEl.parentNode && rowsEl.parentNode.clientHeight) || 580, y = n * ROW_H, sy = scrollY;
+        if (y - sy > vh - ROW_H * 1.6) sy = y - vh + ROW_H * 1.6;
+        if (y - sy < 0) sy = y;
+        sy = Math.max(0, sy);
+        if (Math.floor(sy / ROW_H) < first || Math.ceil((sy + vh) / ROW_H) + 1 > last && last < chans.length) { row = n; drawRows(); return; }
+        row = n; scrollY = sy;
+        rowsEl.style.transform = "translate3d(0, " + (-scrollY).toFixed(1) + "px, 0)";
+        markFocus();
+    }
     function markFocus() {
         Object.keys(cells).forEach(function (k) { cells[k].forEach(function (c) { c.classList.remove("is-focused"); }); });
         if (catBtn) catBtn.classList.toggle("is-focused", zone === "cat" && TV.shell.focusOn() === "view");
@@ -252,11 +266,11 @@
             switch (code) {
                 case K.UP:
                     if (row === 0) { zone = "cat"; TV.sound.tick(); markFocus(); return true; }
-                    row--; TV.sound.tick(); drawRows(); schedulePreview(); return true;
+                    TV.sound.tick(); stepRow(row - 1); schedulePreview(); return true;
                 case K.DOWN: case K.CH_DOWN:
                     if (row >= chans.length - 1) { TV.sound.edge(); return true; }
-                    row++; TV.sound.tick(); drawRows(); schedulePreview(); return true;
-                case K.CH_UP: if (row > 0) { row--; drawRows(); schedulePreview(); } return true;
+                    TV.sound.tick(); stepRow(row + 1); schedulePreview(); return true;
+                case K.CH_UP: if (row > 0) { stepRow(row - 1); schedulePreview(); } return true;
                 case K.LEFT: {
                     var c = focusedCell(), p = c && c._p;
                     var target = p ? p[0] - 60000 : focusTime - 30 * 60000;

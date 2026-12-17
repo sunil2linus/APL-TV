@@ -1219,31 +1219,43 @@
         return out;
     }
     function vodIcons() { return ["subs", "audio"].concat(hasQuality() ? ["quality"] : [], ["picture", "info"]); }
+    /* The live bar is made once per channel and patched: its text when the programme or the minutes change, the
+       icons' focus as the remote moves (1.5.0.4 made the logo, the text and every icon again at each step and every
+       15 s, every second in timeshift) */
+    var lv = null;
     function drawLive() {
         if (!ch) return;
-        var n = TV.epg.now(ch), cur = n && n.cur, next = n && n.next, logo = el("div", "osd__logo");
-        TV.logoBox(logo, ch);
-        bar.innerHTML = "";
-        bar.appendChild(logo);
-        var txt = el("div", "osd__txt");
-        txt.innerHTML = "<div class='osd__ch'><span class='badge'>" + ch.num + "</span><b>" + esc(ch.name) + "</b>" + (ch.q ? "<span class='badge'>" + esc(ch.q) + "</span>" : "") +
+        if (!lv || lv.ch !== ch || lv.bar !== bar || bar.firstChild !== lv.logo) {
+            var logo = el("div", "osd__logo");
+            TV.logoBox(logo, ch);
+            bar.innerHTML = "";
+            bar.appendChild(logo);
+            lv = { ch: ch, bar: bar, logo: logo, txt: el("div", "osd__txt"), box: null, html: null, iconSig: null };
+            bar.appendChild(lv.txt);
+        }
+        var n = TV.epg.now(ch), cur = n && n.cur, next = n && n.next;
+        var html = "<div class='osd__ch'><span class='badge'>" + ch.num + "</span><b>" + esc(ch.name) + "</b>" + (ch.q ? "<span class='badge'>" + esc(ch.q) + "</span>" : "") +
             (D.isFav(ch.id) ? "<span style='color:#ffd60a;display:flex'>" + TV.icon("star", 24) + "</span>" : "") + "</div>" +
             "<div class='osd__title'>" + esc(cur ? cur[2] : T("No programme information")) + "</div>" +
             (cur ? "<div class='osd__time'><span>" + TV.hhmm(cur[0]) + "</span><div class='bar'><i style='width:" + Math.round(TV.epg.progress(cur) * 100) + "%'></i></div><span>" + TV.hhmm(cur[1]) + "</span><span>" +
                 esc(T("{n} min left", { n: Math.max(1, Math.round((cur[1] - Date.now()) / 60000)) })) + "</span></div>" : "") +
             (next ? "<div class='osd__next'>" + esc(T("Next")) + " · <b>" + TV.hhmm(next[0]) + "</b>  " + esc(next[2]) + "</div>" : "") + tsLine();
-        bar.appendChild(txt);
+        if (lv.html !== html) { lv.html = html; lv.txt.innerHTML = html; }
         var icons = liveIcons();
-        if (icons.length) {
+        if (iconIndex >= icons.length) iconIndex = Math.max(0, icons.length - 1);
+        var sig = icons.join(",") + (tsh && tsh.paused ? "|p" : "");
+        if (!icons.length) { if (lv.box && lv.box.parentNode) lv.box.parentNode.removeChild(lv.box); lv.box = null; lv.iconSig = null; return; }
+        if (lv.iconSig !== sig || !lv.box) {
+            lv.iconSig = sig;
             var box = el("div", "pv__icons osd__liveicons");
-            if (iconIndex >= icons.length) iconIndex = icons.length - 1;
-            icons.forEach(function (k, i) {
-                var on = zone === "icons" && i === iconIndex ? " is-focused" : "";
-                if (k === "golive") { box.appendChild(el("div", "pv__btn pv__btn--text" + on, TV.icon("fwd10", 24) + "<span>" + esc(T("Back to Live")) + "</span>")); return; }
-                box.appendChild(el("div", "pv__btn" + on, TV.icon(k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : BTN_ICON[k], 30)));
+            icons.forEach(function (k) {
+                if (k === "golive") { box.appendChild(el("div", "pv__btn pv__btn--text", TV.icon("fwd10", 24) + "<span>" + esc(T("Back to Live")) + "</span>")); return; }
+                box.appendChild(el("div", "pv__btn", TV.icon(k === "ts" ? (tsh && tsh.paused ? "play" : "pause") : BTN_ICON[k], 30)));
             });
-            bar.appendChild(box);
+            if (lv.box && lv.box.parentNode) bar.replaceChild(box, lv.box); else bar.appendChild(box);
+            lv.box = box;
         }
+        for (var i = 0; i < lv.box.childNodes.length; i++) lv.box.childNodes[i].classList.toggle("is-focused", zone === "icons" && i === iconIndex);
     }
     function live(c, context, closeCb, zapCb) {
         ch = c; ctx = context && context.length ? context : [c]; onClose = closeCb; onZap = zapCb;
