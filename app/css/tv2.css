@@ -1379,6 +1379,13 @@ body.is-portrait .wgrid .wgrid__info { top: calc(214px + var(--wgp, 0px)) !impor
 body.is-portrait .wgrid .vod__grid { top: calc(410px + var(--wgp, 0px)) !important; }
 body.is-mobile-land .wgrid .wgrid__info { top: calc(180px + var(--wgp, 0px)) !important; }
 body.is-mobile-land .wgrid .vod__grid { top: calc(366px + var(--wgp, 0px)) !important; }
+/* held upright too: once the covers are scrolled the top bar slides away (sec 10) and the name, filters, plot and grid
+   move up into its room, so the plot stays pinned at the top while the covers scroll under it (as sideways, sec 18).
+   The name and its count stay on one line: the count's "more as you scroll down" wrapped onto the filters. */
+body.is-portrait .wgrid > *, body.is-portrait .wgrid .vod__grid { transition: transform 200ms ease; }
+body.is-portrait.is-scrolled .wgrid > *, body.is-portrait.is-scrolled .wgrid .vod__grid { transform: translateY(-90px); }
+body.is-portrait.is-scrolled .wgrid .vod__grid { bottom: -90px !important; }
+body.is-portrait .wgrid .wgrid__head { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- 22. The package dialog's link: selectable on phones (1.5.0.18 audit U1: the bridge of packages before
    1.5.0.20 can't open the page, so the link is copied or typed) ---------- */
