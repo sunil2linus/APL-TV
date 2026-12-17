@@ -742,7 +742,12 @@
                     if (c && c._art && !c._loaded) { c._loaded = true; c._art(); }
                 }
                 if (!g.done && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
-                if (isMobile()) touchFocus(g, Math.round(y / step) * cols + g.col);
+                if (isMobile()) {
+                    // a new line comes into focus at its first cover (as ▼ then the line's start on a TV)
+                    var tl = Math.round(y / step);
+                    if (tl !== g.tline) { if (g.tline !== undefined) g.col = 0; g.tline = tl; }
+                    touchFocus(g, tl * cols + g.col);
+                }
             };
             /* Phones: as in the rows, the cover in focus has its plot above the grid. The line at the top of the
                grid is the line in focus (a flick comes to rest with a line there, the last line too); a sideways
