@@ -22,7 +22,6 @@
     var state = {};             // step id: "done" | "skip"
     var editing = "";           // a step done already, opened again
     var focusAfter = null;      // what gets the focus after a redraw: "step:<id>", "btn:<n>", "finish"
-    var qrStop = null, qrFor = "";
 
     function K() { return (TV.settings && TV.settings.keys) || {}; }
     function touch() { return !!(TV.touchOn && TV.touchOn()); }
@@ -212,37 +211,42 @@
     }
 
     /* ---------- the phone (QR code): Real-Debrid + TorBox on one page, or the TMDB key ---------- */
+    /* One code for the step, kept while the step is on screen: a redraw moves its box into the new panel. A new code
+       each redraw (with the old one's close racing it) was ended as soon as it was made. */
+    var qr = null;                             // { mode, box, state, token, stopped, timer }
     function stopQr() {
-        if (!qrStop) return;
-        var s = qrStop; qrStop = null; qrFor = "";
-        s();
+        var q = qr;
+        if (!q) return;
+        qr = null;
+        q.stopped = true; clearInterval(q.timer);
+        if (q.token && TV.helper && TV.helper.close) TV.helper.close(q.token);
     }
-    function startQr(mode, box, state0) {
-        if (qrFor === mode && qrStop) return;
+    function startQr(mode, holder) {
+        if (qr && qr.mode === mode) { holder.insertBefore(qr.state, holder.firstChild); holder.insertBefore(qr.box, qr.state); return; }
         stopQr();
-        var stopped = false, timer = null;
-        qrFor = mode;
-        qrStop = function () { stopped = true; clearInterval(timer); if (TV.helper && TV.helper.close) TV.helper.close(); };
-        if (!TV.helper || !TV.helper.session) { box.innerHTML = "<div class='frun__qrmsg'>" + esc(T("Use the remote on this screen.")) + "</div>"; return; }
+        var q = qr = { mode: mode, box: el("div", "frun__qrbox", "<div class='frun__qrmsg'>" + esc(T("Starting…")) + "</div>"), state: el("div", "frun__qrstate"), token: "", stopped: false, timer: null };
+        holder.insertBefore(q.state, holder.firstChild); holder.insertBefore(q.box, q.state);
+        if (!TV.helper || !TV.helper.session) { q.box.innerHTML = "<div class='frun__qrmsg'>" + esc(T("Use the remote on this screen.")) + "</div>"; return; }
         TV.helper.session().then(function (s) {
-            if (stopped) return;
+            if (q.stopped) { TV.helper.close(s.token); return; }
+            q.token = s.token;
             var base = s.urls && s.urls[0];
             if (!base) throw new Error(T("The screen is not on a network."));
             var url = base + (base.indexOf("?") >= 0 ? "&" : "?") + "mode=" + mode;
-            box.innerHTML = "";
-            box.appendChild(TV.qr.canvas(url, 236));
-            state0.innerHTML = "<i></i>" + esc(T("Code: {code}", { code: s.token }));
-            timer = setInterval(function () {
+            q.box.innerHTML = "";
+            q.box.appendChild(TV.qr.canvas(url, 236));
+            q.state.innerHTML = "<i></i>" + esc(T("Code: {code}", { code: s.token }));
+            q.timer = setInterval(function () {
                 TV.helper.pending(s.token).then(function (r) {
-                    if (stopped) return;
+                    if (q.stopped) return;
                     if (r.expired) { stopQr(); draw(); return; }
                     if (!r.items || !r.items.length) return;
                     var it = r.items[r.items.length - 1], jobs = [], k = K();
-                    state0.innerHTML = "<i></i>" + esc(T("Received! Checking…"));
+                    q.state.innerHTML = "<i></i>" + esc(T("Received! Checking…"));
                     if (it.tmdb) jobs.push(k.takeTmdbKey(it.tmdb));
                     if (it.rdKey || it.tbKey) jobs.push(k.takeDebridKeys(it.rdKey, it.tbKey));
                     Promise.all(jobs).then(function () {
-                        if (stopped || !open) return;
+                        if (q.stopped || !open) return;
                         stopQr();
                         if (mode === "tmdb" && TV.meta.enabled()) resolve("tmdb", "done");
                         else if (mode === "debrid" && debridSummary()) resolve("debrid", "done");
@@ -251,8 +255,9 @@
                 }).catch(function () {});
             }, 1500);
         }).catch(function (e) {
-            if (stopped) return;
-            box.innerHTML = "<div class='frun__qrmsg'>" + esc(T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";
+            if (q.stopped) return;
+            TV.log("first-run setup: phone page: " + e.message);
+            q.box.innerHTML = "<div class='frun__qrmsg'>" + esc(T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";
         });
     }
 
@@ -333,13 +338,10 @@
                 }
                 body.appendChild(main);
                 if (b.qr) {
-                    var q = el("div", "frun__qr"), qb = el("div", "frun__qrbox"), qs = el("div", "frun__qrstate");
-                    qb.innerHTML = "<div class='frun__qrmsg'>" + esc(T("Starting…")) + "</div>";
-                    q.appendChild(qb); q.appendChild(qs);
-                    q.appendChild(el("div", "frun__qrcap", esc(T("Scan with your phone"))));
-                    body.appendChild(q);
-                    if (qrFor === b.qr) stopQr();               // the box is new: a new code in it
-                    startQr(b.qr, qb, qs);
+                    var qh = el("div", "frun__qr");
+                    qh.appendChild(el("div", "frun__qrcap", esc(T("Scan with your phone"))));
+                    body.appendChild(qh);
+                    startQr(b.qr, qh);
                 } else stopQr();
                 row.appendChild(body);
             }

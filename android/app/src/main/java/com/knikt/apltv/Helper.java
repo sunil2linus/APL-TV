@@ -88,8 +88,11 @@ final class Helper {
     Helper(Context ctx) { this.ctx = ctx.getApplicationContext(); }
 
     private static ExecutorService makePool() {
+        /* 12 core threads that time out when idle. A ThreadPoolExecutor only adds threads past its core size once its
+           queue is full: with 2 core threads, the accept loop and the guide cleanup (both endless) took them both, and
+           every request waited in the queue unanswered (1.5.0.11: the phone QR codes said "no answer on ports 8765…"). */
         ThreadPoolExecutor exec = new ThreadPoolExecutor(
-                2,
+                12,
                 12,
                 60L,
                 TimeUnit.SECONDS,
@@ -114,9 +117,11 @@ final class Helper {
         if (running) return;
         if (pool == null || pool.isShutdown()) pool = makePool();
         running = true;
-        bg(() -> {
+        // the two endless loops run on threads of their own, never on the pool that answers the requests
+        loop("aura-helper-accept", () -> {
             try {
                 IOException lastErr = null;
+                server = null;                 // a socket closed by stop() is never used again
                 for (int p : PORTS) {
                     try {
                         ServerSocket ss = new ServerSocket();
@@ -142,7 +147,7 @@ final class Helper {
                 running = false;
             }
         });
-        bg(() -> {                     // guides are kept 10 minutes after their last use
+        loop("aura-helper-epg", () -> {                     // guides are kept 10 minutes after their last use
             while (running) {
                 try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
                 if (!running) return;
@@ -153,6 +158,11 @@ final class Helper {
                 }
             }
         });
+    }
+    private static void loop(String name, Runnable r) {
+        Thread t = new Thread(() -> { try { r.run(); } catch (Throwable ignored) {} }, name);
+        t.setDaemon(true);
+        t.start();
     }
     /* Every task of the service runs through this: on Android an error a thread does not catch closes the whole app
        (the page, the video, everything). A request that fails, even for lack of memory, is only that request. */
@@ -485,7 +495,8 @@ final class Helper {
             }
             return;
         }
-        if (p.equals("/session/close")) { synchronized (lock) { sessionToken = null; pending.clear(); } json(out, r, 200, "{\"ok\":1}"); return; }
+        // with k: only that session (a late close never ends the code that replaced it)
+        if (p.equals("/session/close")) { String k = r.q.get("k"); synchronized (lock) { if (k == null || k.equals(sessionToken)) { sessionToken = null; pending.clear(); } } json(out, r, 200, "{\"ok\":1}"); return; }
         if (p.equals("/pending")) {
             if (!sessionOk(r.q.get("k"))) { json(out, r, 200, "{\"items\":[],\"expired\":true}"); return; }
             JSONArray a = new JSONArray();

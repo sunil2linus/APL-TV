@@ -668,7 +668,36 @@
             im.src = url;
         };
     }
+    /* A movie cover's tick (watched) or progress bar, from its resume point. Drawn when the card is made, and
+       again in place on every card on screen when a resume point changes (watched, marked by hand, played on):
+       the rows and grids keep their cards while their titles stay the same (js/vodview.js rowCache, detail.js
+       keptStrip), so without this a tick only came with a row that happened to be made again. */
+    function marks(art, item) {
+        if (!art || !item) return;
+        var seen = item.kind === "movie" && TV.data.watched(item), r = item.kind === "movie" && !seen ? TV.data.resumeOf(item.id) : null;
+        var pct = r && r.dur ? Math.round(100 * r.pos / r.dur) : -1, sig = seen ? "w" : (pct >= 0 ? "p" + pct : "");
+        if (art._marks === sig) return;
+        art._marks = sig;
+        var old = art.querySelectorAll(".card__seen, .card__bar");
+        for (var i = 0; i < old.length; i++) art.removeChild(old[i]);
+        if (seen) art.appendChild(el("div", "card__seen", TV.icon("check", 22)));
+        else if (pct >= 0) { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + pct + "%'></i>"; art.appendChild(b); }
+    }
+    function refreshMarks() {
+        var cards = document.querySelectorAll(".card--poster");
+        for (var i = 0; i < cards.length; i++) {
+            var c = cards[i];
+            if (c._item && c._artBox) marks(c._artBox, c._item);
+        }
+    }
+    var marksHooked = false;
+    function hookMarks() {
+        if (marksHooked || !TV.data || !TV.data.onChange) return;
+        marksHooked = true;
+        TV.data.onChange(function (what) { if (what === "resume") refreshMarks(); });
+    }
     TV.card = {
+        refreshMarks: refreshMarks,
         /* a card far from the screen gives its picture back (memory): its name shows again, its glow goes, a picture
            still on its way is not put (1.5.0.4 left a blank card with a glow behind it) */
         release: function (c) {
@@ -684,6 +713,7 @@
             if (c.style && c.style.removeProperty) c.style.removeProperty("--glow");
         },
         poster: function (item) {
+            hookMarks();
             var displayName = (!item.virtual && item.name) ? item.name : (item.title || item.name);
             var c = el("div", "card card--poster"), art = el("div", "card__art");
             art.appendChild(el("div", "card__fallback", esc(displayName)));
@@ -693,9 +723,7 @@
             c.appendChild(el("div", "card__cap", esc(displayName)));
             var sub = el("div", "card__sub", item.year ? String(item.year) : "");
             c.appendChild(sub);
-            var r = TV.data.resumeOf(item.id);
-            if (item.kind === "movie" && TV.data.watched(item)) art.appendChild(el("div", "card__seen", TV.icon("check", 22)));
-            else if (r && r.dur && item.kind === "movie") { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(100 * r.pos / r.dur) + "%'></i>"; art.appendChild(b); }
+            marks(art, item);
             c._art = function () {
                 // The provider's cover first; if it is missing or broken, TMDB's
                 var found = null, failed = !item.poster, swapped = false;
@@ -711,6 +739,7 @@
                 });
             };
             c._item = item;
+            c._artBox = art;
             return c;
         },
         wide: function (item, opts) {
