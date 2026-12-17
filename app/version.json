@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.227",
+ "version": "1.4.17.229",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.4.17.227: a new five-step first-run setup over Home (name, Customize Home, IPTV / Media Server, Service Provider, TMDB key); Home starts with English only",
+ "notes": "No resume question at start-up: Continue Watching resumes movies and episodes, and Live TV opens on Recent playing your last channel.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
