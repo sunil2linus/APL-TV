@@ -107,6 +107,7 @@
         key: function (code) {
             var K = TV.KEY;
             if (!TV.isBack(code)) quitAt = 0;
+            if (focusOn === "tabs" && TV.firstRun && TV.firstRun.away()) { toView(); return; }
             if (focusOn === "tabs") {
                 if (code === K.LEFT || code === K.RIGHT) {
                     var n = tabIndex + (code === K.LEFT ? -1 : 1);
@@ -123,13 +124,16 @@
                 return;
             }
             var v = viewOf(current);
+            // a page opened by the first-run setup: Back goes back to the setup, never to the tabs
+            var inSetup = !!(TV.firstRun && TV.firstRun.away());
             if (TV.isBack(code)) {
                 if (v.backHandled && v.backHandled()) return;
+                if (inSetup) { TV.firstRun.resume(); return; }
                 toTabs();
                 return;
             }
             var handled = v.key(code);
-            if (!handled && code === K.UP) { TV.sound.tick(); toTabs(); }
+            if (!handled && code === K.UP) { if (inSetup) { TV.sound.edge(); return; } TV.sound.tick(); toTabs(); }
         },
         ok: function () {
             if (focusOn === "tabs") { clearTimeout(switchTimer); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
@@ -327,11 +331,11 @@
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
                 function afterSetup() {
-                    var needFirstRun = TV.homeConfig && TV.homeConfig.firstRunPrompt && !TV.load("auraHomeSetupV1", 0);
-                    if (needFirstRun) setTimeout(function () { TV.homeConfig.firstRunPrompt(); }, 900);
-                    else if (hasData) setTimeout(offerResume, 900);
+                    if (hasData) setTimeout(offerResume, 900);
                 }
-                if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(afterSetup); }, 700);
+                // Aura TV: the five-step setup over Home (js/firstrun.js), once; it also stands for the playlist question
+                if (TV.firstRun && TV.firstRun.needed()) setTimeout(function () { TV.firstRun.open(afterSetup); }, 500);
+                else if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(afterSetup); }, 700);
                 else afterSetup();
             }
             // a stop without warning last time (js/crash.js): its box comes first
