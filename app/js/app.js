@@ -288,31 +288,8 @@
             .then(function () { TV.log("old title cache cleared: " + n + " entries"); TV.save("pruned-meta-v4", 1); });
     }, 90000);
 
-    /* ---------- "Pick up where you left off": the movie or episode at its minute, or the last channel ---------- */
-    var asked = false;
-    function offerResume() {
-        if (asked || !TV.pref("resumePrompt") || TV.osd.isOpen() || TV.detail.isOpen()) return;
-        asked = true;
-        var w = TV.load("lastWatch", null);
-        if (!w || Date.now() - (w.at || 0) > 7 * 86400000) return;
-        TV.save("lastWatch", null);                          // asked once
-        var cat = D.catalog();
-        if (w.kind === "vod") {
-            var it = (cat && (cat.movies.byId[w.item] || cat.series.byId[w.item])) || (D.virtualOf && D.virtualOf(w.item)), r = it && D.resumeOf(w.key);
-            if (!it || !r || r.done || r.pos < 60) return;
-            var label = (it.title || it.name) + (r.epLabel ? " · " + r.epLabel : "");
-            TV.alert({ title: T("Pick up where you left off?"), message: label + "\n" + T("Stopped at {t}", { t: TV.runtime(Math.max(1, Math.floor(r.pos / 60))) }) + (r.dur ? " · " + T("{n} min left", { n: Math.max(1, Math.round((r.dur - r.pos) / 60)) }) : ""),
-                buttons: [
-                    { label: T("Resume"), run: function () { if (it.kind === "movie") TV.detail.play(it, r.pos); else TV.detail.open(it, { resume: true }); } },
-                    { label: T("Not Now") }
-                ] });
-        } else if (w.kind === "live") {
-            var c = D.channel(w.id);
-            if (!c) return;
-            TV.alert({ title: T("Back to {name}?", { name: c.name }), message: T("The channel you were watching."),
-                buttons: [{ label: T("Watch"), run: function () { TV.live.play(c); } }, { label: T("Not Now") }] });
-        }
-    }
+    /* No "Pick up where you left off?" question at start-up (Aura TV 1.4.17.229): a movie or episode is resumed
+       from the Continue Watching row, and Live TV opens on Recent playing the last channel (js/live.js view.show). */
 
     /* ---------- start-up ---------- */
     function boot() {
@@ -330,9 +307,7 @@
             go(hasData ? tab : "home", true);
             // the first start (or the first after this update): how to show the playlist, then the rest
             function offers() {
-                function afterSetup() {
-                    if (hasData) setTimeout(offerResume, 900);
-                }
+                function afterSetup() {}
                 // Aura TV: the five-step setup over Home (js/firstrun.js), once; it also stands for the playlist question
                 if (TV.firstRun && TV.firstRun.needed()) setTimeout(function () { TV.firstRun.open(afterSetup); }, 500);
                 else if (TV.pref("setupDone") !== 1 && TV.playlistSetup) setTimeout(function () { TV.playlistSetup(afterSetup); }, 700);

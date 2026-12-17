@@ -1004,18 +1004,24 @@
     var view = {
         show: function () {
             if (!built) build();
+            var opening = !visible;           // false: drawn again while open (TV.shell.refreshView), stays where you are
             visible = true;
             document.body.classList.add("in-live");
             cats = categories();
             buildChips();
-            var want = TV.pref("liveCat");
+            var want = TV.pref("liveCat"), last = TV.pref("lastChannel");
             if (want === "fav" && !D.favIds().length) want = null;
+            /* Opening Live TV: on Recent, the channel you watched last playing (no question at start-up, js/app.js) */
+            var resume = opening && last && D.channel(last) ? last : null;
+            if (resume) want = "recent";
             catIndex = D.favIds().length ? 1 : Math.min(4, cats.length - 1);   // after Categories: Favorites, or your first category
             for (var i = 0; i < cats.length; i++) if (cats[i].id === want) { catIndex = i; break; }
             zone = "cards";
             paintChips();
-            loadCategory(TV.pref("lastChannel"));
+            loadCategory(last);
             this.blur();
+            var cur = resume && cards.current();
+            if (cur && (cur.id === resume || (cur.variants && cur.variants.some(function (v) { return v.id === resume; })))) schedulePreview(cur, true);
         },
         hide: function () {
             visible = false;

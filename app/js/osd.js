@@ -1917,12 +1917,6 @@
         var last = ch;
         if (tsh) tsLive();                                // the picture under Live TV is live again
         if (mode === "vod") { save(false); tell("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
-        try {
-            if (mode === "vod" && vod) {
-                var r = D.resumeOf(vod.resumeKey);
-                if (!vod.noResume) TV.save("lastWatch", r && !r.done && r.pos > 60 ? { kind: "vod", item: vod.item.id, key: vod.resumeKey, at: Date.now() } : null);
-            } else if (mode === "live" && ch) TV.save("lastWatch", { kind: "live", id: ch.id, at: Date.now() });
-        } catch (e) {}
         stopExt(); clearTimeout(subTimer); putSub(""); clearBufPill();     // no subtitle line left on screen after the video
         closeOsd();
         if (TV.pushShelf) TV.pushShelf();

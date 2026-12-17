@@ -1,8 +1,8 @@
 {
- "version": "1.4.17.228",
+ "version": "1.4.17.229",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Play now picks the best quality your connection keeps up with: speed is measured during real playback (every play updates it), with a 2-second check only when there is no recent reading. Settings › Connection Speed shows it.",
+ "notes": "No resume question at start-up: Continue Watching resumes movies and episodes, and Live TV opens on Recent playing your last channel. Streams that fit your measured internet speed are picked first.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
