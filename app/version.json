@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.24",
+ "version": "1.5.0.25",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.24: See All keeps only the covers near you and frees its picture loads when you leave; a broken new cover keeps the old one; the app package prompt waits for the published APK",
+ "notes": "Aura TV 1.5.0.25: See All on a phone held upright keeps the title's plot pinned at the top while you scroll the covers; the row name and count stay on one line",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
