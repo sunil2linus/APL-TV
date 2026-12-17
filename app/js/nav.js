@@ -93,10 +93,14 @@
     /* 1.5.0.15 (1.5.0.12 audit A3): a picture for a card that gave its picture back (or wants another one now) is
        dropped before it takes a turn; the same card asking twice keeps only its latest; while the remote or a finger
        moves, the newest pictures go first (the cards just come on screen, in the direction of travel), at rest in order */
+    /* 1.5.0.16 (1.5.0.15 audit F1): a job is known by the load it came from (its ticket: TV.card's load of a picture),
+       not by its URL. 1.5.0.15 compared URLs: a card loading the same picture again after it gave it back had an old
+       decode and a new one with the same URL; the old one took the new one's place here, then was refused at paint,
+       and the card stayed blue for good. */
     function artStale(job) {
         var n = job.node;
         if (n && n.isConnected === false) return true;
-        return !!(job.url && n && n._artWant !== job.url);
+        return !!(job.want && n && n._artWant !== job.want);
     }
     function artRun() {
         artWait = false;
@@ -117,9 +121,11 @@
         }
         if (artQ.length) { artWait = true; requestAnimationFrame(artRun); }
     }
-    TV.artLater = function (node, fn, url) {
+    TV.artLater = function (node, fn, want) {
+        var job = { node: node, fn: fn, want: want || "" };
+        if (artStale(job)) return;                 // a late picture never pushes out the one the card wants now
         for (var i = 0; i < artQ.length; i++) if (artQ[i].node === node) { artQ.splice(i, 1); break; }
-        artQ.push({ node: node, fn: fn, url: url || "" });
+        artQ.push(job);
         if (!artWait) { artWait = true; requestAnimationFrame(artRun); }
     };
     TV.artPending = function () { return artQ.length; };

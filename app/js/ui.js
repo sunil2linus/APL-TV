@@ -672,7 +672,9 @@
         return function () {
             if (live && !live()) return;
             if (!url) { if (onFail) onFail(); return; }
-            node._artWant = url;          // the picture this card wants now: a late one for an older wish is not put
+            // the load this card wants now (a ticket of its own, not the URL: the same picture loaded again after the
+            // card gave it back is another load): a late picture for an older load is not put
+            var want = node._artWant = { url: url };
             var im = new Image();
             im.onerror = function () { if (onFail) onFail(); };
             im.onload = function () {
@@ -684,7 +686,12 @@
                     if (st.n % 40 === 0) TV.log("art stats: " + st.n + " pictures, average width " + Math.round(st.w / st.n) + " px, wider than 400: " + st.big + ", widest " + st.max + ", from TMDB: " + st.tmdb);
                 }
                 if (live && !live()) return;
-                var go = function () { TV.artLater(node, function () { if (node._artWant === url && (!live || live())) putArt(node, im); }, url); };
+                // the card may have given its picture back (and asked again) while this one decoded: checked before it
+                // takes a place in the picture lane, and again when it is put (1.5.0.15 audit F1)
+                var go = function () {
+                    if (node._artWant !== want || (live && !live())) return;
+                    TV.artLater(node, function () { if (node._artWant === want && (!live || live())) putArt(node, im); }, want);
+                };
                 if (im.decode) im.decode().then(go, go); else go();
             };
             im.src = url;

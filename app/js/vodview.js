@@ -797,7 +797,11 @@
             var at = g.inner.firstChild;
             cards.forEach(function (c) { if (c === at) at = at.nextSibling; else g.inner.insertBefore(c, at); });
             while (at) { var nx = at.nextSibling; g.inner.removeChild(at); at = nx; }
+            /* the cards that left give their pictures back now (1.5.0.15 audit F2: an empty result kept 28 detached
+               covers with pictures, as artWindow, which gives them back, only runs with a card in focus) */
+            for (var gone in old) TV.card.release(old[gone]);
             g.items = next; g.cards = cards;
+            if (g.held) g.held = g.held.filter(function (h) { return h._loaded; });
             addCards(g, cap);
             g.i = 0;
             if (g.cards.length) { if (g.infoOf && g.infoOf.id === (next[j] || {}).id) g.infoOf = next[j]; focusGrid(j); }
