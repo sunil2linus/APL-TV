@@ -145,6 +145,9 @@
                 done: homePage && homePage._vodSettleRow ? function () { homePage._vodSettleRow(st); } : null
             };
         }
+        // See All on a phone: a sideways drag walks the focus along the line at the top (js/vodview.js)
+        var gin = closest(target, ".vod__gridin");
+        if (gin && gin._vodHDrag && gin._vodSnapOn && gin._vodSnapOn()) return gin._vodHDrag;
         var lc = closest(target, ".lv__cards, .lv__cardin");
         var hl = lc && (matches(lc, ".lv__cardin") ? lc : lc.querySelector(".lv__cardin"));
         if (hl && hl._hlist) {

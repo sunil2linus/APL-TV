@@ -742,6 +742,27 @@
                     if (c && c._art && !c._loaded) { c._loaded = true; c._art(); }
                 }
                 if (!g.done && line >= Math.floor((g.cards.length - 1) / cols) - 2) more(g);
+                if (isMobile()) touchFocus(g, Math.round(y / step) * cols + g.col);
+            };
+            /* Phones: as in the rows, the cover in focus has its plot above the grid. The line at the top of the
+               grid is the line in focus (a flick comes to rest with a line there, the last line too); a sideways
+               drag walks the focus along that line, one cover a cover's width. A tap still opens the title. */
+            g.col = 0;
+            g.inner._vodSnapOn = isMobile;
+            g.inner._vodSnapY = function (y) { var st = g.step || 440; return TV.clamp(Math.round(y / st), 0, lastLine(g)) * st; };
+            g.inner._vodMaxY = function () { return isMobile() ? lastLine(g) * (g.step || 440) : 0; };
+            g.inner._vodHDrag = {
+                el: g.inner,
+                get: function () { return g.col * colW(g); },
+                set: function (x) {
+                    if (grid !== g || !isMobile()) return 0;
+                    var cols = gridCols(g), line = Math.floor(g.i / cols), n = Math.min(cols, g.items.length - line * cols), w = colW(g);
+                    x = TV.clamp(x, 0, Math.max(0, n - 1) * w);
+                    var c = TV.clamp(Math.round(x / w), 0, n - 1);
+                    if (c !== g.col || g.inPills) { g.col = c; touchFocus(g, line * cols + c); }
+                    return x;
+                },
+                snap: function (x) { var w = colW(g); return Math.round(Math.max(0, x) / w) * w; }
             };
             box.appendChild(g.inner); g.el.appendChild(box);
             root.appendChild(g.el);
@@ -750,6 +771,19 @@
             refill(g);
             TV.pushNav(gridScreen);
             gridUpdate(g);
+        }
+        function lastLine(g) { return Math.max(0, Math.floor((g.items.length - 1) / gridCols(g))); }
+        function colW(g) { return g.cards.length > 1 && g.cards[1].offsetTop === g.cards[0].offsetTop ? (g.cards[1].offsetLeft - g.cards[0].offsetLeft) || 240 : 240; }
+        /* the focus on a cover of the grid, the grid left where the finger put it (focusGrid moves it) */
+        function touchFocus(g, i) {
+            if (grid !== g || !g.cards.length) return;
+            i = TV.clamp(i, 0, Math.min(g.items.length, g.cards.length) - 1);
+            if (g.inPills) { g.inPills = false; drawPills(g); }
+            if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+            g.i = i;
+            g.cards[i].classList.add("is-focused");
+            var it = g.items[i];
+            if (it && g.infoOf !== it) { g.infoOf = it; fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }); }
         }
         function addCards(g, limit) {
             var cap = Math.min(g.items.length, limit || Math.max(g.cards.length, GRID_BATCH));
