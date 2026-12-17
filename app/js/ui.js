@@ -338,6 +338,8 @@
         if (this.active) c.classList.add("is-focused");
         if (x - this.scroll + w > right) this.scroll = x + w - right;
         if (x - this.scroll < 0) this.scroll = x;
+        // where a finger's drag starts from: the row's place, or past its end when the focus is out on its last cards
+        this.dragPos = this.walkEnd && this.scroll >= this.maxScroll() - 1 ? Math.max(this.scroll, x) : this.scroll;
         this.strip.style.transform = "translate3d(" + (-this.scroll) + "px, 0, 0)";
         this.lazy();
         if (!silent) this.onFocus(i, this.items[i], c);
@@ -355,15 +357,25 @@
         this.focus(i); TV.sound.tick();
         return true;
     };
+    Strip.prototype.maxScroll = function () {
+        return Math.max(0, this.items.length * this.step() - (this.viewW() - this.leftPad() * 2));
+    };
+    /* A finger's drag (js/touch.js): the card at the row's start is the one in focus. A row made with walkEnd
+       (js/vodview.js Home rows) goes on past its end: the row stands still and the focus walks on over its last
+       cards, one card a card's width of drag, so every title reaches the focus (and its plot shows at the top).
+       Returns where the drag is (beyond the row's end on such a row). */
     Strip.prototype.setScrollPx = function (x) {
         if (!this.items.length) return 0;
-        var w = this.step(), vw = this.viewW(), pad = this.leftPad();
-        var max = Math.max(0, this.items.length * w - (vw - pad * 2));
-        x = TV.clamp(x, 0, max);
-        var need = Math.ceil((x + vw) / w) + 5;
+        var w = this.step(), vw = this.viewW();
+        var max = this.maxScroll(), vmax = this.walkEnd ? Math.max(max, (this.items.length - 1) * w) : max;
+        x = TV.clamp(x, 0, vmax);
+        var vis = Math.min(x, max);
+        var need = Math.ceil((vis + vw) / w) + 5;
+        if (this.walkEnd && x > max) need = this.items.length;
         if (need > this.cards.length) this.grow(need);
-        this.scroll = x;
-        this.strip.style.transform = "translate3d(" + (-x).toFixed(1) + "px, 0, 0)";
+        this.scroll = vis;
+        this.dragPos = x;
+        this.strip.style.transform = "translate3d(" + (-vis).toFixed(1) + "px, 0, 0)";
         this.lazy();
         var lead = TV.clamp(Math.round(x / w), 0, this.cards.length - 1);
         if (lead !== this.index) {
@@ -373,6 +385,11 @@
             this.onFocus(lead, this.items[lead], this.cards[lead]);
         }
         return x;
+    };
+    /* Where a drag comes to rest: a card exactly at the row's start (the focus) */
+    Strip.prototype.snapPx = function (x) {
+        var w = this.step();
+        return Math.round(Math.max(0, x) / w) * w;
     };
     Strip.prototype.current = function () { return this.items[this.index]; };
     TV.Strip = Strip;

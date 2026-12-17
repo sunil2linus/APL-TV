@@ -50,6 +50,8 @@
                     zone = idx;
                 }
                 stripObj.active = true;
+                page.classList.add("is-rows");
+                if (visible) bgSoon();                                  // the rows: the calm backdrop, as with the remote
                 var curC = stripObj.cards[stripObj.index];
                 if (curC) curC.classList.add("is-focused");
                 var curIt = stripObj.current();
@@ -66,7 +68,9 @@
                         var pc = strips[zone].cards[strips[zone].index];
                         if (pc) pc.classList.remove("is-focused");
                     }
+                    if (zone !== -1 && visible && featured[heroIndex]) TV.bg(featured[heroIndex].backdrop || "");   // the hero's picture again
                     zone = -1;
+                    page.classList.remove("is-rows");
                     if (info) info.style.display = "none";
                     return;
                 }
@@ -74,7 +78,7 @@
                 if (!page._stripTops || page._stripTops.length !== strips.length) {
                     page._stripTops = strips.map(rowTop);
                 }
-                var targetTop = y + 360, best = 0, bestDist = 1e9, tops = page._stripTops;
+                var targetTop = y + spotY(), best = 0, bestDist = 1e9, tops = page._stripTops;
                 for (var i = 0; i < tops.length; i++) {
                     var d = Math.abs(tops[i] - targetTop);
                     if (d < bestDist) { bestDist = d; best = i; }
@@ -82,6 +86,27 @@
                 if (zone !== best || (info && info.style.display === "none")) {
                     page._vodActivateRow(strips[best]);
                 }
+            };
+            /* Phones: a flick of the page comes to rest with a row right under the plot (or the hero at the top),
+               a row's own flick brings that row up there too, and the last row can come up that far */
+            page._vodSnapY = function (y) {
+                var spot = spotY(), best = featured.length ? 0 : -1, bestD = featured.length ? Math.abs(y) : 1e9;
+                for (var i = 0; i < strips.length; i++) {
+                    var t = Math.max(0, rowTop(strips[i]) - spot), d = Math.abs(t - y);
+                    if (d < bestD) { bestD = d; best = t; }
+                }
+                return best < 0 ? y : best;
+            };
+            page._vodSnapOn = isMobile;
+            page._vodMaxY = function () { return strips.length && isMobile() ? Math.max(0, rowTop(strips[strips.length - 1]) - spotY()) : 0; };
+            page._vodSettleRow = function (st) {
+                if (!isMobile() || strips.indexOf(st) < 0) return;
+                var to = Math.max(0, rowTop(st) - spotY());
+                if (Math.abs(to - (page._touchScrollY || 0)) < 2) return;
+                page.classList.remove("is-touch-drag");                 // css/tv.css .home: the page's own 380 ms glide
+                page.style.transform = "translate3d(0, " + (-to).toFixed(1) + "px, 0)";
+                page._vodOnTouchScrollY(to);
+                document.body.classList.toggle("is-scrolled", to > 40);
             };
             page._vodFocusCard = function (stripRoot, cardEl) {
                 if (!stripRoot || !stripRoot._strip) return;
@@ -92,7 +117,7 @@
             };
             page.appendChild(heroEl); page.appendChild(rowsEl);
             root.appendChild(page);
-            // the focused title's plot, above the rows (the rows start at 360 px: see scrollTo)
+            // the focused title's plot, above the rows (the rows start at 360 px, lower on a phone: see spotY)
             info = el("div", "wfocus");
             info.style.cssText = "position:absolute;left:0;top:0;width:1920px;height:350px;box-sizing:border-box;padding:70px 500px 0 96px;z-index:3;pointer-events:none;display:none;" +
                 "background:linear-gradient(180deg,rgba(6,7,11,0.97) 0%,rgba(6,7,11,0.93) 82%,rgba(6,7,11,0) 100%);text-shadow:0 2px 14px rgba(0,0,0,0.7);";
@@ -208,7 +233,7 @@
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
             var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
             var initPlot = (cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "";
-            box.innerHTML = "<div style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
+            box.innerHTML = "<div class='wfocus__title' style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
                 "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'>" + metaHtml(it, cached) + "</div>" +
                 "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(initPlot) + "</div></div>";
             startPlotScroll(box, still);
@@ -343,9 +368,12 @@
                     return c;
                 },
                 onFocus: function (i, it) {
-                    if (it.seeAll || it.diag) return;
+                    var here = visible && strips[zone] === s && info;
+                    // See All has no plot: the box goes until a title has the focus again
+                    if (it.seeAll || it.diag) { if (here) info.style.display = "none"; return; }
                     bgSoon(it.item || it);
                     if (visible && strips[zone] === s) {
+                        if (here && TV.shell.focusOn() === "view") info.style.display = "";
                         showInfo(it.item || it);
                         if (TV.meta && TV.meta.enabled && TV.meta.enabled()) {
                             [1, 2].forEach(function (off) {
@@ -362,6 +390,7 @@
                 }
             });
             s._title = row.title;
+            s.walkEnd = true;               // a finger's drag can bring every title to the focus (js/ui.js setScrollPx)
             if (kind === "poster") s._seeAll = items[items.length - 1];
             strips.push(s);
             return s;
@@ -557,7 +586,19 @@
         /* Where a row's title starts. css/tv2.css gives each Home row room above it (padding, taken back by a negative
            margin) so the focused cover's glow is not cut flat by the row's paint containment: the row's box starts
            that much higher than what it shows. */
-        var rowPad = -1;
+        var rowPad = -1, spotAt = 0;
+        function isMobile() { return !!(document.body && document.body.classList.contains("is-mobile")); }
+        /* Where the row in focus starts: under the plot box (360 px on a TV; on a phone, the box's own bottom as
+           css/tv2.css lays it out, read from its style so it is known while the box is hidden) */
+        function spotY() {
+            if (!isMobile() || !info) return 360;
+            var land = document.body.classList.contains("is-portrait") ? "p" : "l";
+            if (spotAt && spotAt.k === land) return spotAt.y;
+            var cs = global.getComputedStyle(info), y = (parseFloat(cs.top) || 0) + (parseFloat(cs.height) || 0) - 18;
+            if (!(y > 100)) return 360;
+            spotAt = { k: land, y: y };
+            return y;
+        }
         function rowTop(s) {
             if (rowPad < 0 && s.root.offsetParent) rowPad = parseFloat(global.getComputedStyle(s.root).paddingTop) || 0;
             return (s.root.offsetTop || 0) + Math.max(0, rowPad);
@@ -583,7 +624,7 @@
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
             if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
-            page.style.transform = "translate3d(0, " + Math.min(0, -(rowTop(strips[zone]) - 360)) + "px, 0)";
+            page.style.transform = "translate3d(0, " + Math.min(0, -(rowTop(strips[zone]) - spotY())) + "px, 0)";
         }
         function paint(active) {
             if (!page) return;
@@ -1062,7 +1103,7 @@
                     page._touchScrollY = lastSpot.y || 0;
                     if (zone >= 0 && strips[zone] && !page._touchScrollY && document.body.classList.contains("is-touch")) {
                         // the tile's row back under the plot, as the remote would have left it
-                        page._touchScrollY = Math.max(0, rowTop(strips[zone]) - 360);
+                        page._touchScrollY = Math.max(0, rowTop(strips[zone]) - spotY());
                     }
                 }
                 if (mobile) document.body.classList.toggle("is-scrolled", (page._touchScrollY || 0) > 40);

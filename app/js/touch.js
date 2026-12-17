@@ -86,6 +86,12 @@
         return document.querySelector(".view.is-on") || document.body;
     }
 
+    /* A page's own overlay is on top (See All, VOD Diagnostics) and nothing above it */
+    function pageOverlay() {
+        var r = activeRoot();
+        return !!r && (matches(r, ".wgrid") || matches(r, ".wdiag"));
+    }
+
     function ensureViewFocus() {
         if (TV.shell && TV.topNav() === TV.shell.screen && TV.shell.focusOn() === "tabs") {
             TV.shell.toView();
@@ -122,17 +128,21 @@
         if (row && row._strip) {
             var homePage = closest(row, ".home");
             var activated = false;
+            var st = row._strip;
             return {
-                el: row._strip.strip,
-                strip: row._strip,
-                get: function () { return row._strip.scroll || 0; },
+                el: st.strip,
+                strip: st,
+                get: function () { return typeof st.dragPos === "number" ? st.dragPos : (st.scroll || 0); },
                 set: function (x) {
                     if (!activated && homePage && homePage._vodActivateRow) {
                         activated = true;
-                        homePage._vodActivateRow(row._strip);
+                        homePage._vodActivateRow(st);
                     }
-                    return row._strip.setScrollPx(x);
-                }
+                    return st.setScrollPx(x);
+                },
+                // Home rows come to rest with a card exactly in the focus, then the row moves up under the plot
+                snap: st.walkEnd ? function (x) { return st.snapPx(x); } : null,
+                done: homePage && homePage._vodSettleRow ? function () { homePage._vodSettleRow(st); } : null
             };
         }
         var lc = closest(target, ".lv__cards, .lv__cardin");
@@ -200,8 +210,10 @@
         var vh = (wrap && wrap.clientHeight) ? wrap.clientHeight : 1080;
         var sh = el.scrollHeight || el.offsetHeight || 0;
         var vMax = Math.max(0, sh - vh + 140);
+        if (el._vodMaxY) vMax = Math.max(vMax, el._vodMaxY());     // Home on a phone: the last row can come up under the plot
         return {
             el: el,
+            snap: el._vodSnapY && el._vodSnapOn && el._vodSnapOn() ? el._vodSnapY : null,
             get: function () { return Math.max(0, readTranslate(el, "y")); },
             set: function (y) {
                 y = Math.max(0, Math.min(vMax, y));
@@ -400,7 +412,33 @@
         }
     }
 
+    /* A scroller with snap(pos) (Home on a phone: rows and the page) glides to where it would have stopped,
+       moved to the nearest resting place, easing out as a flick does */
+    function glideTo(scroller, pos, vel) {
+        var target = scroller.snap(pos + vel * 260);
+        var dist = target - pos;
+        if (Math.abs(dist) < 0.5) {
+            scroller.set(target);
+            if (scroller.el) scroller.el.classList.remove("is-touch-drag");
+            if (scroller.done) scroller.done();
+            return;
+        }
+        var dur = Math.max(220, Math.min(620, 180 + Math.abs(dist) * 0.9)), t0 = 0;
+        if (scroller.el) scroller.el.classList.add("is-touch-drag");
+        function frame(ts) {
+            if (!t0) t0 = ts;
+            var k = Math.min(1, (ts - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+            scroller.set(pos + dist * e);
+            if (k < 1) { inertiaRaf = global.requestAnimationFrame(frame); return; }
+            inertiaRaf = 0;
+            if (scroller.el) scroller.el.classList.remove("is-touch-drag");
+            if (scroller.done) scroller.done();
+        }
+        inertiaRaf = global.requestAnimationFrame(frame);
+    }
+
     function startInertia(scroller, pos, vel) {
+        if (scroller && scroller.snap && global.requestAnimationFrame) { glideTo(scroller, pos, vel); return; }
         if (!scroller || Math.abs(vel) < 0.25 || !global.requestAnimationFrame) {
             if (scroller && scroller.el) scroller.el.classList.remove("is-touch-drag");
             return;
@@ -793,9 +831,10 @@
             return;
         }
 
-        // 3. Top bar tabs: direct tap switches tab immediately
+        // 3. Top bar tabs: direct tap switches tab immediately, also from a page's own overlay (See All, VOD
+        // Diagnostics: the tab closes it as it goes), never from a menu, dialog or the title page over it
         var tab = closest(target, ".tab");
-        if (tab && TV.shell && topScreen === TV.shell.screen) {
+        if (tab && TV.shell && (topScreen === TV.shell.screen || pageOverlay())) {
             var tabsEl = TV.$("tabs");
             if (tabsEl && tabsEl.contains(tab)) {
                 var tabId = tab.getAttribute("data-tab-id");
