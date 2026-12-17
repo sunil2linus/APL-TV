@@ -577,6 +577,27 @@
         inner.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
     }
 
+    /* A rotation with a title open (js/touch.js TV.onLayout, after its rows of cards were measured again): the row in use
+       comes back under the top of the screen, even when it is the same row as before (1.5.0.12 audit R1: More Like This
+       was left 52 px above the screen). On the buttons, a page a finger scrolled stays where it was, within the new page. */
+    TV.onLayout = TV.onLayout || [];
+    TV.onLayout.push(function () {
+        if (!isOpen || !inner) return;
+        var touchUi = document.body && document.body.classList.contains("is-touch");
+        if (touchUi && zone === "btns") {
+            var m = (inner.style.transform || "").match(/translate(?:3d)?\(\s*[-\d.]+px\s*,\s*([-\d.]+)px|translateY\(\s*([-\d.]+)px/);
+            var y = m ? -parseFloat(m[1] || m[2]) : 0, wrap = inner.parentNode, vh = (wrap && wrap.clientHeight) || 1080;
+            var max = Math.max(0, (inner.scrollHeight || 0) - vh + 140);
+            if (y > max) inner.style.transform = "translateY(" + (-Math.round(max)) + "px)";
+            return;
+        }
+        paintedZone = null;
+        inner.style.transition = "none";
+        paint();
+        void inner.offsetHeight;
+        inner.style.transition = "";
+    });
+
     /* Shows with >20 episodes in a season (daily/weekly IPTV shows): newest episode first so you don't scroll past 90+ episodes.
        Shorter shows (<=20 episodes): ascending order (Ep 1, 2, 3...). */
     function displayEps(k) {

@@ -237,8 +237,11 @@
             q.box.appendChild(TV.qr.canvas(url, 236));
             q.state.innerHTML = "<i></i>" + esc(T("Code: {code}", { code: s.token }));
             q.timer = setInterval(function () {
+                if (q.asking || q.stopped) return;          // one question to the phone page at a time
+                q.asking = true;
                 TV.helper.pending(s.token).then(function (r) {
-                    if (q.stopped) return;
+                    q.asking = false;
+                    if (q.stopped || !r) return;
                     if (r.expired) { stopQr(); draw(); return; }
                     if (!r.items || !r.items.length) return;
                     var it = r.items[r.items.length - 1], jobs = [], k = K();
@@ -252,7 +255,7 @@
                         else if (mode === "debrid" && debridSummary()) resolve("debrid", "done");
                         else draw();
                     });
-                }).catch(function () {});
+                }).catch(function () { q.asking = false; });
             }, 1500);
         }).catch(function (e) {
             if (q.stopped) return;

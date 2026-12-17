@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.12",
+ "version": "1.5.0.13",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.12: the Google TV banner now says Aura TV; with 1.5.0.11 (phone QR codes answer again), needs the new APK",
+ "notes": "Aura TV 1.5.0.13: rows keep the selected title on screen after a rotation, the first swipe after a new Top Rated title works, Back no longer brings the phone code back, and an older app package is told to install the new APK",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -11,7 +11,8 @@
    "reinstall": "1.0.3"
   },
   "android": {
-   "reinstall": "1.0.3"
+   "reinstall": "1.0.3",
+   "package": "1.5.0.12"
   }
  },
  "scripts": [

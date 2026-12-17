@@ -328,6 +328,7 @@
     };
     Strip.prototype.focus = function (i, silent) {
         if (!this.cards.length) return;
+        if (this._refit && this.strip.offsetParent) { this.index = TV.clamp(i, 0, this.cards.length - 1); this.relayout(); if (!silent) this.onFocus(this.index, this.items[this.index], this.cards[this.index]); return; }
         if (i >= this.cards.length - 4) this.grow(i + 9);
         i = TV.clamp(i, 0, this.cards.length - 1);
         var c = this.cards[i];
@@ -397,6 +398,25 @@
         return Math.round(Math.max(0, x) / w) * w;
     };
     Strip.prototype.current = function () { return this.items[this.index]; };
+    /* The layout's size changed (a rotation, split screen; js/touch.js TV.onLayout): the card step is measured again and the
+       card in focus is put back on screen at once, no slide. 1.5.0.12 kept the old scroll: after a rotation the focused
+       card sat at x = 968 on a 720 px wide screen until the next move (1.5.0.12 audit R1). On a touch screen the focused
+       card goes back to the row's start, where a finger's drag counts from. */
+    Strip.prototype.relayout = function () {
+        this._cw = 0; this._step = 0;
+        if (!this.items.length || !this.cards.length) return;
+        // a row not on screen now (a view under the title page): measured when it is next focused
+        if (!this.strip.offsetParent) { this._refit = true; return; }
+        this._refit = false;
+        var touch = document.body && document.body.classList.contains("is-touch"), i = TV.clamp(this.index, 0, this.cards.length - 1);
+        var max = this.maxScroll();
+        this.scroll = touch ? Math.min(i * this.step(), max) : TV.clamp(this.scroll, 0, max);
+        var st = this.strip.style;
+        st.transition = "none";
+        this.focus(i, true);
+        void this.strip.offsetWidth;
+        st.transition = "";
+    };
     /* A new list for the row, its cards kept by title: a title still there keeps its card (and its picture), the new
        ones are made, the ones gone leave; the focus stays on its title. 1.5.0.4 made the whole row again when one title
        was added (the covers went blank and came back). reuse(card, item) updates a kept card for its new item. */
@@ -647,9 +667,10 @@
         var fb = node.querySelector(".card__fallback");
         if (fb) fb.style.display = "none";
     }
-    function artLoader(node, url, size, onFail) {
+    function artLoader(node, url, size, onFail, live) {
         url = TV.sized(url, size || "w342");
         return function () {
+            if (live && !live()) return;
             if (!url) { if (onFail) onFail(); return; }
             node._artWant = url;          // the picture this card wants now: a late one for an older wish is not put
             var im = new Image();
@@ -662,7 +683,8 @@
                     st.n++; st.w += im.naturalWidth; if (im.naturalWidth > 400) st.big++; if (url.indexOf("image.tmdb.org") >= 0) st.tmdb++; if (im.naturalWidth > st.max) st.max = im.naturalWidth;
                     if (st.n % 40 === 0) TV.log("art stats: " + st.n + " pictures, average width " + Math.round(st.w / st.n) + " px, wider than 400: " + st.big + ", widest " + st.max + ", from TMDB: " + st.tmdb);
                 }
-                var go = function () { TV.artLater(node, function () { if (node._artWant === url) putArt(node, im); }); };
+                if (live && !live()) return;
+                var go = function () { TV.artLater(node, function () { if (node._artWant === url && (!live || live())) putArt(node, im); }); };
                 if (im.decode) im.decode().then(go, go); else go();
             };
             im.src = url;
@@ -701,11 +723,16 @@
         /* a card far from the screen gives its picture back (memory): its name shows again, its glow goes, a picture
            still on its way is not put (1.5.0.4 left a blank card with a glow behind it) */
         release: function (c) {
-            if (!c || !c._loaded) return;
+            if (!c) return;
+            var img = c.querySelector ? c.querySelector(".card__img") : null;
+            if (!c._loaded && !img) return;
             c._loaded = false;
+            /* the card's picture lane starts again: a cover or a TMDB answer for the load before this one is not put
+               (1.5.0.12 left a late fallback cover on a card already given back, and never took it back again:
+               1.5.0.12 audit A1). A picture left there anyway goes too. */
+            c._artGen = (c._artGen || 0) + 1;
             var art = c.querySelector ? c.querySelector(".card__art") : null;
             if (art) art._artWant = null;
-            var img = c.querySelector ? c.querySelector(".card__img") : null;
             if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); }
             var fb = c.querySelector ? c.querySelector(".card__fallback") : null;
             if (fb) fb.style.display = "";
@@ -725,10 +752,12 @@
             c.appendChild(sub);
             marks(art, item);
             c._art = function () {
-                // The provider's cover first; if it is missing or broken, TMDB's
-                var found = null, failed = !item.poster, swapped = false;
-                function fromTmdb() { if (failed && found && found.poster && !swapped) { swapped = true; artLoader(art, found.poster)(); } }
-                if (item.poster) artLoader(art, item.poster, null, function () { failed = true; fromTmdb(); })();
+                // The provider's cover first; if it is missing or broken, TMDB's. Only while this load is the card's
+                // own (TV.card.release starts a new one).
+                var found = null, failed = !item.poster, swapped = false, gen = c._artGen = (c._artGen || 0) + 1;
+                function live() { return c._artGen === gen; }
+                function fromTmdb() { if (live() && failed && found && found.poster && !swapped) { swapped = true; artLoader(art, found.poster, null, null, live)(); } }
+                if (item.poster) artLoader(art, item.poster, null, function () { failed = true; fromTmdb(); }, live)();
                 if (TV.meta.enabled()) TV.meta.want(item, function (m) {
                     if (!m) return;
                     found = m; fromTmdb();
