@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.5",
+ "version": "1.5.0.6",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fixes from the 1.5.0.4 UI audit: See All filter taps on phones never open a title; the title page keeps the focused button when Versions or Trailer arrive; See All keeps the focused cover through a rotation; the seek dot follows a rotation; See All filters no longer cover the plot; reopening a title shows its Versions count; late results no longer scroll a phone's title page back to the top",
+ "notes": "The title page no longer flashes: it is made once and only what changes is updated as details, versions and rows arrive; a title always starts on Play; episode names and pictures fill in without the row being rebuilt; a logo that fails to load shows the title's name",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
