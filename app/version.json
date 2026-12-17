@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.0",
+ "version": "1.5.0.1",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0: no resume question at start-up (Continue Watching resumes, Live TV opens on Recent playing your last channel), and streams that fit your internet speed are picked first.",
+ "notes": "Phones: the plot of the title in focus shows again while you swipe the rows, every title (the last ones too) can reach the focus spot, rows settle neatly under the plot; the focused cover no longer covers its row's name; the top bar works from See All",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
