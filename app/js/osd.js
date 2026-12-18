@@ -1050,12 +1050,20 @@
         return x.toUpperCase();
     }
     function chName(n) { n = +n || 0; return n >= 8 ? "7.1" : n >= 6 ? "5.1" : n === 2 ? T("Stereo") : n === 1 ? "Mono" : n ? n + " ch" : ""; }
+    function dvProfileOf(c) {
+        var m = String(c || "").match(/^(?:dv[ha][e1v]|dav1)\.0?(\d{1,2})/i);
+        return m ? "P" + m[1] : "";
+    }
     function infoItems() {
         var s = TV.player.stats() || {}, items = [];
         function row(label, value) { if (value) items.push({ label: label, value: value, run: function () {} }); }
         var fps = +s.fps ? Math.round(+s.fps * 100) / 100 : 0;
         row(T("Picture"), s.w ? s.w + " × " + s.h + (fps ? " · " + T("{n} fps", { n: fps }) : "") : "");
-        row(T("Video Format"), [codecName(s.vcodec), s.hdr || ""].filter(Boolean).join(" · "));
+        var vc = codecName(s.vcodec), hdr = s.hdr || "", dvp = dvProfileOf(s.vcodec);
+        if (dvp && hdr && hdr.indexOf(dvp) < 0 && /dolby vision/i.test(hdr)) hdr += " " + dvp;
+        var vf = vc && hdr && hdr.toLowerCase().indexOf(vc.toLowerCase()) === 0 ? hdr : [vc, hdr].filter(Boolean).join(" · ");
+        row(T("Video Format"), vf);
+        row("Decoder", s.vdec || "");
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
         row(T("Sound"), [codecName(s.acodec), chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");

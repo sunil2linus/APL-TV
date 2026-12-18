@@ -205,6 +205,10 @@ final class MpvPlayer {
             lib.setOptionString("hwdec", "mediacodec,mediacodec-copy");
             lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
+            // Accurate filmic HDR10/Dolby Vision -> Rec.709 SDR tone-mapping on Android OpenGL ES
+            lib.setOptionString("tone-mapping", "bt.2446a");
+            lib.setOptionString("target-prim", "bt.709");
+            lib.setOptionString("target-trc", "bt.1886");
             lib.setOptionString("force-window", "yes");
             lib.setOptionString("keep-open", "no");
             lib.setOptionString("ytdl", "no");
@@ -1009,10 +1013,12 @@ final class MpvPlayer {
             String gamma = lib.getPropertyString("video-params/gamma");
             if ("pq".equalsIgnoreCase(gamma)) {
                 boolean dv = vcodec != null && (vcodec.toLowerCase(Locale.US).contains("dv") || vcodec.toLowerCase(Locale.US).contains("dolby"));
-                o.put("hdr", dv ? "Dolby Vision" : "HDR10");
+                o.put("hdr", dv ? "Dolby Vision → SDR" : "HDR10 → SDR");
             } else if ("hlg".equalsIgnoreCase(gamma)) {
-                o.put("hdr", "HLG");
+                o.put("hdr", "HLG → SDR");
             }
+            String hwCur = lib.getPropertyString("hwdec-current");
+            o.put("vdec", (hwCur != null && !hwCur.isEmpty() && !"no".equalsIgnoreCase(hwCur)) ? ("HW (" + hwCur + ")") : "SW (libmpv)");
 
             String acodec = lib.getPropertyString("audio-codec-name");
             if (acodec == null || acodec.isEmpty()) acodec = lib.getPropertyString("audio-codec");

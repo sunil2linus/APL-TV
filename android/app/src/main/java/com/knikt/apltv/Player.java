@@ -65,6 +65,7 @@ final class Player {
     private boolean afrApplied = false;
     private volatile long initialStartMs = 0L;
     private volatile boolean forcePcmDecode = false;
+    private volatile String activeVideoDecoder = "";
     private static final String UA = "APL TV (Android)";
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
        + = the sound later than the picture, - = earlier. Changed while playing, the picture catches up at once. */
@@ -362,6 +363,14 @@ final class Player {
             .setLoadControl(load)
             .build();
         applyExoAfrStrategy();
+        exo.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+            @Override public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
+                activeVideoDecoder = decoderName != null ? decoderName : "";
+            }
+            @Override public void onVideoDisabled(EventTime eventTime, DecoderCounters decoderCounters) {
+                activeVideoDecoder = "";
+            }
+        });
         view.setPlayer(exo);
         exo.addListener(new androidx.media3.common.Player.Listener() {
             @Override public void onPlaybackStateChanged(int s) {
@@ -735,10 +744,19 @@ final class Player {
                 if (v.frameRate > 0) o.put("fps", v.frameRate);
                 o.put("vcodec", v.codecs != null ? v.codecs : (v.sampleMimeType != null ? v.sampleMimeType : ""));
                 if (v.bitrate > 0) o.put("vbitrate", v.bitrate);
-                if (v.colorInfo != null) {
-                    if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) o.put("hdr", MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType) ? "Dolby Vision" : "HDR10");
+                boolean isDv = MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType) || (v.codecs != null && v.codecs.matches("(?i)^dv(h|a)[e1v].*"));
+                if (isDv) {
+                    String dvProf = "";
+                    if (v.codecs != null) {
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:dv[ha][e1v]|dav1)\\.0?(\\d{1,2})").matcher(v.codecs);
+                        if (m.find()) dvProf = " P" + m.group(1);
+                    }
+                    o.put("hdr", "Dolby Vision" + dvProf);
+                } else if (v.colorInfo != null) {
+                    if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) o.put("hdr", "HDR10");
                     else if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) o.put("hdr", "HLG");
                 }
+                if (activeVideoDecoder != null && !activeVideoDecoder.isEmpty()) o.put("vdec", activeVideoDecoder);
             }
             if (a != null) {
                 o.put("acodec", a.sampleMimeType != null ? a.sampleMimeType : (a.codecs != null ? a.codecs : ""));

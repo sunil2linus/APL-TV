@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.34",
+ "version": "1.5.0.35",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Signature tvOS / Apple TV unhurried transitions on capable TVs (520ms slides, 420ms lift & glow, 380ms synopsis, 320ms controls)",
+ "notes": "Show DV profile and active video decoder in Stream Info, and enable filmic bt.2446a HDR/DV -> Rec.709 SDR tone-mapping in libmpv",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
