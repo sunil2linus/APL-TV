@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.31",
+ "version": "1.5.0.32",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Block adult/hentai/JAV/OVA/anime streams, tighten Jackettio fuzzy-match guard, and register TMDB title/year/language metadata from Telugu & World tabs",
+ "notes": "Add top and left glow/scale cushion on IPTV Movies & Series split-pane grids so Row 1 and Column 1 tiles never clip",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

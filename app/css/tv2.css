@@ -463,12 +463,12 @@ body.is-mobile-land .tvlive__epgdesc, body.is-mobile-land .tvlive__epgntime { fo
 .vodsplit__catn { flex: none; font-size: 18px; font-weight: 600; opacity: 0.62; }
 .vodsplit__catchev { display: none; flex: none; font-size: 26px; opacity: 0.45; line-height: 1; }
 .vodsplit__main {
-    position: absolute; left: 454px; right: 44px; top: 122px; bottom: 28px;
+    position: absolute; left: 424px; right: 20px; top: 122px; bottom: 28px;
     display: flex; flex-direction: column; overflow: hidden;
 }
 .vodsplit__head {
     flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 0 6px 14px;
+    padding: 0 36px 4px;
 }
 .vodsplit__back {
     flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px;
@@ -492,15 +492,16 @@ body.is-mobile-land .tvlive__epgdesc, body.is-mobile-land .tvlive__epgntime { fo
     position: relative !important; left: 0 !important; right: 0 !important; top: 0 !important; bottom: 0 !important;
     flex: 1; min-height: 0; width: 100%; overflow: hidden;
 }
-.vodsplit .vod__gridin { left: 0 !important; right: 0; width: 100%; top: 10px; }
+.vodsplit .vod__gridin { left: 36px !important; right: 24px; width: auto; top: 44px; }
 
 /* Mobile Landscape split-pane Movies & Series */
 body.is-mobile-land .vodsplit__cats { left: 20px; top: 106px; bottom: 16px; width: 24%; padding: 8px; }
 body.is-mobile-land .vodsplit__cat { height: 56px; font-size: 20px; padding: 0 14px; }
 body.is-mobile-land .vodsplit__main { left: calc(24% + 32px); top: 106px; right: 20px; bottom: 16px; }
-body.is-mobile-land .vodsplit__head { padding: 0 4px 10px; }
+body.is-mobile-land .vodsplit__head { padding: 0 18px 8px; }
 body.is-mobile-land .vodsplit__title { font-size: 24px; }
 body.is-mobile-land .vodsplit__sort { height: 44px; padding: 0 16px; font-size: 18px; }
+body.is-mobile-land .vodsplit .vod__gridin { left: 18px !important; right: 18px; top: 22px; }
 
 /* Mobile Portrait split-pane Movies & Series (full categories pane -> 28%/72% split on selection) */
 body.is-portrait .vodsplit {
@@ -550,6 +551,7 @@ body.is-portrait .vodsplit__title { font-size: 21px; }
 body.is-portrait .vodsplit__cnt { font-size: 17px; }
 body.is-portrait .vodsplit__sort { height: 40px; padding: 0 14px; font-size: 17px; }
 body.is-portrait .vodsplit .vod__grid { padding: 0 12px; }
+body.is-portrait .vodsplit .vod__gridin { left: 12px !important; right: 12px; top: 18px; }
 body.is-portrait .vodsplit .vod__gridin .card--poster,
 body.is-portrait .vodsplit .vod__gridin .card--poster .card__art { width: 222px; }
 body.is-portrait .vodsplit .vod__gridin .card--poster .card__art { height: 312px; }
