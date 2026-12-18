@@ -228,8 +228,9 @@
             hits.forEach(function (x) { if (x._ref && !mine[x._ref.id] && !CAM.test(x.name || x.title || "")) mine[x._ref.id] = x; });
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
             refs.forEach(function (r) {
-                var x = mine[r.id], te = f.te || (r.l || f.lang || "te") === "te";   // a Hindi title keeps its Hindi sound and streams
+                var x = mine[r.id], lang = r.l || f.lang || "te", te = f.te || lang === "te";   // a Hindi title keeps its Hindi sound and streams
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
+                if (S2 && S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0, r.o || "", lang);
                 if (!x) {
                     // a Stremio title only once your addons are known to have a Full HD / 4K stream for it (asked in the
                     // background, kept a day or more): the rows grow as the answers come, a title never shows and then goes

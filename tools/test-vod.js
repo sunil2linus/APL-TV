@@ -114,6 +114,20 @@ var sNative = X.score(st("Torrentio\n1080p", "Terkutuk.2024.1080p.WEB-DL.Indones
 var sGeneric = X.score(st("Torrentio\n1080p", "Cursed.2024.1080p.WEB-DL"), cursedInfo);
 eq("score: native Indonesian release ranks above generic untagged", sNative > sGeneric, true);
 
+// adult / hentai / JAV / anime / Jackettio fuzzy-match safety (e.g. Telugu "Alcohol" 2026)
+var alcoholInfo = { title: "Alcohol", origTitle: "\u0c06\u0c32\u0c4d\u0c15\u0c39\u0c3e\u0c32\u0c4d", year: 2026, lang: "te" };
+eq("safety: rejects hentai stream even with no title info", X.matchesTitle(st("Jackettio", "Alcohol.Hentai.1080p.mkv"), "movie", null), false);
+eq("safety: rejects uncensored adult stream", X.matchesTitle(st("Jackettio", "Alcohol.2026.1080p.Uncensored.mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects JAV code stream", X.matchesTitle(st("Jackettio", "SSIS-123.Alcohol.1080p.mp4"), "movie", alcoholInfo), false);
+eq("safety: rejects OVA on movie", X.matchesTitle(st("Jackettio", "Alcohol.OVA.1080p.BD.mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects anime episode dash numbering on movie", X.matchesTitle(st("Jackettio", "[Group] Alcohol - 01 [1080p].mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects Japanese kana stream on Telugu movie", X.matchesTitle(st("Jackettio", "\u30a2\u30eb\u30b3\u30fc\u30eb.1080p.WEB-DL.mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects untagged undated Jackettio fuzzy hit on Telugu movie", X.matchesTitle(st("Jackettio", "Alcohol.1080p.BluRay.x264.mkv"), "movie", alcoholInfo), false);
+eq("safety: rejects Jackettio [Fansub] bracket pack even with matching year", X.matchesTitle(st("Jackettio", "[Fansub] Alcohol (2026) [1080p].mkv"), "movie", alcoholInfo), false);
+eq("safety: allows legitimate Telugu movie on Jackettio with Telugu tag", X.matchesTitle(st("Jackettio", "Alcohol.2026.1080p.Telugu.WEB-DL.mkv"), "movie", alcoholInfo), true);
+eq("safety: allows legitimate Telugu movie on Jackettio with matching year", X.matchesTitle(st("Jackettio", "Alcohol.2026.1080p.WEB-DL.x264.mkv"), "movie", alcoholInfo), true);
+eq("safety: allows Vin Diesel xXx movie", X.matchesTitle(st("Torrentio", "xXx.2002.1080p.BluRay.x264"), "movie", { title: "xXx", origTitle: "xXx", year: 2002, lang: "en" }), true);
+
 // smart step-down ladder: big 4K -> lighter 4K (<=65% size) -> 1080p -> 720p
 var stepList = [
     { link: "u1", s: { name: "Torrentio\n4K", title: "Film.2024.2160p.REMUX.55 GB" } },

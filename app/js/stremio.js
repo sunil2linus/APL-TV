@@ -1410,7 +1410,7 @@
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
          ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i],
-         ["EN", /\b(english|eng)\b/i], ["KO", /\b(korean|kor)\b/i], ["ID", /\b(indonesian|indo|bahasa)\b/i], ["JA", /\b(japanese|jpn)\b/i], ["TH", /\bthai\b/i],
+         ["EN", /\b(english|eng)\b/i], ["KO", /\b(korean|kor)\b/i], ["ID", /\b(indonesian|indo|bahasa)\b/i], ["JA", /\b(japanese|jpn|jap|nihongo)\b|[\u3040-\u30FF]/i], ["TH", /\bthai\b/i],
          ["DE", /\b(german|deutsch)\b/i], ["IT", /\b(italian|ita)\b/i], ["PT", /\b(portuguese|dublado|pt-?br)\b/i], ["RU", /\b(russian|rus)\b/i],
          ["TEL", /(?:^|[^a-z])tel(?:ugu)?(?:$|[^a-z])/i], ["TAM", /(?:^|[^a-z])(tamil|tam)(?:$|[^a-z])/i], ["HIN", /(?:^|[^a-z])(hindi|hin)(?:$|[^a-z])/i], ["KAN", /(?:^|[^a-z])(kannada|kan)(?:$|[^a-z])/i], ["MAL", /(?:^|[^a-z])(malayalam|mal)(?:$|[^a-z])/i], ["BEN", /(?:^|[^a-z])(bengali|bangla|ben)(?:$|[^a-z])/i]   // fork: Indian & Asian languages shown in Versions
         ].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
@@ -1448,7 +1448,13 @@
     };
     var EN_CODES = { EN: 1, US: 1, GB: 1 };
     var SUB_ONLY_RE = /\b((?:eng(?:lish)?|ind(?:onesian)?|kor(?:ean)?|jpn|japanese|spa(?:nish)?|fre(?:nch)?|multi|e)[\s._-]*subs?|e-?subs?|msubs?|hc[\s._-]*eng|subbed|vostfr|legendado)\b/ig;
-    var MOVIE_EP_RE = /\bS\d{1,2}E\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:season\s*\d{1,2}|complete\s+series|s\d{1,2}\s*-\s*s\d{1,2}|episode\s*\d{1,3})\b|\[(?:subsplease|erai-raws|horriblesubs|judas|ember|asw)\]/i;
+    var ADULT_STREAM_RE = /\b(hentai|h-?anime|hanime|sukebei|nhentai|fakku|eroge|ecchi|jav|javhd|fc2[-_.]?ppv|caribbeancom|1pondo|heyzo|tokyo[-_.]?hot|pacopacomama|10musume|fanza|moodyz|ideapocket|porn\w*|nsfw|r-?18|18\+|brazzers|bangbros|naughtyamerica|realitykings|mofos|evilangel|dorcel|onlyfans|pink[\s._-]*pineapple|bunnywalker|queen[\s._-]*bee|mary[\s._-]*jane|hentaidude|hentaihaven|hentaistream|chippai|collabo[\s._-]*works|comicfesta|suiseisha)\b/i;
+    var UNCENSORED_RE = /\buncensored\b/i;
+    var XXX_RE = /(?:^|[^a-z])xxx(?:$|[^a-z])/i;
+    var JAV_CODE_RE = /\b(?:SSIS|SSNI|STARS|IPX|IPZZ|MIDV|MIDE|ABP|ABW|PRED|JUL|JUQ|ROE|SDDE|SDAB|DASS|CAWD|FSDSS|HMN|MIMK|MEYD|MIAA|ADN|ATID|SHKD|RBD|EBOD|EBWH|SONE|JUR|START|DLDSS|MIDA)[-_]\d{3,5}\b/;
+    var MOVIE_EP_RE = /\bS\d{1,2}E\d{1,3}\b|\b\d{1,2}x\d{2,3}\b|\b(?:season\s*\d{1,2}|complete\s+series|s\d{1,2}\s*-\s*s\d{1,2}|episode\s*\d{1,3}|ep\.?\s*\d{1,3})\b|(?:^|\s)-\s*\d{2,3}\s*(?:\[|\(|v\d|1080p?|720p?|bd|web|end\b)|\[(?:subsplease|erai-raws|horriblesubs|judas|ember|asw)\]/i;
+    var MOVIE_OVA_RE = /\b(?:ova|oad|ona)\b/i;
+    var ANIME_TAG_RE = /\b(anime|fansub|softsub|hardsub|hi10p?|nyaa|anidex|animetosho|tokyo ?tosho)\b/i;
     function streamFullText(x) {
         var t = textOf(x);
         var fn = (x && x.s && x.s.behaviorHints && x.s.behaviorHints.filename) || "";
@@ -1472,20 +1478,32 @@
         if (!x || !x.s) return true;
         var full = streamFullText(x);
         if (!full) return true;
-        // 1. Movies must not match TV series or anime episode releases
-        if (type === "movie" && MOVIE_EP_RE.test(full)) return false;
+        var infoNames = info ? ((info.title || "") + " " + (info.origTitle || "")) : "";
+        // 0. Never allow adult / hentai / JAV / NSFW torrents on VOD movies or series
+        if (ADULT_STREAM_RE.test(full) || JAV_CODE_RE.test(full)) return false;
+        if (UNCENSORED_RE.test(full) && !UNCENSORED_RE.test(infoNames)) return false;
+        if (XXX_RE.test(full) && !XXX_RE.test(infoNames)) return false;
+        // 1. Movies must not match TV series, OVA/OAD/ONA, or anime episode releases
+        if (type === "movie" && (MOVIE_EP_RE.test(full) || (MOVIE_OVA_RE.test(full) && !MOVIE_OVA_RE.test(infoNames)))) return false;
         if (!info || (!info.year && !info.lang && !info.origTitle)) return true;
+        // 1b. Non-Japanese titles must not match anime/fansub releases
+        if (info.lang && info.lang !== "ja" && ANIME_TAG_RE.test(full) && !ANIME_TAG_RE.test(infoNames)) return false;
         // 2. Reject streams that explicitly name a different release year (outside year +/- 1)
+        var yearMatched = false;
         if (info.year && info.year >= 1950) {
-            var titleYears = extractYears((info.title || "") + " " + (info.origTitle || ""));
+            var titleYears = extractYears(infoNames);
             var foundYears = extractYears(full).filter(function (y) { return titleYears.indexOf(y) < 0; });
-            if (foundYears.length && !foundYears.some(function (y) { return Math.abs(y - info.year) <= 1; })) return false;
+            if (foundYears.length) {
+                yearMatched = foundYears.some(function (y) { return Math.abs(y - info.year) <= 1; });
+                if (!yearMatched) return false;
+            }
         }
         // 3. Reject streams explicitly tagged with a conflicting language (never rejecting untagged/default or MULTI)
+        var langs = null, want = [];
         if (info.lang && info.lang !== "en") {
-            var want = ORIG_LANG_CODES[info.lang] || [];
+            want = ORIG_LANG_CODES[info.lang] || [];
             if (want.length) {
-                var langs = languagesOf(full.replace(SUB_ONLY_RE, " "));
+                langs = languagesOf(full.replace(SUB_ONLY_RE, " "));
                 if (langs.length && langs.indexOf("MULTI") < 0 && !langs.some(function (c) { return want.indexOf(c) >= 0; })) {
                     if (!hasOrigTitleMatch(full, info)) {
                         var hasOtherNonEn = langs.some(function (c) { return !EN_CODES[c]; });
@@ -1496,6 +1514,17 @@
                         if (info.origTitle && foldT(info.origTitle) !== foldT(info.title) && words.length <= 2) return false;
                     }
                 }
+            }
+        }
+        // 4. Jackettio falls back to fuzzy keyword search across indexers when IMDb misses; for non-English titles,
+        // require either the expected language/native title or a matching release year (and never leading [Fansub] packs).
+        if (info.lang && info.lang !== "en" && /jackettio/i.test(String(x.addon || "") + " " + String(x.s.name || ""))) {
+            if (!langs) langs = languagesOf(full.replace(SUB_ONLY_RE, " "));
+            var hasWantLang = langs.indexOf("MULTI") >= 0 || (want.length && langs.some(function (c) { return want.indexOf(c) >= 0; }));
+            if (!hasWantLang && !hasOrigTitleMatch(full, info)) {
+                if (!yearMatched) return false;
+                var rawFn = String((x.s.behaviorHints && x.s.behaviorHints.filename) || x.s.title || x.s.description || "").trim();
+                if (/^\[[^\]]+\]/.test(rawFn)) return false;
             }
         }
         return true;

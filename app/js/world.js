@@ -283,6 +283,7 @@
             refs.forEach(function (r) {
                 var x = mine[r.id];
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
+                if (S2 && S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0, r.o || "", r.l || f.lang || "");
                 if (r.l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;   // js/stremio.js finds the TMDB id of an IMDb id itself
                 if (!x) {
                     // a Stremio title only once your addons are known to have a stream for it (asked in the background,

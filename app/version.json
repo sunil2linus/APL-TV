@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.30",
+ "version": "1.5.0.31",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fix TV rows drifting under synopsis (stale cached row offsets with content-visibility:auto) and lower TV row rest position to 380px for full glow clearance",
+ "notes": "Block adult/hentai/JAV/OVA/anime streams, tighten Jackettio fuzzy-match guard, and register TMDB title/year/language metadata from Telugu & World tabs",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
