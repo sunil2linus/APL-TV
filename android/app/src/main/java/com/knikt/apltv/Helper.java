@@ -81,6 +81,12 @@ final class Helper {
     // the phone editor (1.0.11): what the app sent, what the phone sends back
     private String editToken = null, editData = null, editSaved = null; private long editAt = 0; private int editWrong = 0;
     private static final long EDIT_MS = 30 * 60 * 1000L;
+    // playback diagnostic log share (LAN browser / phone QR download)
+    private String diagToken = null, diagName = "AuraTV-diag.txt";
+    private byte[] diagData = null;
+    private long diagAt = 0;
+    private int diagWrong = 0;
+    private static final long DIAG_MS = 15 * 60 * 1000L;
     private final List<JSONObject> pending = new ArrayList<>();
     private final LinkedList<String> logs = new LinkedList<>();
     private volatile boolean devLog = false;
@@ -325,6 +331,86 @@ final class Helper {
         while (got < buf.length && (k = in.read(buf, got, buf.length - got)) > 0) got += k;
         return got;
     }
+    private void sendDownload(OutputStream out, Req r, String filename, byte[] body) throws IOException {
+        String safe = (filename == null ? "AuraTV-diag.txt" : filename).replaceAll("[^A-Za-z0-9._-]", "_");
+        StringBuilder hd = new StringBuilder("HTTP/1.1 200 OK\r\n");
+        String o = allowOrigin(r);
+        if (o != null) hd.append("Access-Control-Allow-Origin: ").append(o).append("\r\nVary: Origin\r\n");
+        hd.append("Content-Type: text/plain; charset=utf-8\r\n");
+        hd.append("Content-Disposition: attachment; filename=\"").append(safe).append("\"\r\n");
+        hd.append("Cache-Control: no-store\r\nConnection: close\r\nContent-Length: ").append(body.length).append("\r\n\r\n");
+        out.write(hd.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(body);
+        out.flush();
+    }
+
+    JSONObject publishDiagLog(byte[] data, String filename) {
+        JSONObject res = new JSONObject();
+        JSONArray urls = new JSONArray();
+        try {
+            synchronized (lock) {
+                diagToken = newToken();
+                diagAt = System.currentTimeMillis();
+                diagWrong = 0;
+                diagData = data != null ? data : new byte[0];
+                diagName = (filename != null && !filename.isEmpty()) ? filename : "AuraTV-diag.txt";
+                for (String a : lanAddresses()) urls.put("http://" + a + ":" + boundPort + "/diag?k=" + diagToken);
+                res.put("token", diagToken);
+                res.put("urls", urls);
+            }
+        } catch (Exception ignored) {}
+        return res;
+    }
+
+    private boolean diagOk(String k) {
+        synchronized (lock) {
+            return diagToken != null && diagData != null && k != null && k.equals(diagToken)
+                    && System.currentTimeMillis() - diagAt < DIAG_MS;
+        }
+    }
+
+    private void diagWrongCode() {
+        synchronized (lock) {
+            if (diagToken != null && ++diagWrong >= 10) {
+                log("too many wrong diagnostic codes: closed");
+                diagToken = null;
+                diagData = null;
+            }
+        }
+    }
+
+    private static String escHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    private String diagPage(String token, String filename, byte[] data) {
+        String text = new String(data != null ? data : new byte[0], StandardCharsets.UTF_8);
+        String dlUrl = "/diag/log?k=" + escHtml(token) + "&dl=1";
+        String rawUrl = "/diag/log?k=" + escHtml(token);
+        String kb = String.format(Locale.US, "%.1f KB", (data != null ? data.length : 0) / 1024.0);
+        return "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<title>Aura TV Diagnostic Log</title>"
+            + "<style>body{margin:0;padding:20px;background:#0d1017;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif}"
+            + ".top{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:16px}"
+            + "h1{margin:0;font-size:20px;flex:1 1 240px}.meta{color:#8b949e;font-size:13px}"
+            + ".btn{display:inline-block;padding:10px 16px;border-radius:8px;border:0;font-size:14px;font-weight:600;text-decoration:none;cursor:pointer}"
+            + ".btn-p{background:#3b82f6;color:#fff}.btn-s{background:#21262d;color:#e6edf3;border:1px solid #30363d}"
+            + "pre{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:14px;overflow:auto;font-size:12px;line-height:1.45;white-space:pre-wrap;word-break:break-word;max-height:76vh}"
+            + "</style></head><body>"
+            + "<div class='top'><div><h1>Aura TV Playback Diagnostic Log</h1>"
+            + "<div class='meta'>" + escHtml(filename) + " &middot; " + kb + " &middot; URLs &amp; keys redacted</div></div>"
+            + "<a class='btn btn-p' href='" + dlUrl + "'>Download .txt</a>"
+            + "<button class='btn btn-s' id='cp' type='button'>Copy All</button>"
+            + "<a class='btn btn-s' href='" + rawUrl + "' target='_blank'>Raw Text</a></div>"
+            + "<pre id='log'>" + escHtml(text) + "</pre>"
+            + "<script>document.getElementById('cp').onclick=function(){var b=this,t=document.getElementById('log').textContent;"
+            + "function ok(){b.textContent='Copied!';setTimeout(function(){b.textContent='Copy All';},2000);}"
+            + "if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(ok,fb);}else{fb();}"
+            + "function fb(){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');ok();}catch(e){}document.body.removeChild(a);}};</script>"
+            + "</body></html>";
+    }
+
     private void json(OutputStream out, Req r, int status, String js) throws IOException { send(out, r, status, "application/json; charset=utf-8", js.getBytes(StandardCharsets.UTF_8)); }
     private static String err(String m) { return "{\"error\":" + JSONObject.quote(m == null ? "error" : m) + "}"; }
 
@@ -436,6 +522,29 @@ final class Helper {
             synchronized (lock) { editSaved = b.getJSONObject("data").toString(); }
             log("phone sent playlist changes");
             json(out, r, 200, "{\"ok\":1}");
+            return;
+        }
+        // playback diagnostic log download page (LAN / QR)
+        if (p.equals("/diag")) {
+            String k = r.q.get("k");
+            if (!diagOk(k)) {
+                diagWrongCode();
+                String exp = "<!doctype html><html><meta charset='utf-8'><body style='background:#0d1017;color:#e6edf3;font-family:sans-serif;padding:24px'><h2>Link expired</h2><p>Open <b>Settings &rsaquo; About &rsaquo; Playback Diagnostic Log</b> on Aura TV to generate a fresh link.</p></body></html>";
+                send(out, r, 403, "text/html; charset=utf-8", exp.getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            byte[] d; String fn;
+            synchronized (lock) { d = diagData; fn = diagName; }
+            send(out, r, 200, "text/html; charset=utf-8", diagPage(k, fn, d).getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        if (p.equals("/diag/log")) {
+            String k = r.q.get("k");
+            if (!diagOk(k)) { diagWrongCode(); send(out, r, 403, "text/plain; charset=utf-8", "expired".getBytes(StandardCharsets.UTF_8)); return; }
+            byte[] d; String fn;
+            synchronized (lock) { d = diagData; fn = diagName; }
+            if ("1".equals(r.q.get("dl"))) sendDownload(out, r, fn, d);
+            else send(out, r, 200, "text/plain; charset=utf-8", d);
             return;
         }
 

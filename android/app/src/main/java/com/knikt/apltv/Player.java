@@ -65,6 +65,9 @@ final class Player {
     private boolean afrApplied = false;
     private volatile long initialStartMs = 0L;
     private volatile long openMonoMs = 0L;
+    private volatile long readyMonoMs = 0L;
+    private volatile boolean loggedPostReadyStats = false;
+    private volatile String lastLoggedDecoderKey = "";
     private volatile boolean forcePcmDecode = false;
     private volatile boolean dvP7Fallback = false;
     private volatile String activeVideoDecoder = "";
@@ -260,6 +263,69 @@ final class Player {
         return t0 > 0L ? (android.os.SystemClock.elapsedRealtime() - t0) : 0L;
     }
 
+    private static String colorSummary(androidx.media3.common.ColorInfo ci) {
+        if (ci == null) return "null";
+        String sp = ci.colorSpace == C.COLOR_SPACE_BT2020 ? "BT2020"
+            : ci.colorSpace == C.COLOR_SPACE_BT709 ? "BT709"
+            : ci.colorSpace == C.COLOR_SPACE_BT601 ? "BT601"
+            : String.valueOf(ci.colorSpace);
+        String rg = ci.colorRange == C.COLOR_RANGE_LIMITED ? "LIM"
+            : ci.colorRange == C.COLOR_RANGE_FULL ? "FULL"
+            : String.valueOf(ci.colorRange);
+        String tr = ci.colorTransfer == C.COLOR_TRANSFER_ST2084 ? "PQ(ST2084)"
+            : ci.colorTransfer == C.COLOR_TRANSFER_HLG ? "HLG"
+            : ci.colorTransfer == C.COLOR_TRANSFER_SDR ? "SDR"
+            : ci.colorTransfer == C.COLOR_TRANSFER_GAMMA_2_2 ? "G2.2"
+            : ci.colorTransfer == C.COLOR_TRANSFER_SRGB ? "SRGB"
+            : ci.colorTransfer == C.COLOR_TRANSFER_LINEAR ? "LIN"
+            : String.valueOf(ci.colorTransfer);
+        return sp + "/" + rg + "/" + tr
+            + "/bit=" + ci.lumaBitdepth + "," + ci.chromaBitdepth
+            + "/hdrStatic=" + (ci.hdrStaticInfo != null ? (ci.hdrStaticInfo.length + "B") : "no");
+    }
+
+    private static String formatSummary(Format f) {
+        if (f == null) return "null";
+        return "mime=" + f.sampleMimeType
+            + " codecs=" + f.codecs
+            + " " + f.width + "x" + f.height
+            + " fps=" + String.format(java.util.Locale.US, "%.2f", f.frameRate)
+            + " color={" + colorSummary(f.colorInfo) + "}";
+    }
+
+    private static String mediaFormatSummary(android.media.MediaFormat mf) {
+        if (mf == null) return "null";
+        StringBuilder sb = new StringBuilder();
+        try { if (mf.containsKey(android.media.MediaFormat.KEY_MIME)) sb.append("mime=").append(mf.getString(android.media.MediaFormat.KEY_MIME)); } catch (Throwable ignored) {}
+        try { if (mf.containsKey(android.media.MediaFormat.KEY_COLOR_STANDARD)) sb.append(" cs=").append(mf.getInteger(android.media.MediaFormat.KEY_COLOR_STANDARD)); } catch (Throwable ignored) {}
+        try { if (mf.containsKey(android.media.MediaFormat.KEY_COLOR_TRANSFER)) sb.append(" ct=").append(mf.getInteger(android.media.MediaFormat.KEY_COLOR_TRANSFER)); } catch (Throwable ignored) {}
+        try { if (mf.containsKey(android.media.MediaFormat.KEY_COLOR_RANGE)) sb.append(" cr=").append(mf.getInteger(android.media.MediaFormat.KEY_COLOR_RANGE)); } catch (Throwable ignored) {}
+        try { if (mf.containsKey(android.media.MediaFormat.KEY_PROFILE)) sb.append(" prof=").append(mf.getInteger(android.media.MediaFormat.KEY_PROFILE)); } catch (Throwable ignored) {}
+        try { if (mf.containsKey(android.media.MediaFormat.KEY_LEVEL)) sb.append(" lvl=").append(mf.getInteger(android.media.MediaFormat.KEY_LEVEL)); } catch (Throwable ignored) {}
+        try { sb.append(" hdrStatic=").append(mf.containsKey(android.media.MediaFormat.KEY_HDR_STATIC_INFO)); } catch (Throwable ignored) {}
+        try { if (mf.containsKey("hdr10-plus-info")) sb.append(" hdr10Plus=true"); } catch (Throwable ignored) {}
+        return sb.toString().trim();
+    }
+
+    private String displayBrief() {
+        try {
+            android.view.Display d = act.getWindowManager().getDefaultDisplay();
+            android.view.Display.Mode m = d != null ? d.getMode() : null;
+            String modeStr = m != null
+                ? (m.getPhysicalWidth() + "x" + m.getPhysicalHeight() + "@" + String.format(java.util.Locale.US, "%.2f", m.getRefreshRate()) + "Hz")
+                : "?";
+            boolean hdr = d != null && d.isHdr();
+            int cm = act.getWindow() != null ? act.getWindow().getColorMode() : -1;
+            String cmStr = cm == android.content.pm.ActivityInfo.COLOR_MODE_HDR ? "HDR"
+                : cm == android.content.pm.ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT ? "WIDE_GAMUT"
+                : cm == android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT ? "DEFAULT"
+                : String.valueOf(cm);
+            return modeStr + " isHdr=" + hdr + " winColor=" + cmStr;
+        } catch (Throwable t) {
+            return "err";
+        }
+    }
+
     private final class DvFallbackVideoRenderer extends androidx.media3.exoplayer.video.MediaCodecVideoRenderer {
         DvFallbackVideoRenderer(
             android.content.Context context,
@@ -282,14 +348,41 @@ final class Player {
             androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
             Format format,
             boolean requiresSecureDecoder) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
-            return super.getDecoderInfos(mediaCodecSelector, effectiveVideoFormat(format), requiresSecureDecoder);
+            Format eff = effectiveVideoFormat(format);
+            List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list = super.getDecoderInfos(mediaCodecSelector, eff, requiresSecureDecoder);
+            String key = (format != null ? (format.sampleMimeType + "|" + format.codecs) : "null") + "|" + dvP7Fallback + "|" + requiresSecureDecoder;
+            if (!key.equals(lastLoggedDecoderKey)) {
+                lastLoggedDecoderKey = key;
+                StringBuilder names = new StringBuilder("[");
+                if (list != null) {
+                    for (int i = 0; i < Math.min(list.size(), 6); i++) {
+                        if (i > 0) names.append(",");
+                        names.append(list.get(i).name);
+                    }
+                }
+                names.append("]");
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms getDecoderInfos isDvP7=" + isDvProfile7(format)
+                    + " dvP7Fallback=" + dvP7Fallback
+                    + " orig=[" + formatSummary(format) + "]"
+                    + " eff=[" + formatSummary(eff) + "]"
+                    + " decoders=" + names);
+            }
+            return list;
         }
         @Override protected androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration getMediaCodecConfiguration(
             androidx.media3.exoplayer.mediacodec.MediaCodecInfo codecInfo,
             Format format,
             android.media.MediaCrypto crypto,
             float codecOperatingRate) {
-            return super.getMediaCodecConfiguration(codecInfo, effectiveVideoFormat(format), crypto, codecOperatingRate);
+            Format eff = effectiveVideoFormat(format);
+            androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration cfg =
+                super.getMediaCodecConfiguration(codecInfo, eff, crypto, codecOperatingRate);
+            VodTrace.log("EXO", "t+" + elapsedMs() + "ms codecCfg codec=" + (codecInfo != null ? codecInfo.name : "null")
+                + " codecMime=" + (codecInfo != null ? codecInfo.mimeType : "null")
+                + " dvP7Fallback=" + dvP7Fallback
+                + " eff=[" + formatSummary(eff) + "]"
+                + " mf=[" + mediaFormatSummary(cfg != null ? cfg.mediaFormat : null) + "]");
+            return cfg;
         }
         @Override protected androidx.media3.exoplayer.DecoderReuseEvaluation canReuseCodec(
             androidx.media3.exoplayer.mediacodec.MediaCodecInfo codecInfo,
@@ -451,7 +544,20 @@ final class Player {
         exo.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
                 activeVideoDecoder = decoderName != null ? decoderName : "";
-                VodTrace.log("EXO", "t+" + elapsedMs() + "ms vdec=" + activeVideoDecoder + " dvP7Fallback=" + dvP7Fallback);
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms vdec=" + activeVideoDecoder + " initMs=" + initializationDurationMs + " dvP7Fallback=" + dvP7Fallback);
+            }
+            @Override public void onVideoInputFormatChanged(EventTime eventTime, Format format, androidx.media3.exoplayer.DecoderReuseEvaluation decoderReuseEvaluation) {
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoInputFmt " + formatSummary(format));
+            }
+            @Override public void onVideoSizeChanged(EventTime eventTime, androidx.media3.common.VideoSize videoSize) {
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoSize " + videoSize.width + "x" + videoSize.height + " ratio=" + String.format(java.util.Locale.US, "%.3f", videoSize.pixelWidthHeightRatio));
+            }
+            @Override public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms first_frame vdec=" + activeVideoDecoder + " display=" + displayBrief());
+            }
+            @Override public void onVideoCodecError(EventTime eventTime, Exception videoCodecError) {
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoCodecError "
+                    + (videoCodecError != null ? (videoCodecError.getClass().getSimpleName() + ": " + VodTrace.sanitize(videoCodecError.getMessage())) : "null"));
             }
             @Override public void onVideoDisabled(EventTime eventTime, DecoderCounters decoderCounters) {
                 activeVideoDecoder = "";
@@ -467,7 +573,8 @@ final class Player {
                     applySurfaceAfr();
                     if (!prepared) {
                         prepared = true;
-                        VodTrace.log("EXO", "t+" + elapsedMs() + "ms ready vdec=" + activeVideoDecoder);
+                        readyMonoMs = android.os.SystemClock.elapsedRealtime();
+                        VodTrace.log("EXO", "t+" + elapsedMs() + "ms ready vdec=" + activeVideoDecoder + " display=" + displayBrief());
                         exo.setPlayWhenReady(wantPlay);
                         event("prepared", null);
                     }
@@ -477,6 +584,10 @@ final class Player {
             @Override public void onPlayerError(PlaybackException e) {
                 // Automatic passthrough -> in-app PCM decode fallback (e.g. Atmos/DTS-HD over eARC failing to init AudioTrack)
                 String codeName = e != null ? e.getErrorCodeName() : "";
+                String causeStr = e != null && e.getCause() != null
+                    ? (e.getCause().getClass().getSimpleName() + ": " + VodTrace.sanitize(e.getCause().getMessage()))
+                    : "none";
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms playerError code=" + codeName + " cause=" + causeStr + " forcePcm=" + forcePcmDecode);
                 if (!forcePcmDecode && url != null && exo != null && codeName.contains("AUDIO_TRACK")) {
                     forcePcmDecode = true;
                     long resumePos = Math.max(0, exo.getCurrentPosition());
@@ -524,6 +635,12 @@ final class Player {
                         if (dc.renderedOutputBufferCount != lastRendered || lastFrameAt == 0) { lastRendered = dc.renderedOutputBufferCount; lastFrameAt = now; }
                         else if (!stallSaid && now - lastFrameAt > 5000) { stallSaid = true; event("videostall", String.valueOf(dc.droppedBufferCount)); }
                     }
+                }
+                if (prepared && !loggedPostReadyStats && readyMonoMs > 0L
+                        && android.os.SystemClock.elapsedRealtime() - readyMonoMs >= 3000L) {
+                    loggedPostReadyStats = true;
+                    readStats();
+                    VodTrace.log("EXO", "t+" + elapsedMs() + "ms stats_3s " + statsJson + " display=" + displayBrief());
                 }
                 if (System.currentTimeMillis() - statsWanted < 4000) readStats();
             }
@@ -582,6 +699,7 @@ final class Player {
 
     void setDvP7Mode(String mode) {
         dvP7Fallback = "hdr10".equalsIgnoreCase(mode);
+        VodTrace.log("EXO", "setDvP7Mode mode=" + mode + " dvP7Fallback=" + dvP7Fallback);
     }
 
     private void applyExoAfrStrategy() {
@@ -633,7 +751,10 @@ final class Player {
 
     void open(String u) {
         openMonoMs = android.os.SystemClock.elapsedRealtime();
-        VodTrace.log("EXO", "t+0ms open dvP7Fallback=" + dvP7Fallback);
+        readyMonoMs = 0L;
+        loggedPostReadyStats = false;
+        lastLoggedDecoderKey = "";
+        VodTrace.log("EXO", "t+0ms open dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
             if (exo != null && prof.isHeadphones != lastIsHeadphones) {

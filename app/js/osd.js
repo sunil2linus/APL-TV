@@ -1518,6 +1518,26 @@
                 TV.stremio._lastStreamText = "";
             }
         }
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.vodLog) {
+            try {
+                var uStr = String(o.url || "");
+                var srcKind = /^stremio:/i.test(uStr) ? "stremio"
+                    : /^debrid:\/\//i.test(uStr) ? "debrid"
+                    : /^https?:/i.test(uStr) ? "http" : "other";
+                var metaStr = String(o.streamText || "").replace(/[\r\n]+/g, " ").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>").trim().slice(0, 140);
+                global.APLAndroid.vodLog("PLAY",
+                    "vodPlayer=" + (TV.pref("vodPlayer") || "media3")
+                    + " dvP7=" + (TV.pref("dvP7Mode") || "native")
+                    + " mpvVo=" + (TV.pref("mpvVo") || "gpu")
+                    + " mpvGamut=" + (TV.pref("mpvGamut") || "bt709")
+                    + " afr=" + (TV.pref("matchFrameRate") || "off")
+                    + " qual=" + (TV.pref("preferredQuality") || "highest")
+                    + " start=" + Math.round(o.start || 0) + "s"
+                    + " src=" + srcKind
+                    + " alts=" + ((o.alts && o.alts.length) || 0)
+                    + (metaStr ? (" meta=" + metaStr) : ""));
+            } catch (eLog) {}
+        }
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");

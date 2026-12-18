@@ -82,6 +82,9 @@ final class MpvPlayer {
     private volatile long openMonoMs = 0L;
     private boolean playbackAdvanced = false;
     private double firstPosSec = -1.0;
+    private volatile int diagVerboseCount = 0;
+    private int diagTickMask = 0;
+    private long advancedMonoMs = 0L;
 
     private volatile boolean subtitlesEnabled = false;
     private String lastSubText = "";
@@ -146,6 +149,8 @@ final class MpvPlayer {
                     surfaceW = fw;
                     surfaceH = fh;
                 }
+                VodTrace.log("MPV", "t+" + elapsedMs() + "ms surfaceCreated valid=" + (s != null && s.isValid())
+                        + " frame=" + fw + "x" + fh + " init=" + initialized + " pending=" + pendingLoad);
                 postMpv(() -> {
                     if (!initialized || lib == null || s == null || !s.isValid()) return;
                     if (surfaceW > 0 && surfaceH > 0) {
@@ -162,6 +167,9 @@ final class MpvPlayer {
                 surfaceH = height;
                 final Surface s = holder.getSurface();
                 currentSurface = s;
+                VodTrace.log("MPV", "t+" + elapsedMs() + "ms surfaceChanged " + width + "x" + height
+                        + " fmt=" + format + " valid=" + (s != null && s.isValid())
+                        + " attached=" + surfaceAttached + " init=" + initialized + " pending=" + pendingLoad);
                 postMpv(() -> {
                     if (!initialized || lib == null) return;
                     if (s == null || !s.isValid() || width <= 0 || height <= 0) return;
@@ -176,6 +184,7 @@ final class MpvPlayer {
 
             @Override
             public void surfaceDestroyed(SurfaceHolder holder) {
+                VodTrace.log("MPV", "t+" + elapsedMs() + "ms surfaceDestroyed attached=" + surfaceAttached);
                 currentSurface = null;
                 surfaceW = 0;
                 surfaceH = 0;
@@ -237,6 +246,7 @@ final class MpvPlayer {
                 setOptSafe("demuxer-max-bytes", "64MiB");
                 setOptSafe("demuxer-max-back-bytes", "20MiB");
             }
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms ensure start totalMb=" + totalMb + " voPref=" + voBackend + " gamutPref=" + targetGamut);
             setOptSafe("cache", "yes");
             setOptSafe("demuxer-readahead-secs", "30");
 
@@ -267,6 +277,8 @@ final class MpvPlayer {
 
             lib.init();
             initialized = true;
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms ensure init_ok mpv=" + sanitizeLog(safeProp("mpv-version"))
+                    + " ffmpeg=" + sanitizeLog(safeProp("ffmpeg-version")));
 
             lib.addObserver(observer);
             lib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_INT64);
@@ -288,6 +300,7 @@ final class MpvPlayer {
         } catch (Throwable t) {
             Log.e(TAG, "libmpv init failed", t);
             lastInitError = t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : "");
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms ensure_failed " + sanitizeLog(lastInitError));
             initFailed = true;
             initialized = false;
             if (lib != null) {
@@ -317,6 +330,56 @@ final class MpvPlayer {
             lib.setPropertyString(name, value);
         } catch (Throwable t) {
             Log.w(TAG, "mpv prop ignored: " + name + "=" + value, t);
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms prop_err " + name + "=" + sanitizeLog(value) + " err=" + sanitizeLog(t.getMessage()));
+        }
+    }
+
+    private String safeProp(String name) {
+        if (!initialized || lib == null) return "uninit";
+        try {
+            String v = lib.getPropertyString(name);
+            return v != null ? v : "null";
+        } catch (Throwable t) {
+            return "err";
+        }
+    }
+
+    private void logDiagSnapshot(String tag) {
+        if (!initialized || lib == null) {
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms " + tag + " init=" + initialized
+                    + " pending=" + pendingLoad + " surf=" + surfaceW + "x" + surfaceH + " attached=" + surfaceAttached);
+            return;
+        }
+        try {
+            Double pos = lib.getPropertyDouble("time-pos");
+            Boolean coreIdle = lib.getPropertyBoolean("core-idle");
+            Boolean cachePause = lib.getPropertyBoolean("paused-for-cache");
+            Boolean voCfg = lib.getPropertyBoolean("vo-configured");
+            Integer estFrame = lib.getPropertyInt("estimated-frame-number");
+            Integer drops = lib.getPropertyInt("frame-drop-count");
+            Integer vw = lib.getPropertyInt("video-params/w");
+            Integer vh = lib.getPropertyInt("video-params/h");
+            Integer ow = lib.getPropertyInt("video-out-params/w");
+            Integer oh = lib.getPropertyInt("video-out-params/h");
+            Double cacheSec = lib.getPropertyDouble("demuxer-cache-duration");
+            String posStr = (pos != null && !Double.isNaN(pos) && !Double.isInfinite(pos)) ? String.format(Locale.US, "%.2f", pos) : "null";
+            String bufStr = (cacheSec != null && !Double.isNaN(cacheSec) && !Double.isInfinite(cacheSec)) ? String.format(Locale.US, "%.1f", cacheSec) : "null";
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms " + tag
+                    + " prep=" + prepared + " want=" + wantPlay + " pause=" + isPaused
+                    + " inFile=" + inFile + " pend=" + pendingLoad + " adv=" + playbackAdvanced
+                    + " surf=" + surfaceW + "x" + surfaceH + "(att=" + surfaceAttached + ")"
+                    + " pos=" + posStr + " idle=" + coreIdle + " cacheP=" + cachePause + " buf=" + bufStr + "s"
+                    + " voCfg=" + voCfg + " vo=" + safeProp("current-vo") + "/" + safeProp("vo")
+                    + " hwdec=" + safeProp("hwdec-current") + "(opt=" + safeProp("hwdec") + ",iop=" + safeProp("hwdec-interop") + ")"
+                    + " estF=" + estFrame + " drop=" + drops
+                    + " vp=" + vw + "x" + vh + " vout=" + ow + "x" + oh
+                    + " pix=" + safeProp("video-params/pixelformat") + "/" + safeProp("video-params/hw-pixelformat")
+                    + " color=" + safeProp("video-params/gamma") + "/" + safeProp("video-params/primaries") + "/" + safeProp("video-params/colormatrix")
+                    + " vc=" + sanitizeLog(safeProp("video-codec"))
+                    + " ac=" + sanitizeLog(safeProp("audio-codec-name"))
+                    + " tracks=v" + videoIds.size() + "/a" + audioIds.size() + "/s" + textIds.size());
+        } catch (Throwable t) {
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms " + tag + " snap_err=" + sanitizeLog(t.getMessage()));
         }
     }
 
@@ -349,15 +412,35 @@ final class MpvPlayer {
                 lastHwdecNote = pfx + ": " + msg;
             }
         } else if (level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_NONE && level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_INFO) {
-            if ("vd".equals(pfx) || pfx.startsWith("vo") || pfx.startsWith("ao") || pfx.contains("hwdec")) {
+            if ("cplayer".equals(pfx) || "vd".equals(pfx) || pfx.startsWith("vo") || pfx.startsWith("ao")
+                    || pfx.contains("hwdec") || "ffmpeg".equals(pfx) || "lavf".equals(pfx) || "stream".equals(pfx)
+                    || pfx.contains("opengl") || pfx.contains("egl") || pfx.contains("libplacebo")
+                    || pfx.contains("mediacodec") || pfx.contains("android") || pfx.startsWith("gpu")) {
                 Log.i(TAG, "[" + pfx + "] " + msg);
                 VodTrace.log("MPV", "t+" + elapsedMs() + "ms I [" + pfx + "] " + msg);
-                if ("vd".equals(pfx) || pfx.contains("hwdec")) {
+                if ("vd".equals(pfx) || pfx.contains("hwdec") || pfx.contains("mediacodec")) {
                     String low = msg.toLowerCase(Locale.US);
                     if (low.contains("hardware") || low.contains("hwdec") || low.contains("mediacodec")
                             || low.contains("fallback") || low.contains("software")) {
                         lastHwdecNote = msg;
                     }
+                }
+            }
+        } else if (level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_NONE && level <= MPVLib.MpvLogLevel.MPV_LOG_LEVEL_V) {
+            if (diagVerboseCount < 100 && ("vd".equals(pfx) || pfx.startsWith("vo") || pfx.contains("hwdec")
+                    || pfx.contains("mediacodec") || pfx.contains("opengl") || pfx.contains("egl")
+                    || pfx.contains("libplacebo") || pfx.startsWith("gpu"))) {
+                String low = msg.toLowerCase(Locale.US);
+                if (low.contains("hwdec") || low.contains("mediacodec") || low.contains("egl")
+                        || low.contains("opengl") || low.contains("placebo") || low.contains("surface")
+                        || low.contains("android") || low.contains("codec") || low.contains("fail")
+                        || low.contains("error") || low.contains("fallback") || low.contains("format")
+                        || low.contains("pixel") || low.contains("hdr") || low.contains("dovi")
+                        || low.contains("dolby") || low.contains("tone") || low.contains("color")
+                        || low.contains("gpu") || low.contains("vo") || low.contains("open")
+                        || low.contains("init") || low.contains("interop") || low.contains("image")) {
+                    diagVerboseCount++;
+                    VodTrace.log("MPV", "t+" + elapsedMs() + "ms V [" + pfx + "] " + msg);
                 }
             }
         }
@@ -406,6 +489,7 @@ final class MpvPlayer {
                             }
                             if (videoReady) {
                                 playbackAdvanced = true;
+                                advancedMonoMs = SystemClock.elapsedRealtime();
                                 String hw = lib.getPropertyString("hwdec-current");
                                 String vo = lib.getPropertyString("current-vo");
                                 String interop = lib.getPropertyString("hwdec-interop");
@@ -427,6 +511,18 @@ final class MpvPlayer {
                         event("time", String.valueOf((long) positionMs));
                     }
                 }
+            }
+            long dt = elapsedMs();
+            if ((inFile || pendingLoad) && !playbackAdvanced && openMonoMs > 0L) {
+                if ((diagTickMask & 1) == 0 && dt >= 2000L) { diagTickMask |= 1; logDiagSnapshot("diag_2s"); }
+                else if ((diagTickMask & 2) == 0 && dt >= 5000L) { diagTickMask |= 2; logDiagSnapshot("diag_5s"); }
+                else if ((diagTickMask & 4) == 0 && dt >= 10000L) { diagTickMask |= 4; logDiagSnapshot("diag_10s"); }
+                else if ((diagTickMask & 8) == 0 && dt >= 20000L) { diagTickMask |= 8; logDiagSnapshot("diag_20s"); }
+                else if ((diagTickMask & 16) == 0 && dt >= 35000L) { diagTickMask |= 16; logDiagSnapshot("diag_35s"); }
+            } else if (inFile && playbackAdvanced && (diagTickMask & 32) == 0 && advancedMonoMs > 0L
+                    && SystemClock.elapsedRealtime() - advancedMonoMs >= 3000L) {
+                diagTickMask |= 32;
+                logDiagSnapshot("diag_playing_3s");
             }
             if (inFile && System.currentTimeMillis() - statsWanted < 4000) {
                 readStats();
@@ -529,6 +625,7 @@ final class MpvPlayer {
                 applyRefreshRate(Double.parseDouble(value));
             } catch (NumberFormatException ignored) {}
         } else if ("hwdec-current".equals(property)) {
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms prop hwdec-current=" + (value != null ? value : "null"));
             if (inFile) readStats();
         }
     }
@@ -659,10 +756,14 @@ final class MpvPlayer {
             setPropSafe("force-window", "yes");
             setPropSafe("vo", wantVo);
             surfaceAttached = true;
-            VodTrace.log("MPV", "t+" + elapsedMs() + "ms surface_attached " + w + "x" + h + " vo=" + wantVo);
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms surface_attached " + w + "x" + h
+                    + " wantVo=" + wantVo + " voOpt=" + safeProp("vo")
+                    + " curVo=" + safeProp("current-vo")
+                    + " voCfg=" + lib.getPropertyBoolean("vo-configured"));
         } catch (Throwable t) {
             Log.e(TAG, "attachSurface failed", t);
             lastMpvError = "attachSurface: " + sanitizeLog(t.getMessage());
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms attachSurface_err " + lastMpvError);
         }
     }
 
@@ -698,6 +799,8 @@ final class MpvPlayer {
         }
         playbackAdvanced = false;
         firstPosSec = -1.0;
+        diagTickMask = 0;
+        advancedMonoMs = 0L;
         lastMpvError = "";
         lastHwdecNote = "";
         applyAudioProfile();
@@ -724,6 +827,9 @@ final class MpvPlayer {
 
     void open(String u) {
         openMonoMs = SystemClock.elapsedRealtime();
+        diagVerboseCount = 0;
+        diagTickMask = 0;
+        advancedMonoMs = 0L;
         url = u;
         prepared = false;
         wantPlay = true;
@@ -779,6 +885,8 @@ final class MpvPlayer {
             pendingLoadUrl = targetUrl;
             pendingLoad = true;
             Surface s = currentSurface;
+            VodTrace.log("MPV", "t+" + elapsedMs() + "ms prepare surfValid=" + (s != null && s.isValid())
+                    + " surf=" + surfaceW + "x" + surfaceH + " attached=" + surfaceAttached + " init=" + initialized);
             if (s != null && s.isValid() && surfaceW > 0 && surfaceH > 0) {
                 if (!surfaceAttached) attachSurfaceOnMpvThread(s, surfaceW, surfaceH);
                 startPendingLoadOnMpvThread();
@@ -793,6 +901,8 @@ final class MpvPlayer {
                         } else {
                             pendingLoad = false;
                             pendingLoadUrl = null;
+                            VodTrace.log("MPV", "t+" + elapsedMs() + "ms prepare_timeout mpv_no_surface surf="
+                                    + surfaceW + "x" + surfaceH + " attached=" + surfaceAttached);
                             event("error", JSONObject.quote("mpv_no_surface"));
                         }
                     }
@@ -991,6 +1101,7 @@ final class MpvPlayer {
     void setTargetGamut(String gamut) {
         final String norm = "bt2020".equalsIgnoreCase(gamut) ? "bt2020" : "bt709";
         targetGamut = norm;
+        VodTrace.log("MPV", "setTargetGamut=" + norm);
         final String prim = "bt2020".equals(norm) ? "bt.2020" : "bt.709";
         postMpv(() -> {
             if (initialized && lib != null) {
@@ -1002,6 +1113,7 @@ final class MpvPlayer {
     void setVoBackend(String vo) {
         final String norm = "gpu-next".equalsIgnoreCase(vo) ? "gpu-next" : "gpu";
         voBackend = norm;
+        VodTrace.log("MPV", "setVoBackend=" + norm);
         postMpv(() -> {
             if (initialized && lib != null && surfaceAttached) {
                 setPropSafe("vo", norm);

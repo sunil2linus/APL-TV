@@ -902,6 +902,32 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String exportVodLog(boolean share) {
             return VodTrace.export(MainActivity.this, share);
         }
+        @JavascriptInterface public String exportDiagLog(String metaJson) {
+            try {
+                VodTrace.init(MainActivity.this);
+                boolean mpvAvail = mpvPlayer != null && mpvPlayer.isAvailable();
+                byte[] report = VodTrace.buildDiagReport(MainActivity.this, metaJson, mpvAvail);
+                org.json.JSONObject saved = VodTrace.saveReportToDownloads(MainActivity.this, report, "AuraTV-diag");
+                if (helper != null) helper.start();
+                String fname = saved.optString("filename", "AuraTV-diag.txt");
+                org.json.JSONObject pub = helper != null ? helper.publishDiagLog(report, fname) : new org.json.JSONObject();
+                String full = new String(report, java.nio.charset.StandardCharsets.UTF_8);
+                int maxTail = 4500;
+                String tail = full.length() > maxTail ? ("...(earlier lines omitted)...\n" + full.substring(full.length() - maxTail)) : full;
+                org.json.JSONObject out = new org.json.JSONObject();
+                out.put("ok", true);
+                out.put("saved", saved.optBoolean("ok", false));
+                out.put("path", saved.optString("path", ""));
+                out.put("filename", fname);
+                out.put("bytes", report.length);
+                out.put("token", pub.optString("token", ""));
+                out.put("urls", pub.optJSONArray("urls") != null ? pub.optJSONArray("urls") : new org.json.JSONArray());
+                out.put("tail", tail);
+                return out.toString();
+            } catch (Throwable t) {
+                return "{\"ok\":false,\"error\":" + org.json.JSONObject.quote(VodTrace.sanitize(t.getMessage())) + "}";
+            }
+        }
         @JavascriptInterface public void clearVodLog() {
             VodTrace.clear(MainActivity.this);
         }

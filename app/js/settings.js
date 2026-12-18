@@ -483,6 +483,15 @@
         if (TV.crash) rows.push({ label: T("Send a Report"), acc: "chevron",
             desc: T("Something doesn't work? Right after the problem, send the developer what APL TV did: the last lines of its log, your TV's model and the app's version, with a code to give on GitHub."),
             run: function () { TV.crash.manual(); } });
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.exportDiagLog) {
+            rows.push({
+                label: "Playback Diagnostic Log",
+                acc: "chevron",
+                icon: "info",
+                desc: "Export device HDR capabilities, Aura TV playback settings, and detailed ExoPlayer / libmpv logs (all URLs & API keys redacted) via QR code, LAN browser link, or Shield Downloads folder.",
+                run: openDiagLogMenu
+            });
+        }
         if (TV.DONATE) rows.push({ label: T("Support APL TV"), acc: "chevron", icon: "star",
             desc: T("APL TV is free and made by one person. If you like it, you can buy me a coffee on Ko-fi: OK shows a code to scan with your phone."),
             run: function () {
@@ -987,6 +996,118 @@
     })();
     // Android: the version of the package (.apk), which the automatic updates don't change; "" for a package before 1.0.15
     function apkVersion() { try { var A = global.APLAndroid; return A && A.version ? String(A.version() || "") : ""; } catch (e) { return ""; } }
+
+    /* ---------- Playback Diagnostic Log (Android: Settings > About) ---------- */
+    function collectDiagMeta() {
+        var mask = (TV.crash && TV.crash.mask) ? TV.crash.mask : function (s) { return String(s || ""); };
+        var runVer = (TV.updater && TV.updater.running && TV.updater.running()) || (global.TV_BUILD && global.TV_BUILD.version) || TV.VERSION;
+        var dst = { rd: false, tb: false, scrapers: false };
+        try {
+            if (global.APLAndroid && global.APLAndroid.debridStatus) {
+                dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst;
+            }
+        } catch (e) {}
+        var settings = {
+            jsVersion: runVer,
+            apkVersion: apkVersion(),
+            vodPlayer: TV.pref("vodPlayer") || "media3",
+            dvP7Mode: TV.pref("dvP7Mode") || "native",
+            mpvVo: TV.pref("mpvVo") || "gpu",
+            mpvGamut: TV.pref("mpvGamut") || "bt709",
+            matchFrameRate: TV.pref("matchFrameRate") || "off",
+            preferredQuality: TV.pref("preferredQuality") || "highest",
+            pictureMode: TV.pref("pictureMode") || "fit",
+            audioLang: TV.pref("audioLang") || "auto",
+            audioLang2: TV.pref("audioLang2") || "none",
+            subLang: TV.pref("subLang") || "auto",
+            subLang2: TV.pref("subLang2") || "off",
+            audioDelayMs: +TV.pref("audioDelay") || 0,
+            displayMode: TV.pref("displayMode") || "auto",
+            lightMode: TV.pref("lightMode") || "auto",
+            smallDevice: !!TV.SMALL,
+            lowRam: !!TV.LOW_RAM,
+            ramMb: TV.RAM_MB || 0,
+            canUhd: !!(TV.canUhd && TV.canUhd()),
+            netSpeed: (TV.netSpeed && TV.netSpeed.label) ? TV.netSpeed.label() : "",
+            realDebridConfigured: !!dst.rd,
+            torBoxConfigured: !!dst.tb,
+            builtInScrapers: !!dst.scrapers
+        };
+        var rawLogs = (TV.logs || []).slice(-200), jsLogs = [];
+        for (var i = 0; i < rawLogs.length; i++) {
+            jsLogs.push(mask(rawLogs[i]));
+        }
+        return { settings: settings, jsLogs: jsLogs };
+    }
+    function runDiagExport() {
+        try {
+            var raw = global.APLAndroid.exportDiagLog(JSON.stringify(collectDiagMeta()));
+            return JSON.parse(raw || "{}");
+        } catch (e) {
+            return { ok: false, error: e && e.message ? e.message : "export failed" };
+        }
+    }
+    function openDiagLogMenu() {
+        TV.menu("Playback Diagnostic Log", [
+            {
+                label: "Download to Phone / PC (QR + Link)",
+                icon: "phone",
+                run: function () {
+                    var res = runDiagExport();
+                    if (!res || !res.ok) {
+                        TV.toast("Could not export log: " + (res && res.error ? res.error : "unknown error"), true);
+                        return;
+                    }
+                    var link = res.urls && res.urls.length ? res.urls[0] : "";
+                    var kb = res.bytes ? (res.bytes / 1024).toFixed(1) + " KB" : "";
+                    var node = null;
+                    if (link && TV.qr && TV.qr.canvas) {
+                        node = el("div", "alert__qr");
+                        node.appendChild(TV.qr.canvas(link, 360));
+                        node.appendChild(el("div", "alert__qrurl", esc(link)));
+                    }
+                    var msg = link
+                        ? "Scan the QR code with your phone or open the link in any browser on the same Wi-Fi to view, copy, or download the .txt log (active 15 min).\n\n"
+                        : "Connect this device to Wi-Fi to get a browser download link.\n\n";
+                    if (res.path) msg += "Also saved on device: " + res.path + (kb ? " (" + kb + ")" : "");
+                    TV.alert({
+                        title: "Playback Diagnostic Log",
+                        message: msg,
+                        node: node,
+                        buttons: [{ label: T("OK") }]
+                    });
+                }
+            },
+            {
+                label: "View Recent Log on Screen",
+                icon: "info",
+                run: function () {
+                    var res = runDiagExport();
+                    if (!res || !res.ok) {
+                        TV.toast("Could not read log: " + (res && res.error ? res.error : "unknown error"), true);
+                        return;
+                    }
+                    var lines = String(res.tail || "").split(/\r?\n/).slice(-16);
+                    var pre = document.createElement("pre");
+                    pre.className = "alert__report";
+                    pre.textContent = lines.join("\n");
+                    TV.alert({
+                        title: "Recent Diagnostic Log",
+                        node: pre,
+                        buttons: [{ label: T("OK") }]
+                    });
+                }
+            },
+            {
+                label: "Clear Diagnostic Log",
+                danger: true,
+                run: function () {
+                    try { global.APLAndroid.clearVodLog(); } catch (e) {}
+                    TV.toast("Diagnostic log cleared");
+                }
+            }
+        ]);
+    }
 
     /* ---------- Plex: a code on the screen, typed on plex.tv/link ---------- */
     var plexTimer = null;
