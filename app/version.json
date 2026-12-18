@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.25",
+ "version": "1.5.0.26",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.25: See All on a phone held upright keeps the title's plot pinned at the top while you scroll the covers; the row name and count stay on one line",
+ "notes": "Smooth wave tile transitions and unified Home/See All selection (full wave on capable devices, lightweight ring in Light Mode), plus smooth synopsis crossfade",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

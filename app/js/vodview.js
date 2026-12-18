@@ -90,24 +90,37 @@
             };
             /* Phones: a flick of the page comes to rest with a row right under the plot (or the hero at the top),
                a row's own flick brings that row up there too, and the last row can come up that far */
+            function stripTops() {
+                if (!page._stripTops || page._stripTops.length !== strips.length) {
+                    page._stripTops = strips.map(rowTop);
+                }
+                return page._stripTops;
+            }
             page._vodSnapY = function (y) {
-                var spot = spotY(), best = featured.length ? 0 : -1, bestD = featured.length ? Math.abs(y) : 1e9;
-                for (var i = 0; i < strips.length; i++) {
-                    var t = Math.max(0, rowTop(strips[i]) - spot), d = Math.abs(t - y);
+                var spot = spotY(), tops = stripTops(), best = featured.length ? 0 : -1, bestD = featured.length ? Math.abs(y) : 1e9;
+                for (var i = 0; i < tops.length; i++) {
+                    var t = Math.max(0, tops[i] - spot), d = Math.abs(t - y);
                     if (d < bestD) { bestD = d; best = t; }
                 }
                 return best < 0 ? y : best;
             };
             page._vodSnapOn = isMobile;
             page._vodStops = function () {
-                var spot = spotY(), out = featured.length ? [0] : [];
-                for (var i = 0; i < strips.length; i++) { var t = Math.max(0, rowTop(strips[i]) - spot); if (!out.length || t > out[out.length - 1] + 1) out.push(t); }
+                var spot = spotY(), tops = stripTops(), out = featured.length ? [0] : [];
+                for (var i = 0; i < tops.length; i++) { var t = Math.max(0, tops[i] - spot); if (!out.length || t > out[out.length - 1] + 1) out.push(t); }
                 return out;
             };
-            page._vodMaxY = function () { return strips.length && isMobile() ? Math.max(0, rowTop(strips[strips.length - 1]) - spotY()) : 0; };
+            page._vodMaxY = function () {
+                if (!strips.length || !isMobile()) return 0;
+                var tops = stripTops();
+                return Math.max(0, tops[tops.length - 1] - spotY());
+            };
             page._vodSettleRow = function (st) {
-                if (!isMobile() || strips.indexOf(st) < 0) return;
-                var to = Math.max(0, rowTop(st) - spotY());
+                if (!isMobile()) return;
+                var idx = strips.indexOf(st);
+                if (idx < 0) return;
+                var tops = stripTops();
+                var to = Math.max(0, tops[idx] - spotY());
                 if (Math.abs(to - (page._touchScrollY || 0)) < 2) return;
                 page.classList.remove("is-touch-drag");                 // css/tv.css .home: the page's own 380 ms glide
                 page.style.transform = "translate3d(0, " + (-to).toFixed(1) + "px, 0)";
@@ -196,9 +209,13 @@
         }
         TV.onSettle = TV.onSettle || [];
         TV.onSettle.push(function () {
+            for (var si = 0; si < strips.length; si++) { if (strips[si] && strips[si].clearWave) strips[si].clearWave(); }
             if (infoWait && visible) showInfo(infoWait);
             var g = grid;
-            if (g && g.infoWait) { var w = g.infoWait; g.infoWait = null; gridInfo(g, w); }
+            if (g) {
+                clearGridWave(g);
+                if (g.infoWait) { var w = g.infoWait; g.infoWait = null; gridInfo(g, w); }
+            }
         });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
         function stopPlotScroll(box) {
@@ -258,21 +275,29 @@
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
             var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
             var initPlot = (cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "";
-            box.innerHTML = "<div class='wfocus__title' style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>" + esc(it.title || it.name || "") + "</div>" +
-                "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'>" + metaHtml(it, cached) + "</div>" +
-                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'>" + esc(initPlot) + "</div></div>";
+            // Reuse the header nodes in place so CSS opacity transitions (smooth synopsis crossfade on mobile settle)
+            // actually run instead of flashing new DOM elements in at full opacity.
+            if (!box._tEl || !box.contains(box._tEl)) {
+                box.innerHTML = "<div class='wfocus__title' style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'></div>" +
+                    "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'></div>" +
+                    "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'></div></div>";
+                box._tEl = box.querySelector(".wfocus__title");
+                box._mEl = box.querySelector(".wfocus__meta");
+                box._pEl = box.querySelector(".wfocus__plotin");
+            }
+            box._tEl.textContent = it.title || it.name || "";
+            box._mEl.innerHTML = metaHtml(it, cached);
+            box._pEl.textContent = initPlot;
             startPlotScroll(box, still);
             var lastM = cached;
             function paintMeta() {
                 if (!still()) return;
-                var me = box.querySelector(".wfocus__meta");
-                if (me) me.innerHTML = metaHtml(it, lastM);
+                if (box._mEl) box._mEl.innerHTML = metaHtml(it, lastM);
             }
             function setPlot(txt) {
                 if (!still() || !txt) return;
-                var p = box.querySelector(".wfocus__plotin");
-                if (p && txt.length > (p.textContent || "").length) {
-                    p.textContent = txt;
+                if (box._pEl && txt.length > (box._pEl.textContent || "").length) {
+                    box._pEl.textContent = txt;
                     startPlotScroll(box, still);
                 }
             }
@@ -706,7 +731,9 @@
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
             if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
-            page.style.transform = "translate3d(0, " + Math.min(0, -(rowTop(strips[zone]) - spotY())) + "px, 0)";
+            if (!page._stripTops || page._stripTops.length !== strips.length) page._stripTops = strips.map(rowTop);
+            var topZ = page._stripTops[zone] !== undefined ? page._stripTops[zone] : rowTop(strips[zone]);
+            page.style.transform = "translate3d(0, " + Math.min(0, -(topZ - spotY())) + "px, 0)";
         }
         function paint(active) {
             if (!page) return;
@@ -800,18 +827,73 @@
         }
         function gridCols(g) {
             if (document.body && document.body.classList.contains("is-portrait")) return 3;
+            if (g && g._cols) return g._cols;
             var start = g.first || 0;
             if (g.cards.length > start + 1) {
                 var t0 = g.cards[start].offsetTop;
                 for (var c = 1; c < Math.min(g.cards.length - start, 10); c++) {
-                    if (g.cards[start + c].offsetTop > t0 + 10) return c;
+                    if (g.cards[start + c].offsetTop > t0 + 10) { g._cols = c; return c; }
                 }
             }
             if (g.inner && isMobile()) {
                 var tracks = getComputedStyle(g.inner).gridTemplateColumns;
-                if (tracks && /^[\d.]+px( [\d.]+px)*$/.test(tracks)) return tracks.split(" ").length;
+                if (tracks && /^[\d.]+px( [\d.]+px)*$/.test(tracks)) {
+                    var n = tracks.split(" ").length;
+                    if (n > 0) g._cols = n;
+                    return n;
+                }
             }
             return 7;
+        }
+        function clearGridWave(g) {
+            if (!g || !g._wave || !g._wave.length) return;
+            for (var i = 0; i < g._wave.length; i++) {
+                var c = g._wave[i];
+                if (!c) continue;
+                c.classList.remove("is-wave");
+                c.style.transform = "";
+                c.style.zIndex = "";
+            }
+            g._wave = null;
+        }
+        function applyGridWave(g, line, cols, n, pos) {
+            var b = document.body;
+            if (!g || !b || b.classList.contains("is-light") || b.classList.contains("reduce-motion") || n <= 0) {
+                clearGridWave(g);
+                return;
+            }
+            var c0 = TV.clamp(Math.floor(pos), 0, n - 1);
+            var c1 = TV.clamp(c0 + 1, 0, n - 1);
+            var t = TV.clamp(pos - c0, 0, 1);
+            var s = t * t * (3 - 2 * t);
+            var card0 = g.cards[line * cols + c0];
+            var card1 = c1 !== c0 ? g.cards[line * cols + c1] : null;
+            if (g._wave) {
+                for (var k = 0; k < g._wave.length; k++) {
+                    var p = g._wave[k];
+                    if (p && p !== card0 && p !== card1) {
+                        p.classList.remove("is-wave");
+                        p.style.transform = "";
+                        p.style.zIndex = "";
+                    }
+                }
+            }
+            var next = [];
+            if (card0) {
+                var sc0 = 1 + 0.07 * (1 - s);
+                card0.classList.add("is-wave");
+                card0.style.transform = "scale(" + sc0.toFixed(4) + ")";
+                card0.style.zIndex = s < 0.5 ? "4" : "3";
+                next.push(card0);
+            }
+            if (card1) {
+                var sc1 = 1 + 0.07 * s;
+                card1.classList.add("is-wave");
+                card1.style.transform = "scale(" + sc1.toFixed(4) + ")";
+                card1.style.zIndex = s >= 0.5 ? "4" : "3";
+                next.push(card1);
+            }
+            g._wave = next;
         }
         function mountBand(g, next, first, cap) {
             var old = new Map(), cards = [], k;
@@ -852,6 +934,8 @@
             var line = Math.floor(j / cols), first = Math.max(0, line - rowsBehind()) * cols;
             var cap = Math.min(next.length, Math.max((line + GRID_START) * cols,
                 Math.min(g.cards.length, (line + GRID_START + 8) * cols)));
+            clearGridWave(g);
+            g._cols = 0; g._colW = 0;
             mountBand(g, next, first, cap);
             g.i = 0;
             /* the same title, drawn as it is now: the header keeps it (no redraw). Corrected: drawn again, its new
@@ -982,6 +1066,7 @@
                     x = TV.clamp(x, 0, Math.max(0, n - 1) * w);
                     var c = TV.clamp(Math.round(x / w), 0, n - 1);
                     if (c !== g.col || g.inPills) { g.col = c; touchFocus(g, line * cols + c); }
+                    if (TV.touchMoving) applyGridWave(g, line, cols, n, x / w); else clearGridWave(g);
                     return x;
                 },
                 snap: function (x) { var w = colW(g); return Math.round(Math.max(0, x) / w) * w; }
@@ -999,7 +1084,8 @@
            cover ended up ~1,900 px off screen) */
         function relayoutGrid(g) {
             if (grid !== g || !g.cards.length) return;
-            g.step = 0; g.pillSig = null;
+            clearGridWave(g);
+            g.step = 0; g._cols = 0; g._colW = 0; g.pillSig = null;
             // Re-align the first mounted index to the new column count.
             if (g.first) {
                 var cols = gridCols(g), line = Math.floor(g.i / cols);
@@ -1014,7 +1100,11 @@
             g.inner.style.transition = "";
         }
         TV.onLayout = TV.onLayout || [];
-        TV.onLayout.push(function () { if (grid) relayoutGrid(grid); });
+        TV.onLayout.push(function () {
+            spotAt = 0; rowPad = -1;
+            if (page) page._stripTops = null;
+            if (grid) relayoutGrid(grid);
+        });
         /* See All's pictures: the lines on screen and a couple around them load; lines far away give theirs back (1.5.0.4
            kept every picture of a 264-title walk) */
         function artWindow(g, line, to) {
@@ -1032,10 +1122,18 @@
             g.held = still;
         }
         function lastLine(g) { return Math.max(0, Math.floor((g.items.length - 1) / gridCols(g))); }
-        function colW(g) { return g.cards.length > g.first + 1 && g.cards[g.first + 1].offsetTop === g.cards[g.first].offsetTop ? (g.cards[g.first + 1].offsetLeft - g.cards[g.first].offsetLeft) || 240 : 240; }
+        function colW(g) {
+            if (g && g._colW) return g._colW;
+            if (g.cards.length > g.first + 1 && g.cards[g.first + 1].offsetTop === g.cards[g.first].offsetTop) {
+                var w = g.cards[g.first + 1].offsetLeft - g.cards[g.first].offsetLeft;
+                if (w > 0) { g._colW = w; return w; }
+            }
+            return 240;
+        }
         /* the focus on a cover of the grid, the grid left where the finger put it (focusGrid moves it) */
         function touchFocus(g, i) {
             if (grid !== g || !g.cards.length) return;
+            clearGridWave(g);
             i = TV.clamp(i, 0, Math.min(g.items.length, g.cards.length) - 1);
             if (g.inPills) { g.inPills = false; drawPills(g); }
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
@@ -1062,6 +1160,7 @@
         function focusGrid(i) {
             var g = grid;
             if (!g || !g.items.length) return;
+            clearGridWave(g);
             var cols = gridCols(g);
             i = TV.clamp(i, 0, g.items.length - 1);
             gridAhead(g, Math.floor(i / cols));

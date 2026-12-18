@@ -303,9 +303,13 @@
         if (!this._step && this.cards.length > 1 && this.cards[1].offsetLeft > this.cards[0].offsetLeft) this._step = this.cards[1].offsetLeft - this.cards[0].offsetLeft;
         return this._step || (this.cardW() + this.gap);
     };
+    var mobViewW = 0;
+    TV.onLayout = TV.onLayout || [];
+    TV.onLayout.push(function () { mobViewW = 0; });
     Strip.prototype.viewW = function () {
-        var dw = (document.documentElement && document.documentElement.clientWidth) || this.width;
-        return document.body && document.body.classList.contains("is-mobile") ? dw : this.width;
+        if (!document.body || !document.body.classList.contains("is-mobile")) return this.width;
+        if (!mobViewW) mobViewW = (document.documentElement && document.documentElement.clientWidth) || this.width;
+        return mobViewW;
     };
     Strip.prototype.leftPad = function () {
         if (this.customLeft) return this.left;
@@ -326,8 +330,59 @@
             }
         }
     };
+    function waveAllowed() {
+        var b = document.body;
+        return !!(b && !b.classList.contains("is-light") && !b.classList.contains("reduce-motion"));
+    }
+    Strip.prototype.clearWave = function () {
+        if (!this._wave || !this._wave.length) return;
+        for (var i = 0; i < this._wave.length; i++) {
+            var c = this._wave[i];
+            if (!c) continue;
+            c.classList.remove("is-wave");
+            c.style.transform = "";
+            c.style.zIndex = "";
+        }
+        this._wave = null;
+    };
+    Strip.prototype.applyWave = function (pos) {
+        if (!this.active || !waveAllowed() || !this.cards.length) { this.clearWave(); return; }
+        var i0 = TV.clamp(Math.floor(pos), 0, this.cards.length - 1);
+        var i1 = TV.clamp(i0 + 1, 0, this.cards.length - 1);
+        var t = TV.clamp(pos - i0, 0, 1);
+        // smoothstep easing gives an organic wave handoff as the outgoing tile shrinks and incoming grows
+        var s = t * t * (3 - 2 * t);
+        var next = [];
+        var c0 = this.cards[i0], c1 = i1 !== i0 ? this.cards[i1] : null;
+        if (this._wave) {
+            for (var k = 0; k < this._wave.length; k++) {
+                var p = this._wave[k];
+                if (p && p !== c0 && p !== c1) {
+                    p.classList.remove("is-wave");
+                    p.style.transform = "";
+                    p.style.zIndex = "";
+                }
+            }
+        }
+        if (c0) {
+            var sc0 = 1 + 0.07 * (1 - s);
+            c0.classList.add("is-wave");
+            c0.style.transform = "scale(" + sc0.toFixed(4) + ")";
+            c0.style.zIndex = s < 0.5 ? "4" : "3";
+            next.push(c0);
+        }
+        if (c1) {
+            var sc1 = 1 + 0.07 * s;
+            c1.classList.add("is-wave");
+            c1.style.transform = "scale(" + sc1.toFixed(4) + ")";
+            c1.style.zIndex = s >= 0.5 ? "4" : "3";
+            next.push(c1);
+        }
+        this._wave = next;
+    };
     Strip.prototype.focus = function (i, silent) {
         if (!this.cards.length) return;
+        this.clearWave();
         if (this._refit && this.strip.offsetParent) { this.index = TV.clamp(i, 0, this.cards.length - 1); this.relayout(); if (!silent) this.onFocus(this.index, this.items[this.index], this.cards[this.index]); return; }
         if (i >= this.cards.length - 4) this.grow(i + 9);
         i = TV.clamp(i, 0, this.cards.length - 1);
@@ -352,6 +407,7 @@
     };
     Strip.prototype.setActive = function (on) {
         this.active = on;
+        if (!on) this.clearWave();
         if (this.root && this.root.classList) this.root.classList.toggle("is-active", !!on);
         var c = this.cards[this.index];
         if (c) c.classList.toggle("is-focused", on);
@@ -390,6 +446,7 @@
             if (this.active && this.cards[lead]) this.cards[lead].classList.add("is-focused");
             this.onFocus(lead, this.items[lead], this.cards[lead]);
         }
+        if (TV.touchMoving) this.applyWave(x / w); else this.clearWave();
         return x;
     };
     /* Where a drag comes to rest: a card exactly at the row's start (the focus) */

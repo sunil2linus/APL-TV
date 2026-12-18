@@ -1156,8 +1156,8 @@ body:not(.is-light) .tabs { -webkit-backdrop-filter: blur(28px) saturate(1.5); b
 .card__cap { color: rgba(255,255,255,0.62); transition: color 200ms ease; }
 .card.is-focused .card__cap { color: #fff; }
 .card__sub { color: rgba(255,255,255,0.45); }
-/* one press feel everywhere a finger or OK lands */
-.menu__item, .alert__btn, .srow, .btn, .chip { transition: transform 240ms var(--spring), background 160ms ease, color 160ms ease, box-shadow 200ms ease; }
+/* one press feel everywhere a finger or OK lands (transform-only for 60fps compositing on 1-2 GB TV sticks) */
+.menu__item, .alert__btn, .srow, .btn, .chip { transition: transform 240ms var(--spring); }
 body.is-portrait .alert__box { padding: 30px 22px 24px; }
 body.is-portrait .alert__title { font-size: 30px; }
 body.is-portrait .alert__msg { font-size: 22px; margin-bottom: 26px; }
@@ -1296,9 +1296,15 @@ body.is-portrait .wfocus { height: 340px !important; padding: 28px 24px 0 24px !
 body.is-portrait .wfocus .wfocus__title { font-size: 42px !important; white-space: normal !important; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 body.is-portrait .wfocus .wfocus__meta { font-size: 24px !important; margin-bottom: 10px !important; }
 body.is-portrait .wfocus .wfocus__plot { font-size: 25px !important; line-height: 1.42 !important; height: 107px !important; }
-/* the cover in focus grows from its top edge: down and out, never up over the row's title */
-body.is-mobile:not(.is-light) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; }
+/* the cover in focus grows from its top edge: down and out, never up over the row's title.
+   Unified mobile selection style across Home and See All (capable devices: smooth 1.07x scale + crisp white rim;
+   Light Mode: cheap white ring only, no scaling). */
 body.is-mobile .card { transform-origin: 50% 0; }
+body.is-mobile:not(.is-light) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; z-index: 4; }
+body.is-mobile:not(.is-light) .card.is-focused .card__art { box-shadow: 0 0 0 3px rgba(255,255,255,0.92), 0 18px 34px rgba(0,0,0,0.58) !important; }
+body.is-mobile.is-light .card.is-focused { transform: none !important; }
+body.is-mobile.is-light .card.is-focused .card__art { box-shadow: 0 0 0 4px #fff, 0 14px 26px rgba(0,0,0,0.5) !important; }
+body.is-mobile .card.is-wave { transition: none !important; will-change: transform; }
 
 /* See All on a phone held sideways: its name, filters and the title's plot below the top bar (still there to go to
    another tab); once the covers are scrolled the bar slides away and all of it moves up into its room */
@@ -1310,8 +1316,9 @@ body.is-mobile-land .wgrid__info .wfocus__title { font-size: 40px !important; ma
 body.is-mobile-land .wgrid__info .wfocus__meta { font-size: 24px !important; margin-bottom: 8px !important; }
 body.is-mobile-land .wgrid__info .wfocus__plot { font-size: 26px !important; line-height: 1.4 !important; height: 73px !important; }
 body.is-mobile-land .wgrid .vod__grid { top: 366px !important; }
-/* as many covers a line as the phone's width holds, edge to edge (seven at TV width ran off the screen) */
-body.is-mobile-land .wgrid .vod__gridin { left: 0; right: 0; grid-template-columns: repeat(auto-fill, 220px); justify-content: space-between; }
+/* as many covers a line as the phone's width holds, edge to edge (12px side cushion lets scaled edge covers breathe without clipping) */
+body.is-mobile-land .wgrid .vod__grid { left: 36px !important; right: 36px !important; }
+body.is-mobile-land .wgrid .vod__gridin { left: 0; right: 0; padding: 0 12px; box-sizing: border-box; grid-template-columns: repeat(auto-fill, 220px); justify-content: space-between; }
 body.is-mobile-land .wgrid > *, body.is-mobile-land .wgrid .wgrid__head { transition: transform 200ms ease; }
 body.is-mobile-land.is-scrolled .wgrid > *, body.is-mobile-land.is-scrolled .wgrid .vod__grid { transform: translateY(-100px); }
 body.is-mobile-land.is-scrolled .wgrid .vod__grid { bottom: -100px !important; }
@@ -1321,12 +1328,10 @@ body.is-portrait .wgrid__info { top: 214px !important; height: 190px !important;
 body.is-portrait .wgrid__info .wfocus__title { font-size: 36px !important; margin-bottom: 6px !important; }
 body.is-portrait .wgrid__info .wfocus__meta { font-size: 23px !important; margin-bottom: 8px !important; }
 body.is-portrait .wgrid__info .wfocus__plot { font-size: 24px !important; line-height: 1.4 !important; height: 100px !important; }
-body.is-portrait .wgrid .vod__grid { top: 410px !important; }
-/* the cover in focus: a white ring (it does not grow, so it never crosses the grid's edge) */
-body.is-mobile .wgrid .card.is-focused .card__art { box-shadow: 0 0 0 4px #fff, 0 16px 30px rgba(0,0,0,0.5) !important; }
-/* a tap opens the title straight away: the cover in focus only marks whose plot shows, without growing past the grid's edge */
-body.is-mobile .wgrid .card.is-focused { transform: none !important; }
-body.is-mobile .wgrid .card.is-focused::before { opacity: 0 !important; }
+body.is-portrait .wgrid .vod__grid { left: 12px !important; right: 12px !important; top: 410px !important; }
+body.is-portrait .wgrid .vod__gridin { padding: 0 12px; box-sizing: border-box; }
+/* Mobile See All matches Home's exact tile selection (capable: wave scale + white rim; Light Mode: white ring only) */
+body.is-mobile .wgrid .card::before { display: none !important; }
 
 /* ---------- 19. Phones: text big enough to read at a glance ----------
    A phone shows the 1920-wide TV page squeezed into a few inches, so its text is sized up here: row names, the
@@ -1365,12 +1370,13 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 
 /* ---------- 20. Phones: scrolling that stays smooth ----------
    While a finger moves the page (body.is-touch-moving, js/touch.js), the plot box dims and waits, and the focused
-   cover drops its blurred glow (a wide blur redrawn at every step is what made scrolling stutter); once the page
-   comes to rest, the new plot and the glow fade in. */
+   cover drops its blurred glow (a wide blur redrawn at every step is what made scrolling stutter); on capable devices
+   cards keep a crisp GPU transform-only wave transition while moving (.is-wave tracks the finger 1:1 with no lag). */
 body.is-mobile .wfocus > *, body.is-mobile .wgrid__info > * { transition: opacity 220ms ease; }
 body.is-mobile.is-touch-moving .wfocus > *, body.is-mobile.is-touch-moving .wgrid__info > * { opacity: 0.3; transition: opacity 120ms ease; }
-body.is-mobile.is-touch-moving .card::before { opacity: 0 !important; transition: none !important; }
-body.is-mobile.is-touch-moving .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
+body.is-mobile.is-touch-moving .card::before { display: none !important; }
+body.is-mobile.is-touch-moving:not(.is-light):not(.reduce-motion) .card { transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
+body.is-mobile.is-touch-moving.is-light .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
 
 /* ---------- 21. See All on phones: a second line of filters pushes the plot and the grid down ----------
    (js/vodview.js measures the pills and sets --wgp: with Movies and Series both there, the pills took two lines and
