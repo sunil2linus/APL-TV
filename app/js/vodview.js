@@ -75,10 +75,7 @@
                     return;
                 }
                 if (!strips.length) return;
-                if (!page._stripTops || page._stripTops.length !== strips.length) {
-                    page._stripTops = strips.map(rowTop);
-                }
-                var targetTop = y + spotY(), best = 0, bestDist = 1e9, tops = page._stripTops;
+                var targetTop = y + spotY(), best = 0, bestDist = 1e9, tops = stripTops();
                 for (var i = 0; i < tops.length; i++) {
                     var d = Math.abs(tops[i] - targetTop);
                     if (d < bestDist) { bestDist = d; best = i; }
@@ -91,6 +88,8 @@
             /* Phones: a flick of the page comes to rest with a row right under the plot (or the hero at the top),
                a row's own flick brings that row up there too, and the last row can come up that far */
             function stripTops() {
+                if (!strips.length) return [];
+                if (!strips[0].root.offsetParent) return strips.map(rowTop);
                 if (!page._stripTops || page._stripTops.length !== strips.length) {
                     page._stripTops = strips.map(rowTop);
                 }
@@ -603,7 +602,7 @@
             featured = heroPool.slice(0, 9);
             if (featured.length < 2) heroOnDots = false;
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
-            heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "360px";
+            heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "380px";
             var hs = itemsSig(featured);
             if (hs !== heroSig || !heroEl.firstChild) {
                 heroSig = hs;
@@ -710,14 +709,15 @@
            that much higher than what it shows. */
         var rowPad = -1, spotAt = 0;
         function isMobile() { return !!(document.body && document.body.classList.contains("is-mobile")); }
-        /* Where the row in focus starts: under the plot box (360 px on a TV; on a phone, the box's own bottom as
+        /* Where the row in focus starts: under the plot box (380 px on a TV so the row title, scaled 1.13x card,
+           and ambient glow stay completely clear of the 350 px synopsis box; on a phone, the box's own bottom as
            css/tv2.css lays it out, read from its style so it is known while the box is hidden) */
         function spotY() {
-            if (!isMobile() || !info) return 360;
+            if (!isMobile() || !info) return 380;
             var land = document.body.classList.contains("is-portrait") ? "p" : "l";
             if (spotAt && spotAt.k === land) return spotAt.y;
             var cs = global.getComputedStyle(info), y = (parseFloat(cs.top) || 0) + (parseFloat(cs.height) || 0) - 18;
-            if (!(y > 100)) return 360;
+            if (!(y > 100)) return 380;
             spotAt = { k: land, y: y };
             return y;
         }
@@ -751,8 +751,10 @@
                 if (cur && !cur.seeAll && !cur.diag) showInfo(cur.item || cur);
             }
             if (!inRows) { page.style.transform = "translate3d(0, 0, 0)"; return; }
-            if (!page._stripTops || page._stripTops.length !== strips.length) page._stripTops = strips.map(rowTop);
-            var topZ = page._stripTops[zone] !== undefined ? page._stripTops[zone] : rowTop(strips[zone]);
+            /* TV uses content-visibility:auto on #v-home .row, so off-screen rows change height as they enter the
+               viewport; always read the active row's live offsetTop on TV so lower rows never drift under .wfocus. */
+            var topZ = isMobile() ? stripTops()[zone] : rowTop(strips[zone]);
+            if (topZ === undefined) topZ = rowTop(strips[zone]);
             page.style.transform = "translate3d(0, " + Math.min(0, -(topZ - spotY())) + "px, 0)";
         }
         function paint(active) {

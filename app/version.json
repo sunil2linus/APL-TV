@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.29",
+ "version": "1.5.0.30",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Transitional ambient glow without white border on capable devices (zero delay, wave-synced); white border only on Light Mode",
+ "notes": "Fix TV rows drifting under synopsis (stale cached row offsets with content-visibility:auto) and lower TV row rest position to 380px for full glow clearance",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
