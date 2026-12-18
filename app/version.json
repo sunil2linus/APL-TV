@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.33",
+ "version": "1.5.0.34",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "rAF gesture batching to eliminate mobile scroll micro-stutters, Apple-style slower quartic glide and silky transitions, GPU-promoted mobile glow, and hide top bar on in-rows",
+ "notes": "Signature tvOS / Apple TV unhurried transitions on capable TVs (520ms slides, 420ms lift & glow, 380ms synopsis, 320ms controls)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

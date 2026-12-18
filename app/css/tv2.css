@@ -1387,6 +1387,30 @@ body:not(.is-light):not(.reduce-motion) .vod__gridin,
 body:not(.is-light):not(.reduce-motion) .detail__in,
 body:not(.is-light):not(.reduce-motion) .person__in { transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
 body:not(.is-light):not(.reduce-motion) .card { transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1); }
+/* Capable TVs: signature unhurried tvOS / Apple TV glide, lift, glow and crossfade */
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .row__strip,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .home,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .vod__gridin,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .detail__in,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .detail__epstrip,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .person__in,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .search__in,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .vod__chipstrip,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .lv__cardin,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .lv__chipstrip { transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .card,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .lcard,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .ep,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .pcard { transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .card--poster::before,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .card--wide::before { transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .tab,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .btn,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .chip,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .srow,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .menu__item,
+body:not(.is-mobile):not(.is-light):not(.reduce-motion) .alert__btn { transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1); }
 body.is-mobile.is-touch-moving:not(.is-light):not(.reduce-motion) .card { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 body.is-mobile.is-touch-moving.is-light .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
 
