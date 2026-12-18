@@ -119,9 +119,18 @@
                 if (!isMobile()) return;
                 var idx = strips.indexOf(st);
                 if (idx < 0) return;
-                var tops = stripTops();
-                var to = Math.max(0, tops[idx] - spotY());
-                if (Math.abs(to - (page._touchScrollY || 0)) < 2) return;
+                var tops = stripTops(), curY = page._touchScrollY || 0, spot = spotY();
+                // Portrait phones show 2 rows at once: if the swiped row is already visible on screen
+                // (not peeking under the Hero and not clipped off the bottom), leave it in place instead
+                // of yanking Row 2 up into Row 1's slot.
+                if (document.body && document.body.classList.contains("is-portrait") && (!featured.length || curY > 140)) {
+                    var rowY = tops[idx] - curY;
+                    var rowH = (st.root && st.root.offsetHeight) || 460;
+                    var vh = (document.documentElement && document.documentElement.clientHeight) || 1600;
+                    if (rowY >= spot - 20 && rowY + rowH <= vh - 80) return;
+                }
+                var to = Math.max(0, tops[idx] - spot);
+                if (Math.abs(to - curY) < 2) return;
                 page.classList.remove("is-touch-drag");                 // css/tv.css .home: the page's own 380 ms glide
                 page.style.transform = "translate3d(0, " + (-to).toFixed(1) + "px, 0)";
                 page._vodOnTouchScrollY(to);
@@ -194,27 +203,27 @@
         var infoWait = null, infoSig = "";
         /* the header is drawn again when its title's item changes, or the same item was corrected in place (compared
            with what was drawn, not the object: 1.5.0.18 audit M1) */
-        function showInfo(it) {
+        function showInfo(it, fromSettle) {
             if (!info || !it || (it === infoOf && infoSig === gridSig(it))) { infoWait = null; return; }
             if (TV.touchMoving && isMobile()) { infoWait = it; return; }
             infoWait = null;
             infoOf = it; infoSig = gridSig(it);
-            fillInfo(info, it, function () { return infoOf === it; });
+            fillInfo(info, it, function () { return infoOf === it; }, !!fromSettle);
         }
         /* See All's header: the same rule. g.infoSig is what it shows. */
-        function gridInfo(g, it, force) {
+        function gridInfo(g, it, force, fromSettle) {
             if (!it || (!force && g.infoOf === it && g.infoSig === gridSig(it))) return;
             g.infoOf = it; g.infoSig = gridSig(it);
-            fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; });
+            fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }, !!fromSettle);
         }
         TV.onSettle = TV.onSettle || [];
         TV.onSettle.push(function () {
             for (var si = 0; si < strips.length; si++) { if (strips[si] && strips[si].clearWave) strips[si].clearWave(); }
-            if (infoWait && visible) showInfo(infoWait);
+            if (infoWait && visible) showInfo(infoWait, true);
             var g = grid;
             if (g) {
                 clearGridWave(g);
-                if (g.infoWait) { var w = g.infoWait; g.infoWait = null; gridInfo(g, w); }
+                if (g.infoWait) { var w = g.infoWait; g.infoWait = null; gridInfo(g, w, false, true); }
             }
         });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
@@ -270,13 +279,15 @@
             if (q) html += " <span style='display:inline-block;margin-left:14px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>";
             return html;
         }
-        function fillInfo(box, it, still) {
+        function fillInfo(box, it, still, fromSettle) {
             stopPlotScroll(box);
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
+            if (box._fTimer) { clearTimeout(box._fTimer); box._fTimer = null; }
             var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
             var initPlot = (cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "";
-            // Reuse the header nodes in place so CSS opacity transitions (smooth synopsis crossfade on mobile settle)
+            // Reuse the header nodes in place so CSS opacity transitions (fade-out old -> fade-in new)
             // actually run instead of flashing new DOM elements in at full opacity.
+            var hadContent = !!(box._tEl && box.contains(box._tEl) && box._tEl.textContent);
             if (!box._tEl || !box.contains(box._tEl)) {
                 box.innerHTML = "<div class='wfocus__title' style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'></div>" +
                     "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'></div>" +
@@ -285,10 +296,29 @@
                 box._mEl = box.querySelector(".wfocus__meta");
                 box._pEl = box.querySelector(".wfocus__plotin");
             }
-            box._tEl.textContent = it.title || it.name || "";
-            box._mEl.innerHTML = metaHtml(it, cached);
-            box._pEl.textContent = initPlot;
-            startPlotScroll(box, still);
+            function applyText() {
+                box._tEl.textContent = it.title || it.name || "";
+                box._mEl.innerHTML = metaHtml(it, cached);
+                box._pEl.textContent = initPlot;
+                startPlotScroll(box, still);
+            }
+            var b = document.body;
+            var canFade = !!(b && !b.classList.contains("is-light") && !b.classList.contains("reduce-motion"));
+            if (canFade && hadContent && !fromSettle) {
+                // Fade out old synopsis, swap text at opacity 0, then fade in the new synopsis
+                var seq = (box._fadeSeq = (box._fadeSeq || 0) + 1);
+                box.classList.add("is-fading");
+                box._fTimer = setTimeout(function () {
+                    box._fTimer = null;
+                    if (box._fadeSeq !== seq || !still()) return;
+                    applyText();
+                    box.classList.remove("is-fading");
+                }, 90);
+            } else {
+                box._fadeSeq = (box._fadeSeq || 0) + 1;
+                box.classList.remove("is-fading");
+                applyText();
+            }
             var lastM = cached;
             function paintMeta() {
                 if (!still()) return;

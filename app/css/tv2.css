@@ -1368,12 +1368,13 @@ body.is-mobile .lv__desc { font-size: 25px !important; }
 body.is-mobile .mlive__prog { font-size: 21px !important; }
 body.is-mobile .mlive__stitle { font-size: 29px !important; }
 
-/* ---------- 20. Phones: scrolling that stays smooth ----------
-   While a finger moves the page (body.is-touch-moving, js/touch.js), the plot box dims and waits, and the focused
-   cover drops its blurred glow (a wide blur redrawn at every step is what made scrolling stutter); on capable devices
-   cards keep a crisp GPU transform-only wave transition while moving (.is-wave tracks the finger 1:1 with no lag). */
-body.is-mobile .wfocus > *, body.is-mobile .wgrid__info > * { transition: opacity 220ms ease; }
-body.is-mobile.is-touch-moving .wfocus > *, body.is-mobile.is-touch-moving .wgrid__info > * { opacity: 0.3; transition: opacity 120ms ease; }
+/* ---------- 20. Phones & TV: smooth synopsis fade-out / fade-in & smooth scrolling ----------
+   On capable devices, switching titles fades the old synopsis out (opacity 0) and fades the new one in cleanly.
+   While a finger moves the page (body.is-touch-moving, js/touch.js), the old synopsis fades out completely and
+   the new one fades in once the swipe settles; cards keep a crisp GPU transform-only wave transition while moving. */
+body:not(.is-light):not(.reduce-motion) .wfocus > *, body:not(.is-light):not(.reduce-motion) .wgrid__info > * { transition: opacity 200ms ease-out; }
+body:not(.is-light):not(.reduce-motion) .wfocus.is-fading > *, body:not(.is-light):not(.reduce-motion) .wgrid__info.is-fading > * { opacity: 0; transition: opacity 90ms ease-out; }
+body.is-mobile.is-touch-moving .wfocus > *, body.is-mobile.is-touch-moving .wgrid__info > * { opacity: 0; transition: opacity 140ms ease-out; }
 body.is-mobile.is-touch-moving .card::before { display: none !important; }
 body.is-mobile.is-touch-moving:not(.is-light):not(.reduce-motion) .card { transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 body.is-mobile.is-touch-moving.is-light .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
