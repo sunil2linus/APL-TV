@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.37",
+ "version": "1.5.0.38",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fix libmpv HDR/DV to SDR tone-mapping (mediacodec-copy, bt.2390, dynamic peak, desaturate=0), stop auto-routing HDR/DV away from libmpv when selected, and add Rec.709 / BT.2020 gamut setting",
+ "notes": "Fix libmpv init failure caused by removed tone-mapping-desaturate option and wrap optional mpv tone-mapping options safely",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -206,12 +206,12 @@ final class MpvPlayer {
             lib.setOptionString("hwdec", "mediacodec-copy,mediacodec");
             lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
-            // Dynamic HDR10/Dolby Vision -> SDR tone-mapping (Rec.709 for standard TVs, BT.2020 for wide-gamut laser projectors)
-            lib.setOptionString("tone-mapping", "bt.2390");
-            lib.setOptionString("hdr-compute-peak", "yes");
-            lib.setOptionString("tone-mapping-desaturate", "0");
-            lib.setOptionString("target-trc", "gamma2.2");
-            lib.setOptionString("target-prim", "bt2020".equals(targetGamut) ? "bt.2020" : "bt.709");
+            // Dynamic HDR10/Dolby Vision -> SDR tone-mapping (wrapped safely so unsupported options never abort init)
+            setOptSafe("tone-mapping", "bt.2390");
+            setOptSafe("hdr-compute-peak", "yes");
+            setOptSafe("gamut-mapping-mode", "perceptual");
+            setOptSafe("target-trc", "gamma2.2");
+            setOptSafe("target-prim", "bt2020".equals(targetGamut) ? "bt.2020" : "bt.709");
             lib.setOptionString("force-window", "yes");
             lib.setOptionString("keep-open", "no");
             lib.setOptionString("ytdl", "no");
@@ -249,6 +249,15 @@ final class MpvPlayer {
                 try { lib.destroy(); } catch (Throwable ignored) {}
                 lib = null;
             }
+        }
+    }
+
+    private void setOptSafe(String name, String value) {
+        if (lib == null) return;
+        try {
+            lib.setOptionString(name, value);
+        } catch (Throwable t) {
+            Log.w(TAG, "mpv option ignored: " + name + "=" + value, t);
         }
     }
 
