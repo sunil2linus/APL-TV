@@ -262,14 +262,32 @@
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
         if (TV.ANDROID) rows.push({
             label: "VOD Player Engine",
-            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (ASS / Software)" : "Media3 ExoPlayer (Recommended)",
+            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (SDR Tone-Mapping / ASS)" : "Media3 ExoPlayer (Recommended)",
             acc: "chevron",
-            desc: "Media3 ExoPlayer (with FFmpeg audio) gives hardware Dolby Vision / HDR10, TrueHD / DTS-HD passthrough, and reliable video on all TVs, projectors, and phones. Switch to libmpv for styled ASS/SSA anime subtitles or software codec fallback.",
+            desc: "Media3 ExoPlayer (default) gives native hardware Dolby Vision / HDR10 and TrueHD / DTS-HD passthrough. Switch to libmpv to tone-map HDR/DV remuxes into punchy SDR (Rec.709 or BT.2020) or for styled ASS/SSA anime subtitles.",
             run: function () {
                 choose("VOD Player Engine", "vodPlayer", [
                     ["media3", "Media3 ExoPlayer (Recommended)"],
-                    ["mpv", "libmpv (ASS / Software)"]
+                    ["mpv", "libmpv (SDR Tone-Mapping / ASS)"]
                 ]);
+            }
+        });
+        if (TV.ANDROID) rows.push({
+            label: "HDR to SDR Gamut (libmpv)",
+            value: TV.pref("mpvGamut") === "bt2020" ? "BT.2020 (Laser / Wide-Gamut)" : "Rec.709 (Standard TVs)",
+            acc: "chevron",
+            desc: "Color gamut used when libmpv tone-maps HDR/DV to SDR. Use Rec.709 for standard TVs. Use BT.2020 for wide-gamut RGB laser projectors (e.g. Hisense L9G) with projector Color Space set to BT.2020 or Native.",
+            run: function () {
+                choose("HDR to SDR Gamut (libmpv)", "mpvGamut", [
+                    ["bt709", "Rec.709 (Standard TVs)"],
+                    ["bt2020", "BT.2020 (Laser / Wide-Gamut)"]
+                ], function () {
+                    try {
+                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
+                            global.webapis.avplay.setStreamingProperty("AURA_MPV_GAMUT", TV.pref("mpvGamut") || "bt709");
+                        }
+                    } catch (e) {}
+                });
             }
         });
         if (TV.ANDROID) rows.push({

@@ -651,6 +651,10 @@ public class MainActivity extends Activity {
                 if (mpvPlayer != null) mpvPlayer.setAfrMode(value);
                 return;
             }
+            if ("AURA_MPV_GAMUT".equals(key)) {
+                if (mpvPlayer != null) mpvPlayer.setTargetGamut(value);
+                return;
+            }
             if (pendingUrl != null) pendingProps.add(new String[]{key, value});
             if (player != null) player.property(key, value);
             if (mpvPlayer != null) mpvPlayer.property(key, value);

@@ -67,6 +67,7 @@ final class MpvPlayer {
     private boolean pendingLoad = false;
     private String pendingLoadUrl = null;
     private volatile String afrMode = "off";
+    private volatile String targetGamut = "bt709";
     private boolean afrApplied = false;
     private volatile long initialStartMs = 0L;
 
@@ -202,12 +203,15 @@ final class MpvPlayer {
             lib.setOptionString("vo", "null");
             lib.setOptionString("gpu-context", "android");
             lib.setOptionString("opengl-es", "yes");
-            lib.setOptionString("hwdec", "mediacodec,mediacodec-copy");
+            lib.setOptionString("hwdec", "mediacodec-copy,mediacodec");
             lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
-            // Filmic HDR10/Dolby Vision -> SDR luminance tone-mapping while preserving wide color primaries
-            lib.setOptionString("tone-mapping", "bt.2446a");
-            lib.setOptionString("target-trc", "bt.1886");
+            // Dynamic HDR10/Dolby Vision -> SDR tone-mapping (Rec.709 for standard TVs, BT.2020 for wide-gamut laser projectors)
+            lib.setOptionString("tone-mapping", "bt.2390");
+            lib.setOptionString("hdr-compute-peak", "yes");
+            lib.setOptionString("tone-mapping-desaturate", "0");
+            lib.setOptionString("target-trc", "gamma2.2");
+            lib.setOptionString("target-prim", "bt2020".equals(targetGamut) ? "bt.2020" : "bt.709");
             lib.setOptionString("force-window", "yes");
             lib.setOptionString("keep-open", "no");
             lib.setOptionString("ytdl", "no");
@@ -506,6 +510,7 @@ final class MpvPlayer {
             attachSurfaceOnMpvThread(s, surfaceW, surfaceH);
         }
         applyAudioProfile();
+        try { lib.setPropertyString("target-prim", "bt2020".equals(targetGamut) ? "bt.2020" : "bt.709"); } catch (Throwable ignored) {}
         lib.setPropertyString("user-agent", userAgent != null && !userAgent.isEmpty() ? userAgent : UA);
         lib.setPropertyDouble("panscan", lastMethod != null && lastMethod.contains("FULL_SCREEN") ? 1.0 : 0.0);
         if (audioDelaySec != 0.0) {
@@ -771,6 +776,17 @@ final class MpvPlayer {
         audioDelaySec = clamped / 1000.0;
         postMpv(() -> {
             if (initialized && lib != null) lib.setPropertyDouble("audio-delay", audioDelaySec);
+        });
+    }
+
+    void setTargetGamut(String gamut) {
+        final String norm = "bt2020".equalsIgnoreCase(gamut) ? "bt2020" : "bt709";
+        targetGamut = norm;
+        final String prim = "bt2020".equals(norm) ? "bt.2020" : "bt.709";
+        postMpv(() -> {
+            if (initialized && lib != null) {
+                try { lib.setPropertyString("target-prim", prim); } catch (Throwable ignored) {}
+            }
         });
     }
 

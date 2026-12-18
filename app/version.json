@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.36",
+ "version": "1.5.0.37",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Preserve wide color primaries in libmpv bt.2446a SDR tone-mapping (drop target-prim=bt.709)",
+ "notes": "Fix libmpv HDR/DV to SDR tone-mapping (mediacodec-copy, bt.2390, dynamic peak, desaturate=0), stop auto-routing HDR/DV away from libmpv when selected, and add Rec.709 / BT.2020 gamut setting",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
