@@ -342,6 +342,7 @@
             c.classList.remove("is-wave");
             c.style.transform = "";
             c.style.zIndex = "";
+            if (c.style.removeProperty) c.style.removeProperty("--wave-g");
         }
         this._wave = null;
     };
@@ -350,7 +351,7 @@
         var i0 = TV.clamp(Math.floor(pos), 0, this.cards.length - 1);
         var i1 = TV.clamp(i0 + 1, 0, this.cards.length - 1);
         var t = TV.clamp(pos - i0, 0, 1);
-        // smoothstep easing gives an organic wave handoff as the outgoing tile shrinks and incoming grows
+        // smoothstep easing gives an organic wave handoff as the outgoing tile shrinks/fades glow and incoming grows
         var s = t * t * (3 - 2 * t);
         var next = [];
         var c0 = this.cards[i0], c1 = i1 !== i0 ? this.cards[i1] : null;
@@ -361,6 +362,7 @@
                     p.classList.remove("is-wave");
                     p.style.transform = "";
                     p.style.zIndex = "";
+                    if (p.style.removeProperty) p.style.removeProperty("--wave-g");
                 }
             }
         }
@@ -369,6 +371,7 @@
             c0.classList.add("is-wave");
             c0.style.transform = "scale(" + sc0.toFixed(4) + ")";
             c0.style.zIndex = s < 0.5 ? "4" : "3";
+            if (c0.style.setProperty) c0.style.setProperty("--wave-g", (0.75 * (1 - s)).toFixed(3));
             next.push(c0);
         }
         if (c1) {
@@ -376,6 +379,7 @@
             c1.classList.add("is-wave");
             c1.style.transform = "scale(" + sc1.toFixed(4) + ")";
             c1.style.zIndex = s >= 0.5 ? "4" : "3";
+            if (c1.style.setProperty) c1.style.setProperty("--wave-g", (0.75 * s).toFixed(3));
             next.push(c1);
         }
         this._wave = next;

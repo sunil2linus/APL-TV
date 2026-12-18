@@ -1097,10 +1097,12 @@ body:not(.is-light) .card.is-focused .card__cap { color: #fff; }
    glow round the focused tile takes the colours at its edges. Covers without a picture keep the glass glow. */
 body:not(.is-light) .card--poster::before, body:not(.is-light) .card--wide::before {
     content: ""; position: absolute; left: 0; top: 0; width: 100%; z-index: -1; pointer-events: none; border-radius: 18px;
-    background: var(--glow, none) center / cover no-repeat; opacity: 0; transform: scale(1.06); filter: blur(26px) saturate(1.5) brightness(1.1); }
+    background: var(--glow, none) center / cover no-repeat; opacity: 0; transform: scale(1.06); filter: blur(26px) saturate(1.5) brightness(1.1);
+    transition: opacity 220ms ease-out; }
 body:not(.is-light) .card--poster::before { aspect-ratio: 2 / 3; }
 body:not(.is-light) .card--wide::before { aspect-ratio: 16 / 9; }
-body:not(.is-light) .card--poster.is-focused::before, body:not(.is-light) .card--wide.is-focused::before { opacity: 0.75; transition: opacity 260ms ease 80ms; }
+body:not(.is-light) .card--poster.is-focused::before, body:not(.is-light) .card--wide.is-focused::before { opacity: 0.75; }
+body:not(.is-light) .card--poster.is-wave::before, body:not(.is-light) .card--wide.is-wave::before { opacity: var(--wave-g, 0); transition: none; }
 body:not(.is-light) .card.has-glow.is-focused .card__art { box-shadow: 0 34px 50px -18px rgba(0,0,0,0.85); }
 .reduce-motion .card::before { display: none !important; }
 /* Light Mode: the white ring that shows which cover has the focus */
@@ -1297,11 +1299,10 @@ body.is-portrait .wfocus .wfocus__title { font-size: 42px !important; white-spac
 body.is-portrait .wfocus .wfocus__meta { font-size: 24px !important; margin-bottom: 10px !important; }
 body.is-portrait .wfocus .wfocus__plot { font-size: 25px !important; line-height: 1.42 !important; height: 107px !important; }
 /* the cover in focus grows from its top edge: down and out, never up over the row's title.
-   Unified mobile selection style across Home and See All (capable devices: smooth 1.07x scale + crisp white rim;
-   Light Mode: cheap white ring only, no scaling). */
+   Unified mobile selection style across Home and See All (capable devices: smooth 1.07x scale + transitional
+   ambient glow with no hard white border; Light Mode: cheap white ring only, no scaling or glow). */
 body.is-mobile .card { transform-origin: 50% 0; }
 body.is-mobile:not(.is-light) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; z-index: 4; }
-body.is-mobile:not(.is-light) .card.is-focused .card__art { box-shadow: 0 0 0 3px rgba(255,255,255,0.92), 0 18px 34px rgba(0,0,0,0.58) !important; }
 body.is-mobile.is-light .card.is-focused { transform: none !important; }
 body.is-mobile.is-light .card.is-focused .card__art { box-shadow: 0 0 0 4px #fff, 0 14px 26px rgba(0,0,0,0.5) !important; }
 body.is-mobile .card.is-wave { transition: none !important; will-change: transform; }
@@ -1330,8 +1331,6 @@ body.is-portrait .wgrid__info .wfocus__meta { font-size: 23px !important; margin
 body.is-portrait .wgrid__info .wfocus__plot { font-size: 24px !important; line-height: 1.4 !important; height: 100px !important; }
 body.is-portrait .wgrid .vod__grid { left: 12px !important; right: 12px !important; top: 410px !important; }
 body.is-portrait .wgrid .vod__gridin { padding: 0 12px; box-sizing: border-box; }
-/* Mobile See All matches Home's exact tile selection (capable: wave scale + white rim; Light Mode: white ring only) */
-body.is-mobile .wgrid .card::before { display: none !important; }
 
 /* ---------- 19. Phones: text big enough to read at a glance ----------
    A phone shows the 1920-wide TV page squeezed into a few inches, so its text is sized up here: row names, the
@@ -1375,7 +1374,6 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 .wfocus__slot { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .wfocus__slot.is-cur { opacity: 1; }
 body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 220ms ease-out; }
-body.is-mobile.is-touch-moving .card::before { display: none !important; }
 body.is-mobile.is-touch-moving:not(.is-light):not(.reduce-motion) .card { transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 body.is-mobile.is-touch-moving.is-light .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
 
