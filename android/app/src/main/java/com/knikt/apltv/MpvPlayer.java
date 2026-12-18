@@ -40,6 +40,7 @@ final class MpvPlayer {
 
     private volatile boolean available;
     private volatile boolean initFailed = false;
+    private volatile String lastInitError = "";
     private volatile boolean initialized = false;
     private MPVLib lib;
 
@@ -203,13 +204,13 @@ final class MpvPlayer {
             lib.setOptionString("vo", "null");
             lib.setOptionString("gpu-context", "android");
             lib.setOptionString("opengl-es", "yes");
-            lib.setOptionString("hwdec", "mediacodec-copy,mediacodec");
+            lib.setOptionString("hwdec", "mediacodec,mediacodec-copy");
             lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
-            // Dynamic HDR10/Dolby Vision -> SDR tone-mapping (wrapped safely so unsupported options never abort init)
+            // HDR10/Dolby Vision -> SDR tone-mapping safe for Android OpenGL ES (no compute shaders)
+            setOptSafe("hdr-compute-peak", "no");
             setOptSafe("tone-mapping", "bt.2390");
-            setOptSafe("hdr-compute-peak", "yes");
-            setOptSafe("gamut-mapping-mode", "perceptual");
+            setOptSafe("target-peak", "100");
             setOptSafe("target-trc", "gamma2.2");
             setOptSafe("target-prim", "bt2020".equals(targetGamut) ? "bt.2020" : "bt.709");
             lib.setOptionString("force-window", "yes");
@@ -243,6 +244,7 @@ final class MpvPlayer {
             if (mpv != null) mpv.postDelayed(ticker, 500);
         } catch (Throwable t) {
             Log.e(TAG, "libmpv init failed", t);
+            lastInitError = t.getClass().getSimpleName() + (t.getMessage() != null ? ": " + t.getMessage() : "");
             initFailed = true;
             initialized = false;
             if (lib != null) {
@@ -511,7 +513,7 @@ final class MpvPlayer {
         pendingLoadUrl = null;
         ensure();
         if (!initialized || lib == null) {
-            event("error", JSONObject.quote("mpv_init_failed"));
+            event("error", JSONObject.quote(lastInitError.isEmpty() ? "mpv_init_failed" : "mpv_init_failed: " + lastInitError));
             return;
         }
         Surface s = currentSurface;
@@ -583,7 +585,7 @@ final class MpvPlayer {
         postMpv(() -> {
             ensure();
             if (!initialized || lib == null) {
-                event("error", JSONObject.quote("mpv_init_failed"));
+                event("error", JSONObject.quote(lastInitError.isEmpty() ? "mpv_init_failed" : "mpv_init_failed: " + lastInitError));
                 return;
             }
             pendingLoadUrl = targetUrl;

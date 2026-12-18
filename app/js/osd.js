@@ -1629,6 +1629,7 @@
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
                 if (playedFrames < 3 && vod === o && popts._usedMpv && !popts.forceExo) {
                     TV.log("osd: libmpv failed (" + e + "), falling back to ExoPlayer");
+                    if (TV.toast) TV.toast("libmpv failed (" + String(e || "error") + ") \u00B7 switched to ExoPlayer");
                     popts.forceExo = true;
                     playedFrames = 0;
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");

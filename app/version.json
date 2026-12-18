@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.38",
+ "version": "1.5.0.39",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fix libmpv init failure caused by removed tone-mapping-desaturate option and wrap optional mpv tone-mapping options safely",
+ "notes": "Fix libmpv stall/fallback on Android OpenGL ES (disable hdr-compute-peak, target-peak=100, restore zero-copy mediacodec first) and show fallback reason toast",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
