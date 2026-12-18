@@ -205,9 +205,8 @@ final class MpvPlayer {
             lib.setOptionString("hwdec", "mediacodec,mediacodec-copy");
             lib.setOptionString("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1");
             lib.setOptionString("vd-lavc-fast", "yes");
-            // Accurate filmic HDR10/Dolby Vision -> Rec.709 SDR tone-mapping on Android OpenGL ES
+            // Filmic HDR10/Dolby Vision -> SDR luminance tone-mapping while preserving wide color primaries
             lib.setOptionString("tone-mapping", "bt.2446a");
-            lib.setOptionString("target-prim", "bt.709");
             lib.setOptionString("target-trc", "bt.1886");
             lib.setOptionString("force-window", "yes");
             lib.setOptionString("keep-open", "no");

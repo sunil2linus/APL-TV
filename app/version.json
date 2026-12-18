@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.35",
+ "version": "1.5.0.36",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Show DV profile and active video decoder in Stream Info, and enable filmic bt.2446a HDR/DV -> Rec.709 SDR tone-mapping in libmpv",
+ "notes": "Preserve wide color primaries in libmpv bt.2446a SDR tone-mapping (drop target-prim=bt.709)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
