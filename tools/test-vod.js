@@ -265,7 +265,7 @@ checks.push(
             eq("mode 6/7 (Torrentio miss, no AIO): nativeScrape ran", scraped, 1);
         });
     }).then(function () {
-        // Mode 6/7 (Torrentio misses + AIOStreams answers cleanly with []) -> skips redundant background nativeScrape
+        // Mode 6/7 (Torrentio misses + RD/TB native hits) -> nativeScrape runs BEFORE AIOStreams and skips AIOStreams!
         var scraped = 0, calls = [];
         S.clearHas();
         mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [
@@ -273,11 +273,36 @@ checks.push(
             streamAddon("https://aiostreams.elfhosted.com", "AIOStreams | ElfHosted")
         ] }];
         mockHttp = function (u) { calls.push(u); return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [] }) }); };
-        setNativeBridge(true, [{ name: "Aura [TB+]", title: "Unused.2025.1080p.WEB-DL", url: "debrid://tb/4444444444444444444444444444444444444444/0" }], function () { scraped++; });
+        setNativeBridge(true, [{ name: "Aura [TB+]", title: "NativeFirst.2025.1080p.WEB-DL", url: "debrid://tb/4444444444444444444444444444444444444444/0" }], function () { scraped++; });
         return X.checkHas("movie", 50003, "tt5000003", makeJob()).then(function (res) {
-            eq("mode 6/7 (AIO clean miss): returns v=false", !!(res && res.v), false);
-            eq("mode 6/7 (AIO clean miss): skips redundant background nativeScrape", scraped, 0);
-            eq("mode 6/7 (AIO clean miss): queried Torrentio then AIOStreams", calls.length, 2);
+            eq("mode 6/7 (native hit before AIO): returns v=true", !!(res && res.v), true);
+            eq("mode 6/7 (native hit before AIO): nativeScrape ran once", scraped, 1);
+            eq("mode 6/7 (native hit before AIO): skipped AIOStreams on native hit", calls.length, 1);
+        });
+    }).then(function () {
+        // Mode 6/7 (Torrentio misses + native misses cleanly + AIOStreams rescues / clean miss)
+        var scraped = 0, calls = [];
+        S.clearHas();
+        X.setPace(0);
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [
+            streamAddon("https://torrentio.strem.fun", "Torrentio RD"),
+            streamAddon("https://aiostreams.elfhosted.com", "AIOStreams | ElfHosted")
+        ] }];
+        mockHttp = function (u) {
+            calls.push(u);
+            var ok = /aiostreams/.test(u) && /tt5000004/.test(u);
+            return Promise.resolve({ status: 200, text: JSON.stringify({ streams: ok ? [{ name: "AIO 1080p", title: "AioRescue.2025.1080p.WEB-DL", url: "https://cdn.example.com/r.mkv" }] : [] }) });
+        };
+        setNativeBridge(true, [], function () { scraped++; });
+        return X.checkHas("movie", 50004, "tt5000004", makeJob()).then(function (res) {
+            eq("mode 6/7 (native miss -> AIO rescue): returns v=true", !!(res && res.v), true);
+            eq("mode 6/7 (native miss -> AIO rescue): ran native then AIOStreams", [scraped, calls.length], [1, 2]);
+            calls = []; scraped = 0;
+            return X.checkHas("movie", 50005, "tt5000005", makeJob());
+        }).then(function (res) {
+            eq("mode 6/7 (native miss -> AIO clean miss): returns clean v=false", [!!(res && res.v), !!(res && res.failed)], [false, false]);
+            eq("mode 6/7 (native miss -> AIO clean miss): ran native then AIOStreams", [scraped, calls.length], [1, 2]);
+            X.setPace(6000);
         });
     }).then(function () {
         // Interactive versions() deduplicates concurrent calls via inflightVersions
@@ -382,6 +407,52 @@ checks.push(
             return new Promise(function (r) { setTimeout(r, 1500); });
         }).then(function () {
             eq("clearHas: no deep job runs after the clear", aioCalls, 1);
+            X.setPace(6000);
+        });
+    }).then(function () {
+        // Hidden pause + visibility resume + OS-freeze clean requeue without parking addon or writing fail cache
+        S.clearHas();
+        X.setPace(0);
+        setNativeBridge(false);
+        var aioUrl = "https://aiostreams.elfhosted.com";
+        mockSources = [{ id: "st1", type: "stremio", authKey: "k", addons: [streamAddon(aioUrl, "AIOStreams | ElfHosted")] }];
+        var prevDoc = sandbox.document;
+        sandbox.document = { hidden: true, body: { classList: { contains: function () { return false; } } } };
+        var httpCalls = 0, rejectFirst = null, gotHidden = null;
+        mockHttp = function () {
+            httpCalls++;
+            if (httpCalls === 1) {
+                return new Promise(function (_, rej) { rejectFirst = rej; });
+            }
+            return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [{ name: "AIO 1080p", title: "Resumed.2025.1080p.WEB-DL", url: "https://cdn.example.com/ok.mkv" }] }) });
+        };
+        S.wantHas("movie", 73001, function (v) { gotHidden = v; }, false, "tt7300001");
+        return new Promise(function (r) { setTimeout(r, 30); }).then(function () {
+            eq("hidden pause: pump launches 0 requests while hidden without CatalogService", httpCalls, 0);
+            eq("hidden pause: job remains queued", X.queued(), ["m73001"]);
+            // Resume visibility -> pump immediately starts request #1
+            sandbox.document.hidden = false;
+            X.onVisibilityChange();
+            return new Promise(function (r) { setTimeout(r, 30); });
+        }).then(function () {
+            eq("visibility resume: pump launches queued job immediately", httpCalls, 1);
+            // App goes hidden mid-flight (OS kills socket) -> must NOT park addon or cache fail; must cleanly requeue
+            sandbox.document.hidden = true;
+            X.onVisibilityChange();
+            rejectFirst(new Error("network lost in background"));
+            return new Promise(function (r) { setTimeout(r, 30); });
+        }).then(function () {
+            eq("mid-flight hidden error: callback not failed yet", gotHidden, null);
+            eq("mid-flight hidden error: nothing cached as fail", S.knownHas("movie", 73001), null);
+            eq("mid-flight hidden error: addon not parked", X.addonIsDown(aioUrl), false);
+            eq("mid-flight hidden error: job cleanly requeued", X.queued(), ["m73001"]);
+            // Resume again -> requeued job runs cleanly and resolves true!
+            sandbox.document.hidden = false;
+            X.onVisibilityChange();
+            return new Promise(function (r) { setTimeout(r, 60); });
+        }).then(function () {
+            eq("mid-flight hidden error: resumed job succeeds on return", [httpCalls, gotHidden, S.knownHas("movie", 73001)], [2, true, true]);
+            if (prevDoc === undefined) delete sandbox.document; else sandbox.document = prevDoc;
             X.setPace(6000);
         });
     })
@@ -618,7 +689,9 @@ checks.push(
     TV.isWifi = function () { return false; };   // the pump waits: these checks only look at the queue
     var prevBridge = mockBridge;
     setNativeBridge(true, []);
-    mockBridge.catalogScan = function (on, left) { calls.push(on ? "on:" + left : "off"); };
+    var svcRunning = false;
+    mockBridge.catalogScan = function (on, left) { svcRunning = !!on; calls.push(on ? "on:" + left : "off"); };
+    mockBridge.isCatalogScanRunning = function () { return svcRunning; };
     sandbox.T = function (s, o) { return o && o.n !== undefined ? s.replace("{n}", o.n) : s; };
     var old = Date.now() - 4 * 86400000;
     X.setHasEntry("m501", [1, old, 0, "", ""]);
@@ -633,13 +706,39 @@ checks.push(
     eq("no catalog service for rechecks only", [X.catalogOn(), calls], [false, []]);
     for (var i = 0; i < 20; i++) S.wantHas("movie", 600 + i);
     X.syncCatalog();
-    eq("20 new titles: catalog service on", [X.catalogOn(), calls[0]], [true, "on:20"]);
+    eq("20 new titles: catalog service on", [X.catalogOn(), calls[0], X.catalogActive()], [true, "on:20", true]);
     S.clearHas();
     eq("cleared: catalog service off", [X.catalogOn(), calls[calls.length - 1]], [false, "off"]);
+    // Native service stops on 30-min cap / onTimeout -> catalogActive syncs off immediately
+    for (var j2 = 0; j2 < 20; j2++) S.wantHas("movie", 650 + j2);
+    X.syncCatalog();
+    eq("re-started catalog service active", [X.catalogOn(), X.catalogActive()], [true, true]);
+    svcRunning = false;
+    eq("native service stopped: catalogActive syncs off", [X.catalogActive(), X.catalogOn()], [false, false]);
+    S.clearHas();
     sandbox.document.hidden = true;
     for (var k = 0; k < 25; k++) S.wantHas("movie", 700 + k);
     X.syncCatalog();
     eq("app hidden: the service is never started", X.catalogOn(), false);
+    // clearMisses preserves verified hits while clearing misses/fails/noImdb
+    S.clearHas();
+    var nowT = Date.now();
+    X.setHasEntry("m801", [1, nowT, 0, "4K", "EN"]);
+    X.setHasEntry("m802", [0, nowT, 0]);
+    X.setHasEntry("m803", [0, nowT, 1]);
+    X.setHasEntry("m804", [0, nowT, 2]);
+    S.clearMisses();
+    eq("clearMisses: preserves verified hit and clears misses/fails/noImdb",
+       [S.knownHas("movie", 801), S.knownHas("movie", 802), S.knownHas("movie", 803), S.knownHas("movie", 804)],
+       [true, null, null, null]);
+    // NATIVE_SCRAPER_HOSTS excludes foreground-only apibay & bg:false indexes
+    var nh = X.nativeScraperHosts();
+    eq("NATIVE_SCRAPER_HOSTS excludes apibay and bg:false indexes",
+       [nh.indexOf("https://apibay.org") < 0,
+        nh.some(function (u) { return /torrentsdb|mediafusion|stremthru/i.test(u); }),
+        nh.indexOf("https://api.knaben.org") >= 0,
+        nh.indexOf("https://torrentio.strem.fun") >= 0],
+       [true, false, true, true]);
     S.clearHas();
     delete sandbox.document;
     mockBridge = prevBridge;

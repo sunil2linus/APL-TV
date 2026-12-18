@@ -544,6 +544,7 @@ public class MainActivity extends Activity {
                 }
             }
         }
+        @JavascriptInterface public boolean isCatalogScanRunning() { return CatalogService.running; }
         @JavascriptInterface public void background() { runOnUiThread(() -> moveTaskToBack(true)); }
         @JavascriptInterface public void startHelper() { helper.start(); }
         /* Sports (js/sports.js): a match's video summary, opened in the YouTube app (or SmartTube, whichever the

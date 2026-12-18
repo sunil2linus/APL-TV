@@ -128,7 +128,8 @@
                                         return;
                                     }
                                     global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
-                                    if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                                    if (TV.stremio && TV.stremio.clearMisses) TV.stremio.clearMisses();
+                                    else if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
                                     TV.toast("Key saved");
                                     redraw();
                                 }, function () {
@@ -228,8 +229,12 @@
                 value: dst.scrapers ? "On" : "Off",
                 desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio, TorrentsDB, MediaFusion and StremThru Torz indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
                 run: function () {
-                    global.APLAndroid.setScrapersEnabled(!dst.scrapers);
-                    if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                    var nextOn = !dst.scrapers;
+                    global.APLAndroid.setScrapersEnabled(nextOn);
+                    if (TV.stremio) {
+                        if (nextOn && TV.stremio.clearMisses) TV.stremio.clearMisses();
+                        else if (TV.stremio.clearHas) TV.stremio.clearHas();
+                    }
                     redraw();
                 }
             });
@@ -797,7 +802,10 @@
             run: function () {
                 var off = !s.off; s.off = off;
                 D.updateSource(id, { off: off });
-                if (s.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+                if (s.type === "stremio" && TV.stremio) {
+                    if (!off && TV.stremio.clearMisses) TV.stremio.clearMisses();
+                    else if (TV.stremio.clearHas) TV.stremio.clearHas();
+                }
                 D.rebuild();
                 if (!off && !D.catalogOf(id)) loadWithProgress(s, function () { replaceTop(sourcePage(id)); });
                 else replaceTop(sourcePage(id));
@@ -1285,7 +1293,10 @@
         var added = D.addSource(src);
         loadWithProgress(added, function (ok) {
             if (!ok) { pages = [mainPage(), sourcePage(added.id)]; if (setupFrom) setupFrom = 1; redraw(); return; }
-            if (added.type === "stremio" && TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+            if (added.type === "stremio" && TV.stremio) {
+                if (TV.stremio.clearMisses) TV.stremio.clearMisses();
+                else if (TV.stremio.clearHas) TV.stremio.clearHas();
+            }
             if (setupFrom) {
                 // the first-run setup: back to its next step, Home filling in behind it
                 backToSetup("iptv");
@@ -1346,7 +1357,8 @@
         var call = TV.stremio && TV.stremio.auraCall;
         if (!call || !global.APLAndroid.testDebridAsync) {
             global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
-            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+            if (TV.stremio && TV.stremio.clearMisses) TV.stremio.clearMisses();
+            else if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             TV.toast(name + " key saved");
             return Promise.resolve(true);
         }
@@ -1356,7 +1368,8 @@
         }, 15000).then(function (res) {
             if (!res || !res.ok) { TV.toast("Invalid " + name + " key."); return false; }
             global.APLAndroid.setDebridKeys(service === "rd" ? v : null, service === "tb" ? v : null);
-            if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
+            if (TV.stremio && TV.stremio.clearMisses) TV.stremio.clearMisses();
+            else if (TV.stremio && TV.stremio.clearHas) TV.stremio.clearHas();
             TV.toast(name + " key saved");
             return true;
         }, function () {

@@ -1506,6 +1506,7 @@
         }, 2200);
         return {
             changed: changed,
+            inGrid: function () { return !!grid; },
             probed: function () {
                 dirty = true;
                 if (initialPaint) { initialPaint = false; firstResults(); }

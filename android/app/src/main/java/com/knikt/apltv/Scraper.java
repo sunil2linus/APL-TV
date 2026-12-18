@@ -356,10 +356,13 @@ final class Scraper {
             List<Callable<List<Hit>>> tasks = new ArrayList<>();
 
             // Public Zilean (ElfHosted 404 retired) and yts.mx (NXDOMAIN) were removed so dead endpoints
-            // never poison every miss into incomplete/did-not-answer retries. Knaben + TPB + EZTV cover both.
+            // never poison every miss into incomplete/did-not-answer retries. TPB (apibay.org) rate-limits
+            // background volume within seconds (429 -> 1h lockout), so it runs for Play / Versions only.
             if (!primaryQuery.isEmpty()) {
                 tasks.add(() -> scrapeKnaben(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
-                tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
+                if (!background) {
+                    tasks.add(() -> scrapeTpb(primaryQuery, seasonPackQuery, cleanTitle, year, isSeries, season, episode, deadlineAt, progress));
+                }
             }
             if (isSeries && validImdb) {
                 tasks.add(() -> scrapeEztv(cleanImdb, season, episode, progress));
@@ -451,14 +454,21 @@ final class Scraper {
 
             if (deduped.isEmpty() && !earlyHit) {
                 ScrapeResult result = progress.result(new JSONArray());
-                if (!result.incomplete) SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), EMPTY_CACHE_TTL_MS));
+                if (!background && !result.incomplete) SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), EMPTY_CACHE_TTL_MS));
                 return result;
             }
 
             List<Hit> sorted = new ArrayList<>(deduped.values());
+            final boolean preferKnownTb = background && earlyHit && hasTb && !tbCachedSoFar.isEmpty();
             Collections.sort(sorted, new Comparator<Hit>() {
                 @Override
                 public int compare(Hit a, Hit b) {
+                    int camCmp = Boolean.compare(isCam(a.title), isCam(b.title));
+                    if (camCmp != 0) return camCmp;
+                    if (preferKnownTb) {
+                        int tbCmp = Boolean.compare(tbCachedSoFar.contains(b.hash), tbCachedSoFar.contains(a.hash));
+                        if (tbCmp != 0) return tbCmp;
+                    }
                     int resCmp = Integer.compare(resolutionRank(b.title), resolutionRank(a.title));
                     if (resCmp != 0) return resCmp;
                     int seedCmp = Integer.compare(b.seeders, a.seeders);
@@ -467,7 +477,7 @@ final class Scraper {
                 }
             });
 
-            // best TIER_CHECK of each size tier, in the order above (resolution, seeders, size)
+            // best TIER_CHECK of each size tier, in the order above (non-CAM, resolution, seeders, size)
             List<List<Hit>> tiers = new ArrayList<>();
             for (int t = 0; t < TIER_MIN.length; t++) tiers.add(new ArrayList<Hit>());
             for (Hit h : sorted) {
@@ -478,7 +488,7 @@ final class Scraper {
             for (List<Hit> tier : tiers) sorted.addAll(tier);
 
             Set<String> tbCached = new HashSet<>(tbCachedSoFar);
-            if (hasTb) {
+            if (hasTb && !(background && earlyHit)) {
                 List<String> hashes = new ArrayList<>(sorted.size());
                 for (Hit h : sorted) {
                     if (!tbChecked.contains(h.hash)) hashes.add(h.hash);   // the background check already asked about these
@@ -525,7 +535,7 @@ final class Scraper {
             ScrapeResult result = progress.result(out);
             VodTrace.log("SCRAPE", "done imdb=" + cleanImdb + " bg=" + background + " early=false hits=" + deduped.size() + " out=" + out.length()
                     + " incomplete=" + result.incomplete + (result.holdHost.isEmpty() ? "" : " hold=" + result.holdHost) + " ms=" + (System.currentTimeMillis() - startedAt));
-            if (out.length() > 0 || !result.incomplete) {
+            if (!background && (out.length() > 0 || !result.incomplete)) {
                 SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
             }
             return result;

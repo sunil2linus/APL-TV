@@ -418,6 +418,14 @@
         }
     }
     function tmdb(url) { return new Promise(function (ok, ko) { queue.push({ url: url, ok: ok, ko: ko }); pump(); }); }
+    if (typeof document !== "undefined" && document.addEventListener) {
+        document.addEventListener("visibilitychange", function () {
+            if (!document.hidden && queue.length) {
+                if (wake) { clearTimeout(wake); wake = null; }
+                pump();
+            }
+        });
+    }
 
     function readCache(k) { try { return JSON.parse(global.localStorage.getItem(CACHE + k) || "null"); } catch (e) { return null; } }
     function writeCache(k, list, pages) {
@@ -861,8 +869,11 @@
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
         var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie", myGen = feedGen;
         var curMine = mine || mineByFeed[f.key];
+        // Background Home waves stay within the feed's initial page depth (pageCount * 20) so cached 200-item See-All
+        // pages never flood the probe queue after returning to Home; See All (first=true) still probes all refs.
+        var maxRefs = first ? refs.length : Math.min(refs.length, pageCount(f) * 20);
         var cap = TV.SMALL ? 12 : 24, added = 0;
-        for (var i = 0; i < refs.length && added < cap; i++) {
+        for (var i = 0; i < maxRefs && added < cap; i++) {
             var r = refs[i];
             if (!r || !r.id || (curMine && curMine[r.id])) continue;
             var l = r.l || f.lang || "", te = l === "te";
@@ -873,20 +884,21 @@
             added++;
             pending++;
             feedWave[f.key] = (feedWave[f.key] || 0) + 1;
-            (function (r0, te0, f0, g0) {
+            (function (r0, te0, f0, g0, fst0) {
                 S2.wantHas(type, r0.id, function (v) {
                     if (v) { probed(); if (te0) S2.imdbOf(type, r0.id).then(markTe); }
                     if (g0 !== feedGen) return;
                     if (feedWave[f0.key] > 0) feedWave[f0.key]--;
                     if (!feedWave[f0.key]) {
                         setTimeout(function () {
-                            if (g0 === feedGen && byKey[f0.key] === f0 && lists[f0.key] && lists[f0.key].length) queueFeedWave(f0, false, mineByFeed[f0.key]);
+                            var keepDeep = !!(fst0 && view && view.inGrid && view.inGrid());
+                            if (g0 === feedGen && byKey[f0.key] === f0 && lists[f0.key] && lists[f0.key].length) queueFeedWave(f0, keepDeep, mineByFeed[f0.key]);
                         }, 250);
                     }
-                }, !!first);
-            })(r, te, f, myGen);
+                }, !!fst0);
+            })(r, te, f, myGen, first);
         }
-        if (added && TV.vodTrace) TV.vodTrace("WAVE", "f=" + f.key + " added=" + added + " cap=" + cap + " refs=" + refs.length + " first=" + !!first);
+        if (added && TV.vodTrace) TV.vodTrace("WAVE", "f=" + f.key + " added=" + added + " cap=" + cap + " refs=" + maxRefs + "/" + refs.length + " first=" + !!first);
         return added;
     }
     function itemsOf(f, max, first, readOnly) {
@@ -932,8 +944,8 @@
             });
             mineByFeed[f.key] = mine;
             var type = f.kind === "series" ? "series" : "movie", S2 = TV.stremio;
-            var hasUnknown = false;
-            refs.forEach(function (r) {
+            var hasUnknown = false, maxScan = first ? refs.length : Math.min(refs.length, pageCount(f) * 20);
+            refs.forEach(function (r, idx) {
                 var x = mine[r.id], l = r.l || f.lang || "", te = l === "te";
                 REFS[(type === "series" ? "s" : "m") + r.id] = r;
                 if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
@@ -941,7 +953,7 @@
                     if (!S2 || !S2.account()) return;
                     if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0, r.o || "", l || "");
                     var known = S2.knownHas(type, r.id);
-                    if (known === null) { hasUnknown = true; pending++; return; }
+                    if (known === null) { if (idx < maxScan) { hasUnknown = true; pending++; } return; }
                     if (known !== true) return;
                     if (te) S2.imdbOf(type, r.id).then(markTe);
                 }

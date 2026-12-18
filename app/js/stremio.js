@@ -437,7 +437,7 @@
             if (job.expired) return false;
             var now = Date.now();
             var gapMs = (nativePartialCooldownUntil > now || nativeHoldMs() > 0) ? NATIVE_GAP : 1000;
-            var wait = Math.max(0, lastNativeAt + gapMs - now, lastSharedAt + SHARED_GAP - now);
+            var wait = Math.max(0, lastNativeAt + gapMs - now);
             return new Promise(function (resolve) { setTimeout(resolve, wait); }).then(function () {
                 if (job.expired) return false;
                 lastNativeAt = Date.now();
@@ -577,9 +577,18 @@
         return o;
     }
     function onClear(fn) { if (typeof fn === "function") clearListeners.push(fn); }
-    function clearHas() {
+    function clearHas(keepHits) {
         hasGen++;
-        has = {}; cache = {}; inflightVersions = {};
+        if (keepHits) {
+            var kept = {};
+            Object.keys(has).forEach(function (k) {
+                if (has[k] && has[k][0]) kept[k] = has[k];
+            });
+            has = kept;
+        } else {
+            has = {};
+        }
+        cache = {}; inflightVersions = {};
         hasQueue = []; deepQueue = []; hasWaiting = {}; retryQueue = []; staleTried = {};
         syncCatalog(true);
         failedDebrid = {}; failedHashes = {}; resolvedDebrid = {};
@@ -589,12 +598,13 @@
         clearTimeout(hasGapTimer); hasGapTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
         TV.save("stremioHas", has);
-        if (TV.vodTrace) TV.vodTrace("CLEAR_HAS", "cache wiped by clearHas");
+        if (TV.vodTrace) TV.vodTrace("CLEAR_HAS", keepHits ? "misses wiped (kept=" + Object.keys(has).length + ")" : "cache wiped by clearHas");
         clearListeners.forEach(function (fn) { try { fn(); } catch (e) {} });
         var home = TV.views && TV.views.home;
         if (home && home.changed) home.changed();
         told();
     }
+    function clearMisses() { clearHas(true); }
     /* true / false when known lately, null when not asked yet */
     /* fork: series (and Indonesian movies in js/world.js) allow 720p / WEB-DL; kept apart from the 1080p/4K-only cache */
     function low(type, tmdbId, imdb) { return type === "series" || !!(TV.stremio && TV.stremio.allow720 && TV.stremio.allow720(hk(type, tmdbId), imdb)); }
@@ -640,7 +650,9 @@
         if (!TV.ANDROID || !b || !b.setScraperIndexes) return;
         try { b.setScraperIndexes(JSON.stringify(NATIVE_INDEXES)); } catch (e) {}
     })();
-    var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://apibay.org", "https://eztvx.to"].concat(NATIVE_INDEXES.map(function (x) { return x.url; }));
+    var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://eztvx.to"].concat(
+        NATIVE_INDEXES.filter(function (x) { return x.bg !== false; }).map(function (x) { return x.url; })
+    );
     function nativeHoldMs() {
         var longest = 0;
         NATIVE_SCRAPER_HOSTS.forEach(function (url) { longest = Math.max(longest, TV.vodBudget.wait(url)); });
@@ -675,6 +687,7 @@
         if (!a) return Promise.resolve(false);
         return engine(false).then(function () { return job.expired ? "" : imdbKnown || imdbOf(type, tmdbId, job, false, true).then(null, function () { return null; }); }).then(function (imdb) {
             if (job.expired) return false;
+            if (imdb === null && jobInterrupted(job)) return { v: false, requeue: true };
             // TMDB did not answer (no network, 429, timeout): asked again soon, never saved as "no IMDb id"
             if (imdb === null) {
                 var tw = TV.vodBudget.wait("https://api.themoviedb.org");
@@ -699,7 +712,7 @@
             });
             var skippedDown = liveList.length < baseList.length;
             var list = liveList;
-            var failed = false, rateLimited = false, ranAioOk = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: kept pending until recovery
+            var failed = false, nativeFailed = false, rateLimited = false, ranAioOk = false, best = "", langs = [], ok720 = low(type, tmdbId, imdb);   // fork: an addon that did not answer: kept pending until recovery
             function noteRetry(at) {
                 if (at > Date.now() && (!retryAt || at < retryAt)) retryAt = at;
             }
@@ -745,6 +758,7 @@
                 }
                 return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
                     if (job.expired) return false;
+                    if (jobInterrupted(job)) { job.interrupted = true; return false; }
                     if (r && r.skipped) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); return false; }
                     var res = scanStreams(r && r.streams, ad.url);
                     if (res.rl) {
@@ -757,6 +771,10 @@
                     }
                     return res.ok;
                 }, function (e) {
+                    if (jobInterrupted(job)) {
+                        job.interrupted = true;
+                        return false;
+                    }
                     var rlErr = !!(TV.vodBudget.wait(ad.url) || isRateLimitText(e && e.message));
                     if (rlErr) {
                         if (!TV.vodBudget.wait(ad.url)) TV.vodBudget.note(ad.url, { status: 429 });
@@ -795,18 +813,11 @@
                 }
                 return nextShared();
             }
-            function next() {
-                if (job.expired || !list.length) return Promise.resolve(false);
-                if (pass === "fast") return runDirect();
-                if (pass === "deep") return runShared();
-                return runDirect().then(function (ok) { return ok || job.expired ? ok : runShared(); });
-            }
-            return next().then(function (v) {
-                // Tier 4: run paced on-device scrapers when RD/TB is configured and Stremio missed (skipping only if AIOStreams already answered cleanly)
-                if (job.expired || v || pass === "fast" || !hasNativeDebrid() || ranAioOk) return v;
+            function runNative() {
+                if (job.expired || !hasNativeDebrid()) return Promise.resolve(false);
                 if (job.deadline && job.deadline - Date.now() < 3500) {
-                    failed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
-                    return false;
+                    nativeFailed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
+                    return Promise.resolve(false);
                 }
                 return paceNative(function (onSend) {
                     return sendRequest(null, false, job, function () {
@@ -818,12 +829,15 @@
                     });
                 }, job).then(function (result) {
                     if (job.expired) return false;
+                    var ok = scanStreams(result && result.streams).ok;
+                    if (ok) return true;
+                    if (jobInterrupted(job)) { job.interrupted = true; return false; }
                     if (result && result.skipped) {
-                        failed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
+                        nativeFailed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
                         return false;
                     }
                     if (result && result.incomplete) {
-                        failed = true;
+                        nativeFailed = true;
                         deferred = true;
                         var rAt = result.retryAt > Date.now() ? result.retryAt : Date.now() + HAS_RETRY;
                         noteRetry(rAt);
@@ -834,9 +848,32 @@
                             }
                         }
                     }
-                    return scanStreams(result && result.streams).ok;
-                }, function () { failed = true; return false; });
-            }).then(function (v) {
+                    return false;
+                }, function () {
+                    if (jobInterrupted(job)) { job.interrupted = true; return false; }
+                    nativeFailed = true;
+                    return false;
+                });
+            }
+            // Deep pass: run fast on-device scrapers (~0.8s, zero ElfHosted load) BEFORE paced shared/proxy addons
+            // (AIOStreams ~7.3s + 6s gap). Shared addons still run as fallback whenever native scrapers miss.
+            function runDeep() {
+                if (job.expired) return Promise.resolve(false);
+                if (!hasNativeDebrid()) return runShared();
+                return runNative().then(function (ok) {
+                    if (ok || job.expired || job.interrupted || !sharedList.length) return ok;
+                    return runShared();
+                });
+            }
+            function next() {
+                if (job.expired) return Promise.resolve(false);
+                if (pass === "fast") return runDirect();
+                if (pass === "deep") return runDeep();
+                return runDirect().then(function (ok) { return ok || job.expired || job.interrupted ? ok : runDeep(); });
+            }
+            return next().then(function (v) {
+                if (!v && (job.interrupted || jobInterrupted(job))) return { v: false, requeue: true };
+                if (!v && nativeFailed && !ranAioOk) failed = true;
                 // Fast pass missed: nothing is kept yet; pumpHas() hands the title (its IMDb id found) to the deep queue.
                 if (pass === "fast" && !v && !job.expired) {
                     return { v: false, needDeep: true, imdb: imdb, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt };
@@ -851,7 +888,7 @@
             });
         }).then(function (r) {
             if (job.expired || (job.gen !== undefined && job.gen !== hasGen)) return false;
-            if (r && r.needDeep) return r;
+            if (r && (r.needDeep || r.requeue)) return r;
             var v = r === false ? false : r.v, isFail = !v && r && r.failed;
             // Failed native checks may carry an absolute retry time in slot 5.
             if (!isFail || knownHas(type, tmdbId) !== true) {
@@ -869,7 +906,7 @@
     }
     var hasTimeouts = 0;
     function boundedCheck(j, limitRequests, fast) {
-        var myGen = hasGen, cancel, job = { expired: false, limitRequests: limitRequests, fast: !!fast, gen: myGen, deadline: Date.now() + 45000,
+        var myGen = hasGen, cancel, job = { expired: false, limitRequests: limitRequests, fast: !!fast, gen: myGen, hiddenEpoch: hiddenEpoch, deadline: Date.now() + 45000,
             pass: j.pass === "deep" ? "deep" : "fast", prior: j.prior || null };
         job.stop = new Promise(function (resolve) { cancel = resolve; });
         return new Promise(function (resolve) {
@@ -883,6 +920,10 @@
             }
             function fail(timeout) {
                 if (job.expired) return;
+                if (jobInterrupted(job)) {
+                    finish({ v: false, requeue: true, timedOut: timeout });
+                    return;
+                }
                 if (timeout) hasTimeouts++;
                 finish({ v: false, failed: true, timedOut: timeout });
                 // A late reply or pre-clear job cannot write a cache entry or schedule another provider.
@@ -924,10 +965,20 @@
             TV.vodTrace("PUMP_WAIT", "reason=" + reason + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + retryQueue.length + " run=" + hasRunning + "/" + deepRunning + (extra ? " " + extra : ""));
         }
     }
+    function onVisibilityChange() {
+        var hid = typeof document !== "undefined" && !!document.hidden;
+        if (TV.vodTrace) TV.vodTrace("VIS", "hidden=" + hid + " catalog=" + catalogActive() + " q=" + hasQueue.length + "/" + deepQueue.length + " run=" + hasRunning + "/" + deepRunning);
+        if (hid) {
+            if (!catalogActive()) hiddenEpoch++;
+        } else {
+            if (hasPlayTimer) { clearTimeout(hasPlayTimer); hasPlayTimer = null; }
+            if (hasGapTimer) { clearTimeout(hasGapTimer); hasGapTimer = null; }
+            if (hasQueue.length || deepQueue.length) pumpHas();
+            else scheduleRetries();
+        }
+    }
     if (typeof document !== "undefined" && document.addEventListener) {
-        document.addEventListener("visibilitychange", function () {
-            if (TV.vodTrace) TV.vodTrace("VIS", "hidden=" + !!document.hidden + " q=" + hasQueue.length + "/" + deepQueue.length + " run=" + hasRunning + "/" + deepRunning);
-        });
+        document.addEventListener("visibilitychange", onVisibilityChange);
     }
     if (typeof setInterval === "function") setInterval(function () {
         if (!TV.vodTrace || !account()) return;
@@ -943,7 +994,34 @@
     /* fork (phones): a backlog of CATALOG_MIN+ new titles (a first scan, a big refresh) shows "Updating catalog…" and
        runs as a foreground service (CatalogService.java), so the scan finishes when you leave the app; off once only
        quiet rechecks are left, or when Wi-Fi is lost. Started only while the app is on screen (Android's rule). */
-    var catalogOn = false, catalogSaid = 0, CATALOG_MIN = 20;
+    var catalogOn = false, catalogSaid = 0, catalogStartedAt = 0, catalogConfirmed = false, CATALOG_MIN = 20;
+    var hiddenEpoch = 0;
+    function jobInterrupted(job) { return !!(job && job.hiddenEpoch !== undefined && job.hiddenEpoch !== hiddenEpoch); }
+    function catalogActive() {
+        if (!catalogOn) return false;
+        var br = global.APLAndroid;
+        if (br && br.isCatalogScanRunning) {
+            var running = false;
+            try { running = !!br.isCatalogScanRunning(); } catch (e) {}
+            if (running) { catalogConfirmed = true; return true; }
+            if (!catalogConfirmed && Date.now() - catalogStartedAt < 5000) return true;
+            catalogOn = false;
+            catalogConfirmed = false;
+            if (typeof document !== "undefined" && document.hidden) hiddenEpoch++;
+            if (TV.vodTrace) TV.vodTrace("CATALOG", "stopped-native");
+            return false;
+        }
+        // Older APK without isCatalogScanRunning: assume capped after 29m (CatalogService.MAX_MS = 30m)
+        if (Date.now() - catalogStartedAt >= 29 * 60000) {
+            catalogOn = false;
+            if (typeof document !== "undefined" && document.hidden) hiddenEpoch++;
+            return false;
+        }
+        return true;
+    }
+    function isHiddenPaused() {
+        return typeof document !== "undefined" && !!document.hidden && !catalogActive();
+    }
     function freshWaiting() {
         var n = deepQueue.length;
         hasQueue.forEach(function (j) { if (!j.stale) n++; });
@@ -952,14 +1030,15 @@
     function syncCatalog(stop) {
         var br = global.APLAndroid;
         if (!br || !br.catalogScan) return;
+        if (catalogOn && !stop) catalogActive();
         var n = stop ? 0 : freshWaiting();
         if (!catalogOn) {
             if (n < CATALOG_MIN || !mobileUi() || (typeof document !== "undefined" && document.hidden)) return;
-            catalogOn = true; catalogSaid = 0;
+            catalogOn = true; catalogSaid = 0; catalogStartedAt = Date.now(); catalogConfirmed = false;
             if (TV.vodTrace) TV.vodTrace("CATALOG", "on left=" + n);
         }
         if (!n) {
-            catalogOn = false;
+            catalogOn = false; catalogStartedAt = 0; catalogConfirmed = false;
             if (TV.vodTrace) TV.vodTrace("CATALOG", "off");
             try { br.catalogScan(false, 0, "", ""); } catch (e) {}
             return;
@@ -971,6 +1050,10 @@
     }
     function pumpHas() {
         if (hasGapTimer) return;
+        if (isHiddenPaused()) {
+            traceSkip("hidden");
+            return;
+        }
         // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
         if (TV.isWifi && !TV.isWifi()) {
             // hidden: Android 15+ blocks a backgrounded app's network (no foreground service), so this is usually that
@@ -1026,16 +1109,18 @@
         function jobDelayOf(item) {
             var eligible = eligibleOf(item), live = eligible.filter(function (ad) { return !addonIsDown(ad.url); });
             var d = !item.imdb && !imdbs[item.k] ? TV.vodBudget.wait("https://api.themoviedb.org") : 0;
+            var canNative = hasNativeDebrid() && (item.pass === "deep" || !eligible.some(function (ad) { return !isSharedProxyAddon(ad); }));
             if (live.length) {
                 var soonest = Math.min.apply(null, live.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
+                if (canNative) soonest = Math.min(soonest, nativeHoldMs());
                 d = Math.max(d, soonest);
-            } else if (eligible.length && !hasNativeDebrid()) {
+            } else if (eligible.length && !canNative) {
                 var soonDown = Math.min.apply(null, eligible.map(function (ad) { return Math.max(0, (addonDownUntil[ad.url] || 0) - Date.now()); }));
                 d = Math.max(d, soonDown);
-            } else if (hasNativeDebrid()) {
+            } else if (canNative) {
                 d = Math.max(d, nativeHoldMs());
             }
-            return { d: d, hostUrl: live.length ? live[0].url : "" };
+            return { d: d, hostUrl: (live.length && !(canNative && !nativeHoldMs())) ? live[0].url : "" };
         }
         // new titles first: a quiet recheck (job.stale, phones) only when no new title is ready
         for (var staleRound = 0; staleRound < 2 && pickIdx < 0; staleRound++) {
@@ -1065,8 +1150,12 @@
             boundedCheck(j, limitMob, false).then(function (res) {
                 if (deep) deepRunning--; else hasRunning--;
                 if (g !== hasGen) return;
-                if (TV.vodTrace) TV.vodTrace("JOB_DONE", "k=" + j.k + " pass=" + (deep ? "deep" : "fast") + " v=" + !!(res && res.v) + " fail=" + !!(res && res.failed) + " rl=" + !!(res && res.rateLimited) + " to=" + !!(res && res.timedOut) + " needDeep=" + !!(res && res.needDeep) + " ms=" + (Date.now() - t0) + " q=" + hasQueue.length + "/" + deepQueue.length);
-                if (res && res.needDeep) {
+                if (TV.vodTrace) TV.vodTrace("JOB_DONE", "k=" + j.k + " pass=" + (deep ? "deep" : "fast") + " v=" + !!(res && res.v) + " fail=" + !!(res && res.failed) + " rl=" + !!(res && res.rateLimited) + " to=" + !!(res && res.timedOut) + " needDeep=" + !!(res && res.needDeep) + " requeue=" + !!(res && res.requeue) + " ms=" + (Date.now() - t0) + " q=" + hasQueue.length + "/" + deepQueue.length);
+                if (res && res.requeue) {
+                    // Interrupted by app backgrounding/freeze (without CatalogService): re-queue cleanly keeping callbacks
+                    if (deep) deepQueue.unshift(j);
+                    else hasQueue.unshift(j);
+                } else if (res && res.needDeep) {
                     // fast pass missed: the title waits (callbacks kept, nothing cached) for the deep pass, IMDb id already found
                     deepQueue.push({ k: j.k, type: j.type, id: j.id, imdb: res.imdb || j.imdb || "", tries: j.tries || 0, pass: "deep",
                                      prior: { failed: !!res.failed, rateLimited: !!res.rateLimited, deferred: !!res.deferred, retryAt: res.retryAt || 0 } });
@@ -1081,7 +1170,7 @@
                     if (v) told();
                 }
                 if (hasQueue.length || deepQueue.length) {
-                    if (!hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
+                    if (!isHiddenPaused() && !hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
                 } else {
                     scheduleRetries();
                 }
@@ -2010,9 +2099,11 @@
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
-                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas,
+                   isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, clearMisses: clearMisses,
                    _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,
                            setHasEntry: function (k, e) { has[k] = e; }, queued: function () { return hasQueue.map(function (j) { return j.k + (j.stale ? ":stale" : ""); }); },
-                           freshWaiting: freshWaiting, syncCatalog: syncCatalog, catalogOn: function () { return catalogOn; },
+                           deepQueued: function () { return deepQueue.map(function (j) { return j.k; }); },
+                           freshWaiting: freshWaiting, syncCatalog: syncCatalog, catalogOn: function () { return catalogOn; }, catalogActive: catalogActive,
+                           onVisibilityChange: onVisibilityChange, nativeScraperHosts: function () { return NATIVE_SCRAPER_HOSTS.slice(); },
                            setPace: function (sharedGapMs) { SHARED_GAP = sharedGapMs; lastSharedAt = 0; lastNativeAt = 0; } } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);
