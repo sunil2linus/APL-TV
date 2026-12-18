@@ -119,17 +119,14 @@
                 if (!isMobile()) return;
                 var idx = strips.indexOf(st);
                 if (idx < 0) return;
-                var tops = stripTops(), curY = page._touchScrollY || 0, spot = spotY();
-                // Portrait phones show 2 rows at once: if the swiped row is already visible on screen
-                // (not peeking under the Hero and not clipped off the bottom), leave it in place instead
-                // of yanking Row 2 up into Row 1's slot.
+                var curY = page._touchScrollY || 0;
+                // Portrait phones show 2 rows at once: once in the rows, never yank a lower row
+                // up into the top slot when the user swipes it horizontally.
                 if (document.body && document.body.classList.contains("is-portrait") && (!featured.length || curY > 140)) {
-                    var rowY = tops[idx] - curY;
-                    var rowH = (st.root && st.root.offsetHeight) || 460;
-                    var vh = (document.documentElement && document.documentElement.clientHeight) || 1600;
-                    if (rowY >= spot - 20 && rowY + rowH <= vh - 80) return;
+                    return;
                 }
-                var to = Math.max(0, tops[idx] - spot);
+                var tops = stripTops();
+                var to = Math.max(0, tops[idx] - spotY());
                 if (Math.abs(to - curY) < 2) return;
                 page.classList.remove("is-touch-drag");                 // css/tv.css .home: the page's own 380 ms glide
                 page.style.transform = "translate3d(0, " + (-to).toFixed(1) + "px, 0)";
@@ -198,33 +195,24 @@
                 }, function () {});
             }
         }
-        /* While a finger moves the page or a row (js/touch.js TV.touchMoving), the plot waits: it is drawn once
-           everything has come to rest, and fades in (css/tv2.css sec 20) */
-        var infoWait = null, infoSig = "";
-        /* the header is drawn again when its title's item changes, or the same item was corrected in place (compared
-           with what was drawn, not the object: 1.5.0.18 audit M1) */
-        function showInfo(it, fromSettle) {
-            if (!info || !it || (it === infoOf && infoSig === gridSig(it))) { infoWait = null; return; }
-            if (TV.touchMoving && isMobile()) { infoWait = it; return; }
-            infoWait = null;
+        /* Crossfade the synopsis cleanly whenever the selected title changes (never blanking while swiping). */
+        var infoSig = "";
+        function showInfo(it) {
+            if (!info || !it || (it === infoOf && infoSig === gridSig(it))) return;
             infoOf = it; infoSig = gridSig(it);
-            fillInfo(info, it, function () { return infoOf === it; }, !!fromSettle);
+            fillInfo(info, it, function () { return infoOf === it; });
         }
         /* See All's header: the same rule. g.infoSig is what it shows. */
-        function gridInfo(g, it, force, fromSettle) {
+        function gridInfo(g, it, force) {
             if (!it || (!force && g.infoOf === it && g.infoSig === gridSig(it))) return;
             g.infoOf = it; g.infoSig = gridSig(it);
-            fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; }, !!fromSettle);
+            fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; });
         }
         TV.onSettle = TV.onSettle || [];
         TV.onSettle.push(function () {
             for (var si = 0; si < strips.length; si++) { if (strips[si] && strips[si].clearWave) strips[si].clearWave(); }
-            if (infoWait && visible) showInfo(infoWait, true);
             var g = grid;
-            if (g) {
-                clearGridWave(g);
-                if (g.infoWait) { var w = g.infoWait; g.infoWait = null; gridInfo(g, w, false, true); }
-            }
+            if (g) clearGridWave(g);
         });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
         function stopPlotScroll(box) {
@@ -232,9 +220,10 @@
             if (box._pTimer) { clearTimeout(box._pTimer); box._pTimer = null; }
             if (box._pRaf) { global.cancelAnimationFrame(box._pRaf); box._pRaf = null; }
         }
-        function startPlotScroll(box, still) {
+        function startPlotScroll(box, still, slot) {
             stopPlotScroll(box);
-            var outer = box.querySelector(".wfocus__plot"), inner = box.querySelector(".wfocus__plotin");
+            var scope = slot || box;
+            var outer = scope.querySelector(".wfocus__plot"), inner = scope.querySelector(".wfocus__plotin");
             if (!outer || !inner) return;
             inner.style.transform = "translate3d(0, 0, 0)";
             function cycle() {
@@ -279,56 +268,57 @@
             if (q) html += " <span style='display:inline-block;margin-left:14px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>";
             return html;
         }
-        function fillInfo(box, it, still, fromSettle) {
+        function makeInfoSlot() {
+            var s = el("div", "wfocus__slot");
+            s.innerHTML = "<div class='wfocus__title' style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'></div>" +
+                "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'></div>" +
+                "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'></div></div>";
+            s._tEl = s.querySelector(".wfocus__title");
+            s._mEl = s.querySelector(".wfocus__meta");
+            s._pEl = s.querySelector(".wfocus__plotin");
+            return s;
+        }
+        function fillInfo(box, it, still) {
             stopPlotScroll(box);
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
-            if (box._fTimer) { clearTimeout(box._fTimer); box._fTimer = null; }
             var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
             var initPlot = (cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "";
-            // Reuse the header nodes in place so CSS opacity transitions (fade-out old -> fade-in new)
-            // actually run instead of flashing new DOM elements in at full opacity.
-            var hadContent = !!(box._tEl && box.contains(box._tEl) && box._tEl.textContent);
-            if (!box._tEl || !box.contains(box._tEl)) {
-                box.innerHTML = "<div class='wfocus__title' style='font-size:46px;font-weight:700;letter-spacing:-0.5px;line-height:1.1;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'></div>" +
-                    "<div class='wfocus__meta detail__meta' style='font-size:23px;font-weight:600;color:rgba(255,255,255,0.78);margin-bottom:12px;display:flex;align-items:center;flex-wrap:wrap;gap:0'></div>" +
-                    "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'></div></div>";
-                box._tEl = box.querySelector(".wfocus__title");
-                box._mEl = box.querySelector(".wfocus__meta");
-                box._pEl = box.querySelector(".wfocus__plotin");
+            // Two stacked slots inside a relative stage: when the title changes, the old slot fades out (1 -> 0)
+            // at the exact same time the new slot fades in (0 -> 1) with zero blank flash.
+            var fresh = !box._stage || !box.contains(box._stage);
+            if (fresh) {
+                box.innerHTML = "";
+                box._stage = el("div", "wfocus__stage");
+                box._slots = [makeInfoSlot(), makeInfoSlot()];
+                box._cur = 0;
+                box._slots[0].classList.add("is-cur");
+                box._stage.appendChild(box._slots[0]);
+                box._stage.appendChild(box._slots[1]);
+                box.appendChild(box._stage);
             }
-            function applyText() {
-                box._tEl.textContent = it.title || it.name || "";
-                box._mEl.innerHTML = metaHtml(it, cached);
-                box._pEl.textContent = initPlot;
-                startPlotScroll(box, still);
+            var prev = box._slots[box._cur];
+            var hadContent = !fresh && !!prev._tEl.textContent;
+            var nextIdx = hadContent ? (1 - box._cur) : box._cur;
+            var slot = box._slots[nextIdx];
+            slot._tEl.textContent = it.title || it.name || "";
+            slot._mEl.innerHTML = metaHtml(it, cached);
+            slot._pEl.textContent = initPlot;
+            if (nextIdx !== box._cur) {
+                prev.classList.remove("is-cur");
+                slot.classList.add("is-cur");
+                box._cur = nextIdx;
             }
-            var b = document.body;
-            var canFade = !!(b && !b.classList.contains("is-light") && !b.classList.contains("reduce-motion"));
-            if (canFade && hadContent && !fromSettle) {
-                // Fade out old synopsis, swap text at opacity 0, then fade in the new synopsis
-                var seq = (box._fadeSeq = (box._fadeSeq || 0) + 1);
-                box.classList.add("is-fading");
-                box._fTimer = setTimeout(function () {
-                    box._fTimer = null;
-                    if (box._fadeSeq !== seq || !still()) return;
-                    applyText();
-                    box.classList.remove("is-fading");
-                }, 90);
-            } else {
-                box._fadeSeq = (box._fadeSeq || 0) + 1;
-                box.classList.remove("is-fading");
-                applyText();
-            }
+            startPlotScroll(box, still, slot);
             var lastM = cached;
             function paintMeta() {
                 if (!still()) return;
-                if (box._mEl) box._mEl.innerHTML = metaHtml(it, lastM);
+                if (slot._mEl) slot._mEl.innerHTML = metaHtml(it, lastM);
             }
             function setPlot(txt) {
                 if (!still() || !txt) return;
-                if (box._pEl && txt.length > (box._pEl.textContent || "").length) {
-                    box._pEl.textContent = txt;
-                    startPlotScroll(box, still);
+                if (slot._pEl && txt.length > (slot._pEl.textContent || "").length) {
+                    slot._pEl.textContent = txt;
+                    startPlotScroll(box, still, slot);
                 }
             }
             box._mTimer = setTimeout(function () {
@@ -1170,7 +1160,6 @@
             g.i = i;
             g.cards[i].classList.add("is-focused");
             var it = g.items[i];
-            if (TV.touchMoving) { g.infoWait = it; return; }      // drawn once the grid has come to rest
             if (it) gridInfo(g, it);
         }
         function addCards(g, limit) {

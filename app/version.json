@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.27",
+ "version": "1.5.0.28",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fade-out/fade-in synopsis transitions and keep portrait Row 2 in place when swiped",
+ "notes": "True 2-layer synopsis crossfade (no blanking while swiping) and fix portrait Row 2 snapping to Row 1",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

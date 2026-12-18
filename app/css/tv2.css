@@ -1368,13 +1368,13 @@ body.is-mobile .lv__desc { font-size: 25px !important; }
 body.is-mobile .mlive__prog { font-size: 21px !important; }
 body.is-mobile .mlive__stitle { font-size: 29px !important; }
 
-/* ---------- 20. Phones & TV: smooth synopsis fade-out / fade-in & smooth scrolling ----------
-   On capable devices, switching titles fades the old synopsis out (opacity 0) and fades the new one in cleanly.
-   While a finger moves the page (body.is-touch-moving, js/touch.js), the old synopsis fades out completely and
-   the new one fades in once the swipe settles; cards keep a crisp GPU transform-only wave transition while moving. */
-body:not(.is-light):not(.reduce-motion) .wfocus > *, body:not(.is-light):not(.reduce-motion) .wgrid__info > * { transition: opacity 200ms ease-out; }
-body:not(.is-light):not(.reduce-motion) .wfocus.is-fading > *, body:not(.is-light):not(.reduce-motion) .wgrid__info.is-fading > * { opacity: 0; transition: opacity 90ms ease-out; }
-body.is-mobile.is-touch-moving .wfocus > *, body.is-mobile.is-touch-moving .wgrid__info > * { opacity: 0; transition: opacity 140ms ease-out; }
+/* ---------- 20. Phones & TV: true 2-layer synopsis crossfade & smooth scrolling ----------
+   Two stacked synopsis slots (.wfocus__slot) let the old title fade out (1 -> 0) at the exact same time the new
+   title fades in (0 -> 1) — never blanking the header during a swipe. Light Mode / reduced-motion swap instantly. */
+.wfocus__stage { position: relative; width: 100%; height: 100%; }
+.wfocus__slot { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
+.wfocus__slot.is-cur { opacity: 1; }
+body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 220ms ease-out; }
 body.is-mobile.is-touch-moving .card::before { display: none !important; }
 body.is-mobile.is-touch-moving:not(.is-light):not(.reduce-motion) .card { transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 body.is-mobile.is-touch-moving.is-light .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
