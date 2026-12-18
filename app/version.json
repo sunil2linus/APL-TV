@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.32",
+ "version": "1.5.0.33",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Add top and left glow/scale cushion on IPTV Movies & Series split-pane grids so Row 1 and Column 1 tiles never clip",
+ "notes": "rAF gesture batching to eliminate mobile scroll micro-stutters, Apple-style slower quartic glide and silky transitions, GPU-promoted mobile glow, and hide top bar on in-rows",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

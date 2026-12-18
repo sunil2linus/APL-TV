@@ -214,6 +214,8 @@
         var sh = el.scrollHeight || el.offsetHeight || 0;
         var vMax = Math.max(0, sh - vh + 140);
         if (el._vodMaxY) vMax = Math.max(vMax, el._vodMaxY());     // Home on a phone: the last row can come up under the plot
+        var togglesScrolled = !!(document.body && document.body.classList.contains("is-mobile") && matches(el, ".home, .vod__gridin, .search__in"));
+        var lastScrolled = null;
         return {
             el: el,
             snap: el._vodSnapY && el._vodSnapOn && el._vodSnapOn() ? el._vodSnapY : null,
@@ -224,8 +226,9 @@
                 el.style.transform = "translate3d(0, " + (-y).toFixed(1) + "px, 0)";
                 if (typeof el._touchScrollY === "number") el._touchScrollY = y;
                 if (el._vodOnTouchScrollY) el._vodOnTouchScrollY(y);
-                if (document.body && document.body.classList.contains("is-mobile") && matches(el, ".home, .vod__gridin, .search__in")) {
-                    document.body.classList.toggle("is-scrolled", y > 40);
+                if (togglesScrolled) {
+                    var scOn = y > 40;
+                    if (scOn !== lastScrolled) { lastScrolled = scOn; document.body.classList.toggle("is-scrolled", scOn); }
                 }
                 return y;
             }
@@ -272,6 +275,7 @@
     var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
     var touchAxis = "", touchTracking = false, touchDragged = false, lastDragAt = 0;
     var activeScroller = null, scrollerPos = 0, scrollerStart = 0, velocity = 0, inertiaRaf = 0;
+    var dragRaf = 0, dragPending = false, dragTargetPos = 0;
     var longPressTimer = null, longPressFired = false, longPressTarget = null;
     var vlcGesture = "", vlcVal = 0.7, vlcBright = 0.7, vlcVol = 0.6, vlcHud = null, vlcDim = null, vlcTimer = null;
 
@@ -406,7 +410,40 @@
         return false;
     }
 
+    function cancelDragRaf() {
+        if (dragRaf) {
+            if (global.cancelAnimationFrame) global.cancelAnimationFrame(dragRaf);
+            dragRaf = 0;
+        }
+        dragPending = false;
+    }
+    function flushDragNow() {
+        if (dragRaf) {
+            if (global.cancelAnimationFrame) global.cancelAnimationFrame(dragRaf);
+            dragRaf = 0;
+        }
+        if (dragPending && activeScroller) {
+            dragPending = false;
+            scrollerPos = activeScroller.set(dragTargetPos);
+        } else {
+            dragPending = false;
+        }
+    }
+    function scheduleDrag(pos) {
+        dragTargetPos = pos;
+        dragPending = true;
+        if (!global.requestAnimationFrame) { flushDragNow(); return; }
+        if (!dragRaf) {
+            dragRaf = global.requestAnimationFrame(function () {
+                dragRaf = 0;
+                if (!dragPending || !activeScroller) { dragPending = false; return; }
+                dragPending = false;
+                scrollerPos = activeScroller.set(dragTargetPos);
+            });
+        }
+    }
     function stopInertia() {
+        cancelDragRaf();
         if (inertiaRaf) {
             if (global.cancelAnimationFrame) global.cancelAnimationFrame(inertiaRaf);
             inertiaRaf = 0;
@@ -460,14 +497,14 @@
         }
         if (Math.abs(dist) < 0.5) { scroller.set(target); finish(); return; }
         var v = Math.abs(vel), fast = v > 0.6;
-        // an ease-out of cubic shape starts at 3 * dist / duration: the finger's speed when it let go
-        var dur = v > 0.05 ? 3 * Math.abs(dist) / v : 420;
-        dur = Math.max(fast ? 360 : 300, Math.min(fast ? 950 : 480, dur));
+        // Apple-style quartic ease-out starts at 4 * dist / duration: matches finger release speed then coasts gently
+        var dur = v > 0.05 ? 4 * Math.abs(dist) / v : 520;
+        dur = Math.max(fast ? 520 : 420, Math.min(fast ? 1150 : 640, dur));
         var t0 = 0;
         if (scroller.el) scroller.el.classList.add("is-touch-drag");
         function frame(ts) {
             if (!t0) t0 = ts;
-            var k = Math.min(1, (ts - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+            var k = Math.min(1, (ts - t0) / dur), e = 1 - Math.pow(1 - k, 4);
             scroller.set(pos + dist * e);
             if (k < 1) { inertiaRaf = global.requestAnimationFrame(frame); return; }
             finish();
@@ -496,7 +533,7 @@
                 return;
             }
             cur = next;
-            v *= Math.pow(0.94, dt / 16);
+            v *= Math.pow(0.955, dt / 16);
             inertiaRaf = global.requestAnimationFrame(frame);
         }
         inertiaRaf = global.requestAnimationFrame(frame);
@@ -630,7 +667,8 @@
             }
             touchDragged = true;
             lastDragAt = Date.now();
-            scrollerPos = scrollerStart = activeScroller.get();
+            scrollerPos = scrollerStart = dragTargetPos = activeScroller.get();
+            dragPending = false;
             if (activeScroller.el) activeScroller.el.classList.add("is-touch-drag");
             setMoving(true);
         }
@@ -646,7 +684,8 @@
         if (!activeScroller) return;
         var now = Date.now(), dt = Math.max(4, now - touchLastT);
         var delta = touchAxis === "x" ? (touchLastX - x) : (touchLastY - y);
-        scrollerPos = activeScroller.set(scrollerPos + delta);
+        var nextPos = (dragPending ? dragTargetPos : scrollerPos) + delta;
+        scheduleDrag(nextPos);
         velocity = velocity * 0.4 + (delta / dt) * 0.6;
         touchLastX = x;
         touchLastY = y;
@@ -658,9 +697,10 @@
         cancelLongPress();
         vlcGesture = "";
         touchAxis = "";
-        if (!touchTracking) return;
+        if (!touchTracking) { cancelDragRaf(); return; }
         touchTracking = false;
         if (seekTrack) {
+            cancelDragRaf();
             var r = seekRatio;
             seekTrack = null;
             seekRatio = -1;
@@ -669,12 +709,14 @@
             return;
         }
         if (touchDragged && activeScroller) {
+            if (!cancelled) flushDragNow(); else cancelDragRaf();
             lastDragAt = Date.now();
             // a finger that stopped before letting go has no speed left
             var sc = activeScroller, pos = scrollerPos, vel = cancelled || Date.now() - touchLastT > 90 ? 0 : velocity;
             activeScroller = null;
             startInertia(sc, pos, vel, scrollerStart);
         } else {
+            cancelDragRaf();
             if (activeScroller && activeScroller.el) activeScroller.el.classList.remove("is-touch-drag");
             activeScroller = null;
             if (!inertiaRaf) setMoving(false);
@@ -682,6 +724,7 @@
     }
     document.addEventListener("touchend", function () { endTouch(false); }, false);
     document.addEventListener("touchcancel", function () { endTouch(true); }, false);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) { endTouch(true); stopInertia(); setMoving(false); } }, false);
     document.addEventListener("contextmenu", function (e) {
         // a long press in a text field opens Paste / Select all: only the page's own long press is held back
         var tg = e.target;

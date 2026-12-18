@@ -283,7 +283,7 @@
         this.build();
     }
     Strip.prototype.build = function () {
-        this.strip.innerHTML = ""; this.cards = []; this._cw = 0;
+        this.strip.innerHTML = ""; this.cards = []; this._cw = 0; this._lazySlot = -1;
         this.grow(9);
         this.lazy();
     };
@@ -442,7 +442,8 @@
         this.scroll = vis;
         this.dragPos = x;
         this.strip.style.transform = "translate3d(" + (-vis).toFixed(1) + "px, 0, 0)";
-        this.lazy();
+        var slot = Math.floor(vis / w);
+        if (slot !== this._lazySlot) { this._lazySlot = slot; this.lazy(); }
         var lead = TV.clamp(Math.round(x / w), 0, this.cards.length - 1);
         if (lead !== this.index) {
             if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
@@ -497,7 +498,7 @@
         cards.forEach(function (c) { if (c === at) at = at.nextSibling; else self.strip.insertBefore(c, at); });
         while (at) { var nx = at.nextSibling; this.strip.removeChild(at); at = nx; }
         for (var gone in old) if (old[gone]._loaded) TV.card.release(old[gone]);   // cards that left: their pictures go
-        this.items = items; this.cards = cards;
+        this.items = items; this.cards = cards; this._lazySlot = -1;
         var ni = -1;
         if (curId) for (var j = 0; j < items.length; j++) if (idOf(items[j]) === curId) { ni = j; break; }
         if (ni < 0) ni = Math.min(this.index, items.length - 1);
