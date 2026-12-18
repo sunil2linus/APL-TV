@@ -655,6 +655,14 @@ public class MainActivity extends Activity {
                 if (mpvPlayer != null) mpvPlayer.setTargetGamut(value);
                 return;
             }
+            if ("AURA_MPV_VO".equals(key)) {
+                if (mpvPlayer != null) mpvPlayer.setVoBackend(value);
+                return;
+            }
+            if ("AURA_DV_P7".equals(key)) {
+                if (player != null) player.setDvP7Mode(value);
+                return;
+            }
             if (pendingUrl != null) pendingProps.add(new String[]{key, value});
             if (player != null) player.property(key, value);
             if (mpvPlayer != null) mpvPlayer.property(key, value);

@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.39",
+ "version": "1.5.0.40",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fix libmpv stall/fallback on Android OpenGL ES (disable hdr-compute-peak, target-peak=100, restore zero-copy mediacodec first) and show fallback reason toast",
+ "notes": "1.5.0.40: Fix libmpv surface-size startup race, stationary-zero retry loop, playedFrames accounting, hwdec Unknown vs SW reporting, add sanitized native MPV/Exo timing logs, selectable gpu vs gpu-next VO, and reversible ExoPlayer Dolby Vision Profile 7 -> HDR10 fallback.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

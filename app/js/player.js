@@ -123,7 +123,7 @@
        A live stream that stops moving for 10 s (a movie for 20 s), or that breaks, is opened again by itself,
        up to 5 times in a row (0.8, 2, 4, 6, 8 s apart), a movie at the place it had reached. After a minute
        of good playback the count starts again. Nothing is reopened while the picture moves. */
-    var tickAt = 0, started = false, attempts = 0, goodSince = 0, stallTimer = null, retryTimer = null, bufAt = 0, userPaused = false;
+    var tickAt = 0, started = false, advTicks = 0, attempts = 0, goodSince = 0, stallTimer = null, retryTimer = null, bufAt = 0, userPaused = false;
     var DELAYS = [800, 2000, 4000, 6000, 8000];
     /* The provider refused the connection (#27: an account for one screen, the stream just closed still counted by the
        provider for a while, at the next episode or after a stutter): longer waits, about a minute in all */
@@ -142,11 +142,24 @@
        error could keep the TV's decoder, and every app failed to play until the TV was restarted (#27). */
     function fail(why) {
         if (cur && cur.failed) return;                         // one message for one stream given up
+        if (cur && cur.opts && cur.opts._usedMpv && /timeout/i.test(String(why || "")) && TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.stats === "function") {
+            try {
+                var st = JSON.parse(global.APLAndroid.stats() || "{}");
+                if (st && st.mpvErr) why = String(why) + ": " + st.mpvErr;
+            } catch (e) {}
+        }
         if (cur) cur.failed = true;
         clearTimeout(watchdog); clearTimeout(retryTimer);
         closeAv();
         emit("onError", why);
     }
+    function vodTrace(tag, msg) {
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.vodLog) {
+            try { global.APLAndroid.vodLog(tag, String(msg || "").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>")); } catch (e) {}
+        }
+    }
+    var openAt = 0;
+
     function reconnect(why) {
         if (!cur) return;
         var c = cur;
@@ -156,6 +169,13 @@
         // another address is waiting for this video: only fail fast before playback actually starts;
         // once playing, reconnect the current stream instead of jumping to a different link
         if (c.opts && c.opts.quickFail && !started) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
+        // libmpv failed or stalled before proven playback (< 3 advancing ticks): switch to ExoPlayer once instead of 5x cold-start retries
+        if (c.opts && c.opts._usedMpv && !c.opts.forceExo && (!started || advTicks < 3)) {
+            TV.log("libmpv failed before stable playback (" + why + "): switching to ExoPlayer");
+            vodTrace("PLAYER", "t+" + (openAt ? Date.now() - openAt : 0) + "ms mpv_early_fail why=" + why);
+            fail(why);
+            return;
+        }
         var held = refusedConn(why) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
         if (attempts >= list.length) { TV.log("giving up after " + attempts + " reconnections (" + why + ")"); fail(held ? "held " + why : why); return; }
         if (held && !c.heldSaid) {
@@ -301,16 +321,22 @@
         closeAv();
         shelved = null;
         cur = { url: url, opts: opts, token: my };
-        if (!again) lastTime = 0;
+        if (!again) { lastTime = 0; advTicks = 0; }
+        openAt = Date.now();
+        var wantMpv = !!(TV.ANDROID && !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "mpv");
+        opts._usedMpv = wantMpv;
         buffering = true; started = false; tickAt = Date.now(); goodSince = 0; bufAt = 0; userPaused = false;
         setVideoState();
         emit("onBuffering", true);
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
+        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (wantMpv ? "libmpv" : "exo") + " live=" + (opts.live ? 1 : 0));
         watchStall();
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started && !userPaused) {
                 TV.log("start timeout");
+                vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms start_timeout engine=" + (wantMpv ? "libmpv" : "exo"));
                 if (!opts.live) probeLink(url, opts);
+                if (wantMpv && !opts.forceExo) { fail("start timeout"); return; }
                 if (again || opts.live) reconnect("start timeout"); else emit("onError", "timeout");
             }
         }, opts.live ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
@@ -334,11 +360,11 @@
         try {
             av.open(url);
             if (TV.ANDROID) {
-                var wantMpv = !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "mpv";
-                opts._usedMpv = wantMpv;
                 try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_MPV_GAMUT", TV.pref("mpvGamut") || "bt709"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_MPV_VO", TV.pref("mpvVo") || "gpu"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
             }
             // A server that only lets some players in (core.js remembered which): the same name for its streams
@@ -350,10 +376,14 @@
                 onbufferingcomplete: function () { if (cur && cur.token === my) { buffering = false; emit("onBuffering", false); } },
                 oncurrentplaytime: function (ms) {
                     if (!cur || cur.token !== my) return;
+                    ms = +ms || 0;
+                    // Stationary 0 ms ticks must not fake startup or clear the startup watchdog
+                    if (!started && ms <= 0 && lastTime <= 0) return;
                     if (TV.DEV && Math.floor(ms / 5000) !== Math.floor(lastTime / 5000)) TV.log("playing " + (ms / 1000).toFixed(1) + " s, " + av.getState());
                     if (!started) {
                         started = true; goodSince = Date.now();
                         clearTimeout(watchdog);
+                        vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms first_time ms=" + ms + " engine=" + (wantMpv ? "libmpv" : "exo"));
                         // fork: if ExoPlayer/AVPlay ignored the pre-play seekTo (e.g. track switch or MKV/HLS start at 0), seek once playback begins
                         if (startMs > 5000 && !startSeekRetried && ms < startMs - 5000) {
                             startSeekRetried = true;
@@ -376,6 +406,7 @@
                         if (opts._paused) { opts._paused = false; userPaused = true; try { av.pause(); } catch (e) {} }
                     }
                     if (ms !== lastTime) tickAt = Date.now();
+                    if (ms > 0 && ms > lastTime) advTicks++;
                     lastTime = ms; emit("onTime", ms);
                 },
                 onstreamcompleted: function () { if (cur && cur.token === my) { if (opts.live) reconnect("stream ended"); else emit("onEnded"); } },

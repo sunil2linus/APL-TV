@@ -64,7 +64,9 @@ final class Player {
     private volatile String afrMode = "off";
     private boolean afrApplied = false;
     private volatile long initialStartMs = 0L;
+    private volatile long openMonoMs = 0L;
     private volatile boolean forcePcmDecode = false;
+    private volatile boolean dvP7Fallback = false;
     private volatile String activeVideoDecoder = "";
     private static final String UA = "APL TV (Android)";
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
@@ -237,8 +239,91 @@ final class Player {
         @Override public void flush() { if (active) inner.flush(); }
         @Override public void reset() { active = false; inner.reset(); }
     }
+    private static boolean isDvProfile7(Format f) {
+        if (f == null || !MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType)) return false;
+        if (f.codecs == null || !f.codecs.matches("(?i)^dv[ha][e1v]\\.0?7(\\b|\\.).*")) return false;
+        return f.colorInfo == null || f.colorInfo.colorTransfer != C.COLOR_TRANSFER_SDR;
+    }
+
+    private Format effectiveVideoFormat(Format f) {
+        if (dvP7Fallback && isDvProfile7(f)) {
+            return f.buildUpon()
+                .setSampleMimeType(MimeTypes.VIDEO_H265)
+                .setCodecs(null)
+                .build();
+        }
+        return f;
+    }
+
+    private long elapsedMs() {
+        long t0 = openMonoMs;
+        return t0 > 0L ? (android.os.SystemClock.elapsedRealtime() - t0) : 0L;
+    }
+
+    private final class DvFallbackVideoRenderer extends androidx.media3.exoplayer.video.MediaCodecVideoRenderer {
+        DvFallbackVideoRenderer(
+            android.content.Context context,
+            androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory codecAdapterFactory,
+            androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
+            long allowedJoiningTimeMs,
+            boolean enableDecoderFallback,
+            Handler eventHandler,
+            androidx.media3.exoplayer.video.VideoRendererEventListener eventListener,
+            int maxDroppedFramesToNotify) {
+            super(context, codecAdapterFactory, mediaCodecSelector, allowedJoiningTimeMs,
+                  enableDecoderFallback, eventHandler, eventListener, maxDroppedFramesToNotify);
+        }
+        @Override protected int supportsFormat(
+            androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
+            Format format) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
+            return super.supportsFormat(mediaCodecSelector, effectiveVideoFormat(format));
+        }
+        @Override protected List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> getDecoderInfos(
+            androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
+            Format format,
+            boolean requiresSecureDecoder) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
+            return super.getDecoderInfos(mediaCodecSelector, effectiveVideoFormat(format), requiresSecureDecoder);
+        }
+        @Override protected androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration getMediaCodecConfiguration(
+            androidx.media3.exoplayer.mediacodec.MediaCodecInfo codecInfo,
+            Format format,
+            android.media.MediaCrypto crypto,
+            float codecOperatingRate) {
+            return super.getMediaCodecConfiguration(codecInfo, effectiveVideoFormat(format), crypto, codecOperatingRate);
+        }
+        @Override protected androidx.media3.exoplayer.DecoderReuseEvaluation canReuseCodec(
+            androidx.media3.exoplayer.mediacodec.MediaCodecInfo codecInfo,
+            Format oldFormat,
+            Format newFormat) {
+            return super.canReuseCodec(codecInfo, effectiveVideoFormat(oldFormat), effectiveVideoFormat(newFormat));
+        }
+    }
+
     private final class SyncedRenderers extends DefaultRenderersFactory {
         SyncedRenderers(android.content.Context c) { super(c); }
+        @Override protected void buildVideoRenderers(
+            android.content.Context context,
+            int extensionRendererMode,
+            androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
+            boolean enableDecoderFallback,
+            Handler eventHandler,
+            androidx.media3.exoplayer.video.VideoRendererEventListener eventListener,
+            long allowedVideoJoiningTimeMs,
+            ArrayList<androidx.media3.exoplayer.Renderer> out) {
+            int startIndex = out.size();
+            super.buildVideoRenderers(
+                context, extensionRendererMode, mediaCodecSelector, enableDecoderFallback,
+                eventHandler, eventListener, allowedVideoJoiningTimeMs, out);
+            for (int i = startIndex; i < out.size(); i++) {
+                if (out.get(i).getClass() == androidx.media3.exoplayer.video.MediaCodecVideoRenderer.class) {
+                    out.set(i, new DvFallbackVideoRenderer(
+                        context, getCodecAdapterFactory(), mediaCodecSelector,
+                        allowedVideoJoiningTimeMs, enableDecoderFallback,
+                        eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY));
+                    break;
+                }
+            }
+        }
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
@@ -366,6 +451,7 @@ final class Player {
         exo.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
             @Override public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
                 activeVideoDecoder = decoderName != null ? decoderName : "";
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms vdec=" + activeVideoDecoder + " dvP7Fallback=" + dvP7Fallback);
             }
             @Override public void onVideoDisabled(EventTime eventTime, DecoderCounters decoderCounters) {
                 activeVideoDecoder = "";
@@ -379,7 +465,12 @@ final class Player {
                     durationMs = exo.isCurrentMediaItemLive() || exo.getDuration() == C.TIME_UNSET ? 0 : exo.getDuration();
                     readTracks();
                     applySurfaceAfr();
-                    if (!prepared) { prepared = true; exo.setPlayWhenReady(wantPlay); event("prepared", null); }
+                    if (!prepared) {
+                        prepared = true;
+                        VodTrace.log("EXO", "t+" + elapsedMs() + "ms ready vdec=" + activeVideoDecoder);
+                        exo.setPlayWhenReady(wantPlay);
+                        event("prepared", null);
+                    }
                     event("buffering", "false");
                 } else if (s == androidx.media3.common.Player.STATE_ENDED) event("ended", null);
             }
@@ -489,6 +580,10 @@ final class Player {
         });
     }
 
+    void setDvP7Mode(String mode) {
+        dvP7Fallback = "hdr10".equalsIgnoreCase(mode);
+    }
+
     private void applyExoAfrStrategy() {
         if (exo == null) return;
         try {
@@ -537,6 +632,8 @@ final class Player {
     }
 
     void open(String u) {
+        openMonoMs = android.os.SystemClock.elapsedRealtime();
+        VodTrace.log("EXO", "t+0ms open dvP7Fallback=" + dvP7Fallback);
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
             if (exo != null && prof.isHeadphones != lastIsHeadphones) {
@@ -745,7 +842,13 @@ final class Player {
                 o.put("vcodec", v.codecs != null ? v.codecs : (v.sampleMimeType != null ? v.sampleMimeType : ""));
                 if (v.bitrate > 0) o.put("vbitrate", v.bitrate);
                 boolean isDv = MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType) || (v.codecs != null && v.codecs.matches("(?i)^dv(h|a)[e1v].*"));
-                if (isDv) {
+                boolean usedP7Fallback = isDv && dvP7Fallback && isDvProfile7(v)
+                    && activeVideoDecoder != null && !activeVideoDecoder.isEmpty()
+                    && !activeVideoDecoder.toLowerCase(java.util.Locale.US).contains("dovi");
+                if (usedP7Fallback) {
+                    o.put("vcodec", MimeTypes.VIDEO_H265);
+                    o.put("hdr", "HDR10 (DV P7 fallback)");
+                } else if (isDv) {
                     String dvProf = "";
                     if (v.codecs != null) {
                         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:dv[ha][e1v]|dav1)\\.0?(\\d{1,2})").matcher(v.codecs);

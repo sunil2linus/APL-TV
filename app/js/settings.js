@@ -262,25 +262,61 @@
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
         if (TV.ANDROID) rows.push({
             label: "VOD Player Engine",
-            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (SDR Tone-Mapping / ASS)" : "Media3 ExoPlayer (Recommended)",
+            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (Experimental SDR / ASS)" : "Media3 ExoPlayer (Recommended)",
             acc: "chevron",
-            desc: "Media3 ExoPlayer (default) gives native hardware Dolby Vision / HDR10 and TrueHD / DTS-HD passthrough. Switch to libmpv to tone-map HDR/DV remuxes into punchy SDR (Rec.709 or BT.2020) or for styled ASS/SSA anime subtitles.",
+            desc: "Media3 ExoPlayer (default) gives native hardware Dolby Vision / HDR10 and TrueHD / DTS-HD passthrough. libmpv is experimental for HDR/DV-to-SDR tone-mapping and styled ASS/SSA anime subtitles.",
             run: function () {
                 choose("VOD Player Engine", "vodPlayer", [
                     ["media3", "Media3 ExoPlayer (Recommended)"],
-                    ["mpv", "libmpv (SDR Tone-Mapping / ASS)"]
+                    ["mpv", "libmpv (Experimental SDR / ASS)"]
                 ]);
             }
         });
         if (TV.ANDROID) rows.push({
-            label: "HDR to SDR Gamut (libmpv)",
-            value: TV.pref("mpvGamut") === "bt2020" ? "BT.2020 (Laser / Wide-Gamut)" : "Rec.709 (Standard TVs)",
+            label: "Dolby Vision Profile 7 (ExoPlayer)",
+            value: TV.pref("dvP7Mode") === "hdr10" ? "Fallback to HDR10 (Experimental)" : "Native Dolby Vision (Default)",
             acc: "chevron",
-            desc: "Color gamut used when libmpv tone-maps HDR/DV to SDR. Use Rec.709 for standard TVs. Use BT.2020 for wide-gamut RGB laser projectors (e.g. Hisense L9G) with projector Color Space set to BT.2020 or Native.",
+            desc: "Applies only to UHD Blu-ray Dolby Vision Profile 7 streams with an HDR10 base layer (never Profile 5 or Profile 8). Try Fallback to HDR10 on NVIDIA Shield if Profile 7 remuxes look washed out.",
+            run: function () {
+                choose("Dolby Vision Profile 7 (ExoPlayer)", "dvP7Mode", [
+                    ["native", "Native Dolby Vision (Default)"],
+                    ["hdr10", "Fallback to HDR10 (Experimental)"]
+                ], function () {
+                    try {
+                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
+                            global.webapis.avplay.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native");
+                        }
+                    } catch (e) {}
+                });
+            }
+        });
+        if (TV.ANDROID) rows.push({
+            label: "libmpv Video Output",
+            value: TV.pref("mpvVo") === "gpu-next" ? "gpu-next (libplacebo · Experimental)" : "gpu (OpenGL ES · Baseline)",
+            acc: "chevron",
+            desc: "Renderer backend for experimental libmpv playback. Compare gpu vs gpu-next separately on Android TV to test hardware decoding and HDR-to-SDR tone mapping.",
+            run: function () {
+                choose("libmpv Video Output", "mpvVo", [
+                    ["gpu", "gpu (OpenGL ES · Baseline)"],
+                    ["gpu-next", "gpu-next (libplacebo · Experimental)"]
+                ], function () {
+                    try {
+                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
+                            global.webapis.avplay.setStreamingProperty("AURA_MPV_VO", TV.pref("mpvVo") || "gpu");
+                        }
+                    } catch (e) {}
+                });
+            }
+        });
+        if (TV.ANDROID) rows.push({
+            label: "HDR to SDR Gamut (libmpv)",
+            value: TV.pref("mpvGamut") === "bt2020" ? "BT.2020 (Experimental Wide-Gamut)" : "Rec.709 (Standard TVs)",
+            acc: "chevron",
+            desc: "Color gamut used when libmpv tone-maps HDR/DV to SDR. Use Rec.709 for standard TVs. BT.2020 is experimental for RGB laser projectors (e.g. Hisense L9G) with Color Space set to BT.2020 or Native.",
             run: function () {
                 choose("HDR to SDR Gamut (libmpv)", "mpvGamut", [
                     ["bt709", "Rec.709 (Standard TVs)"],
-                    ["bt2020", "BT.2020 (Laser / Wide-Gamut)"]
+                    ["bt2020", "BT.2020 (Experimental Wide-Gamut)"]
                 ], function () {
                     try {
                         if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {

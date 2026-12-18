@@ -1064,6 +1064,7 @@
         var vf = vc && hdr && hdr.toLowerCase().indexOf(vc.toLowerCase()) === 0 ? hdr : [vc, hdr].filter(Boolean).join(" · ");
         row(T("Video Format"), vf);
         row("Decoder", s.vdec || "");
+        row("Decoder Note", s.vdecNote || "");
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
         row(T("Sound"), [codecName(s.acodec), chName(s.channels), +s.rate ? (s.rate >= 1000 ? Math.round(s.rate / 100) / 10 : s.rate) + " kHz" : "", +s.abitrate > 0 ? mbps(s.abitrate) : ""].filter(Boolean).join(" · "));
         row(T("Connection Speed"), +s.bandwidth > 0 ? mbps(s.bandwidth) : "");
@@ -1520,7 +1521,7 @@
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
-        var usingAlt = null, playedFrames = 0, placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
+        var usingAlt = null, playedFrames = 0, lastPosMs = -1, vodStartAt = Date.now(), placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
         o._activeUrl = o.url;
         function offerStepDown() {
             if (vod !== o || !stateBox.classList.contains("is-on") || playedFrames < 3) return;
@@ -1542,6 +1543,7 @@
                 popts.start = resumePos;
                 popts.forceExo = false;
                 playedFrames = 0;
+                lastPosMs = -1;
                 bufStalls = [];
                 stateBox.classList.add("is-on");
                 errBox.classList.remove("is-on");
@@ -1554,7 +1556,10 @@
             quickFail: !!(o.alts && o.alts.length),
             live: false, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
-            onReconnect: function () { stateBox.classList.add("is-on"); tracksDone = false; },
+            onReconnect: function () {
+                stateBox.classList.add("is-on"); tracksDone = false;
+                if (playedFrames < 3) { playedFrames = 0; lastPosMs = -1; }
+            },
             onBuffering: function (b) {
                 stateBox.classList.toggle("is-on", !!b);
                 if (!b) { clearBufPill(); return; }
@@ -1593,6 +1598,7 @@
                             o._activeUrl = nx.url;
                             o._isPlaceholder = false;
                             playedFrames = 0;
+                            lastPosMs = -1;
                             if (!o.alts.length) popts.quickFail = false;
                             TV.toast("Not cached on Debrid · trying next link…");
                             TV.player.play(nx.url, popts);
@@ -1602,6 +1608,7 @@
                             TV.stremio.forget(curUrl);
                             o._isPlaceholder = false;
                             playedFrames = 0;
+                            lastPosMs = -1;
                             TV.toast("Not cached on Debrid · trying next link…");
                             TV.player.play(curUrl, popts);
                             return;
@@ -1615,9 +1622,13 @@
                 tell("start");
                 if (usingAlt && o.onAltPlays) { o.onAltPlays(usingAlt); usingAlt = null; }
             },
-            onTime: function () {
+            onTime: function (ms) {
                 stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
-                if (++playedFrames >= 3) popts.quickFail = false;
+                var curMs = typeof ms === "number" ? ms : -1;
+                if (curMs > 0 && curMs > lastPosMs) {
+                    lastPosMs = curMs;
+                    if (++playedFrames >= 3) popts.quickFail = false;
+                }
             },
             onSubtitle: function (s) { if (s && s.text && !ext && ownLines.length < 200 && ownLines[ownLines.length - 1] !== s.text) ownLines.push(s.text); if (subsOn && !ext) showSub(s); },
             onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext")) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
@@ -1628,10 +1639,19 @@
                 // Silent 0:00 failover #1: if libmpv was actually used and failed before video started, retry the same link on ExoPlayer
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
                 if (playedFrames < 3 && vod === o && popts._usedMpv && !popts.forceExo) {
-                    TV.log("osd: libmpv failed (" + e + "), falling back to ExoPlayer");
-                    if (TV.toast) TV.toast("libmpv failed (" + String(e || "error") + ") \u00B7 switched to ExoPlayer");
+                    var st = TV.player.stats ? (TV.player.stats() || {}) : {};
+                    var why = String(e || "error");
+                    if (/timeout/i.test(why) && st.mpvErr) why += ": " + st.mpvErr;
+                    why = why.replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>");
+                    var dt = Date.now() - vodStartAt;
+                    TV.log("osd: libmpv failed (" + why + ") after " + Math.round(dt / 1000) + "s, falling back to ExoPlayer");
+                    if (TV.ANDROID && global.APLAndroid && global.APLAndroid.vodLog) {
+                        try { global.APLAndroid.vodLog("FALLBACK", "t+" + dt + "ms libmpv->exo why=" + why); } catch (e2) {}
+                    }
+                    if (TV.toast) TV.toast("libmpv failed (" + why + ") \u00B7 switched to ExoPlayer");
                     popts.forceExo = true;
                     playedFrames = 0;
+                    lastPosMs = -1;
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
                     TV.player.play(curUrl, popts);
                     return;
@@ -1647,6 +1667,7 @@
                         TV.stremio.forget(curUrl);
                         popts.forceExo = false;
                         playedFrames = 0;
+                        lastPosMs = -1;
                         stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
                         TV.toast("Link unavailable \u00B7 trying next\u2026");
                         TV.player.play(curUrl, popts);
@@ -1659,6 +1680,7 @@
                     usingAlt = a;
                     o._activeUrl = a.url;
                     playedFrames = 0;
+                    lastPosMs = -1;
                     if (!o.alts.length) popts.quickFail = false;
                     if (o.onAlt) o.onAlt(a);
                     stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
