@@ -10,6 +10,7 @@ on:
       - "android/**"
       - "app/service/service.js"
       - "tools/make-android.py"
+      - "tools/build-sdr-window.py"
       - ".github/workflows/build-android-apk.yml"
 
 permissions:
@@ -36,7 +37,8 @@ jobs:
           gradle-version: "8.11.1"
       - name: Android SDK 36 and Pillow
         run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;35.0.0" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
           python3 -m pip install --quiet pillow
 
       - name: Signing key
@@ -56,6 +58,11 @@ jobs:
           GRADLE: gradle
         run: |
           python3 tools/check.py
+          node tools/test-vod.js
+          node tools/test-provider-denial.js
+          node tools/test-exo-sdr.js
+          node tools/test-ui-recovery.js
+          python3 tools/test-tone.py
           sign=""; if [ -z "$APL_KEYSTORE_FILE" ]; then sign="--unsigned"; fi
           python3 tools/make-android.py --release $sign
           cp dist/aura-tv-v*-android*.apk dist/aura-tv-android.apk
@@ -73,7 +80,7 @@ jobs:
         run: |
           version="$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml).$(cat app/fork-version.txt)"
           if ! gh release view aura-tv-latest > /dev/null 2>&1; then
-            gh release create aura-tv-latest --title "Aura TV for Android TV" --notes "Unified Aura TV (Dynamic Home, On-Device Scrapers + Real-Debrid/TorBox, libmpv VOD + Media3 Live TV)."
+            gh release create aura-tv-latest --title "Aura TV for Android TV" --notes "Unified Aura TV (Dynamic Home, On-Device Scrapers + Real-Debrid/TorBox, ExoPlayer with optional SDR conversion)."
           fi
           # Publish the matching asset before clients can see the new version in the notes.
           gh release upload aura-tv-latest dist/aura-tv-android.apk --clobber

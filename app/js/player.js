@@ -301,6 +301,28 @@
                 TV.toast(TV.t("This portal's movies only open for a MAG box. Install the latest APL TV once (LG: the .ipk or the Homebrew Channel; Samsung: APL Launcher Setup), then they play."), true);
         });
     }
+    // Re-open the resolved URL, never the title URL, so A/B uses the same release.
+    // The selection lives on this playback's options and survives a reconnect only.
+    function comparisonEngine() {
+        if (!TV.ANDROID || !useAv || !cur || cur.opts.live || !started || shelved ||
+                typeof cur.sdr !== "boolean" || !global.APLAndroid || !global.APLAndroid.supportsExoSdr ||
+                !global.APLAndroid.supportsExoSdr()) return "";
+        return cur.sdr ? "exo_sdr" : "media3";
+    }
+    function comparePlayer(expected, subs) {
+        if (!expected || comparisonEngine() !== expected) return false;
+        var opts = cur.opts;
+        opts._comparePlayer = cur.sdr ? "media3" : "exo_sdr";
+        opts.forceExo = false;
+        opts._paused = userPaused || state() === "PAUSED";
+        opts.start = lastTime / 1000;
+        opts._compareTracks = { audio: currentTrack("AUDIO"), text: currentTrack("TEXT"), subs: !!subs };
+        attempts = 0;
+        vodTrace("COMPARE", expected + "->" + opts._comparePlayer + " atMs=" + lastTime + " paused=" + opts._paused);
+        open(cur.url, opts, false);
+        return true;
+    }
+
     function open(url, opts, again) {
         if (TV.mark) TV.mark("player");
         var my = ++token;
@@ -310,13 +332,20 @@
         cur = { url: url, opts: opts, token: my };
         if (!again) lastTime = 0;
         openAt = Date.now();
-        var wantSdr = !!(TV.ANDROID && !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "exo_sdr"
+        var wantSdr = !!(TV.ANDROID && !opts.live && !opts.forceExo && (opts._comparePlayer || TV.pref("vodPlayer")) === "exo_sdr"
             && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
+        cur.sdr = wantSdr;
+        var wantSdr4k = !!(wantSdr && TV.pref("sdr4kMode") === "4k");
+        var rawSdrColor = wantSdr ? TV.pref("sdrColorMode") : null;
+        var sdrGamut = (rawSdrColor === "p3" || rawSdrColor === "bt2020") ? rawSdrColor : "bt709";
+        var wantSdrWide = !!(wantSdr && sdrGamut !== "bt709");
+        var wantSdrWcgWin = !!(wantSdrWide && TV.pref("sdrWinColorMode") === "wide");
         // Fall back on the already resolved URL once. Never mark the provider as failed for a GL error.
         function retryNative(reason) {
             if (!wantSdr || opts.forceExo || !cur || cur.token !== my) return false;
             opts.forceExo = true;
             if (started && lastTime > 0) opts.start = lastTime / 1000;
+            if (userPaused) opts._paused = true;
             vodTrace("FALLBACK", "t+" + (Date.now() - openAt) + "ms exo_sdr->exo " + reason);
             if (TV.toast) TV.toast(reason === "no_yuv_target" ?
                 "This GPU lacks HDR texture support. Using default ExoPlayer." :
@@ -333,7 +362,8 @@
         setVideoState();
         emit("onBuffering", true);
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
-        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (wantSdr ? "exo_sdr" : "exo") + " live=" + (opts.live ? 1 : 0));
+        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (wantSdr ? "exo_sdr" : "exo") + " live=" + (opts.live ? 1 : 0)
+            + (wantSdr ? (" sdr4k=" + (wantSdr4k ? 1 : 0) + " sdrGamut=" + sdrGamut + " sdrWide=" + (wantSdrWide ? 1 : 0) + " sdrWcg=" + (wantSdrWcgWin ? 1 : 0)) : ""));
         watchStall();
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started && !userPaused) {
@@ -366,7 +396,14 @@
             if (TV.ANDROID) {
                 try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
-                if (wantSdr) { try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {} }
+                if (wantSdr) {
+                    try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_SDR_4K", wantSdr4k ? "1" : "0"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_SDR_TONE", toneValues()); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_SDR_GAMUT", sdrGamut); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_SDR_WIDE", wantSdrWide ? "1" : "0"); } catch (e) {}
+                    try { av.setStreamingProperty("AURA_SDR_WCG_WIN", wantSdrWcgWin ? "1" : "0"); } catch (e) {}
+                }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
             }
@@ -440,6 +477,13 @@
             av.prepareAsync(function () {
                 if (!cur || cur.token !== my) return;
                 if (opts.start && !opts.live && !TV.ANDROID) { try { av.seekTo(Math.floor(opts.start * 1000)); } catch (e) {} }
+                var keep = opts._compareTracks;
+                if (keep) {
+                    if (keep.audio >= 0) selectTrack("AUDIO", keep.audio);
+                    if (keep.subs && keep.text >= 0) selectTrack("TEXT", keep.text);
+                    subtitlesOff(!keep.subs);
+                    delete opts._compareTracks;
+                }
                 emit("onReady");                                   // audio tracks and subtitles are known now
                 try { av.play(); emit("onPlaying"); } catch (e) { fail("play: " + e.message); }
             }, function (err) {
@@ -854,7 +898,40 @@
         }
     });
 
+    // One schema for playback startup, Settings, the live panel and before/after comparison.
+    var toneFields = [
+        { key:"sdrScene", label:"Scene brightness", def:"auto", options:[["auto","Adaptive"],["fixed","Fixed"]],
+          help:"Adjust gently as scenes change, or use a fixed curve. During conversion, open Picture Size to adjust live." },
+        { key:"sdrWhite", label:"SDR paper white", def:"75", options:["60","70","75","80","85","90"].map(function (v) { return [v,v+"%"]; }),
+          help:"Raise diffuse white for a brighter picture. Higher values leave less room for highlights." },
+        { key:"sdrShadows", label:"Shadow recovery", def:"0", options:[["0","Off"],["1","Low"],["2","Medium"],["3","High"]],
+          help:"Reveal detail near black while keeping true black. Try Low first." },
+        { key:"sdrGamma", label:"Gamma", def:"22", options:["18","19","20","21","22","23","24","25"].map(function (v) { return [v,(Number(v)/10).toFixed(1)]; }),
+          help:"2.2 is neutral. Lower values brighten the image. This adjusts the picture without changing the projector setting." },
+        { key:"sdrMid", label:"Midtones", def:"0", options:["-3","-2","-1","0","1","2","3"].map(function (v) { return [v,v === "0" ? "Neutral" : (Number(v)>0 ? "+" : "")+v]; }),
+          help:"Adjust the brightness of faces and other midtones while keeping black and peak white fixed." }
+    ];
+    function toneValue(field) {
+        var v = TV.pref(field.key);
+        return field.options.some(function (o) { return o[0] === v; }) ? v : field.def;
+    }
+    function toneValues(values) {
+        return (values || toneFields.map(toneValue)).concat(TV.pref("sdrTiming") === "on" ? "1" : "0").join(",");
+    }
+    TV.tone = {
+        fields:toneFields, read:toneValue,
+        session:function () {
+            try { return cur && cur.sdr && TV.ANDROID && global.APLAndroid.toneSession ? global.APLAndroid.toneSession() : 0; }
+            catch (e) { return 0; }
+        },
+        apply:function (id, values) {
+            try { return !!id && global.APLAndroid.adjustTone(id, toneValues(values)); }
+            catch (e) { return false; }
+        }
+    };
+
     TV.player = {
+        comparisonEngine: comparisonEngine, comparePlayer: comparePlayer,
         play: play, stop: stop, state: state, pause: pause, resume: resume, toggle: toggle, position: position, duration: duration, seekTo: seekTo,
         tracks: tracks, currentTrack: currentTrack, selectTrack: selectTrack, subtitlesOff: subtitlesOff, subtitleDelay: subtitleDelay, setRect: setRect, setPicture: setPicture,
         current: function () { return cur; }, isBuffering: function () { return !!(cur && buffering); }, FULL: FULL, native: useAv,

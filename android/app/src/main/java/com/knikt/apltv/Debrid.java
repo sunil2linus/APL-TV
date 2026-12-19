@@ -485,7 +485,7 @@ final class Debrid {
         t.start();
     }
 
-    private static JSONObject findExistingTbTorrent(String key, String hash) {
+    private static JSONObject findExistingTbTorrent(String key, String hash) throws IOException {
         try {
             JSONObject root = tbGetJson(TB_BASE + "/torrents/mylist?bypass_cache=false", key);
             Object data = root.opt("data");
@@ -498,6 +498,8 @@ final class Debrid {
                 JSONArray files = obj.optJSONArray("files");
                 if (files != null && files.length() > 0) return obj;
             }
+        } catch (TorBoxPlanException denied) {
+            throw denied;
         } catch (Throwable ignored) {}
         return null;
     }
@@ -524,6 +526,8 @@ final class Debrid {
                     if (!downloadUrl.isEmpty() && downloadUrl.startsWith("http")) {
                         return downloadUrl;
                     }
+                } catch (TorBoxPlanException denied) {
+                    throw denied;
                 } catch (Throwable ignored) {}
             }
         }
@@ -809,6 +813,11 @@ final class Debrid {
         return parseTbResponse(res);
     }
 
+    // Account-wide denial: never follow a refused library lookup with a create request.
+    private static final class TorBoxPlanException extends IOException {
+        TorBoxPlanException() { super("TorBox API access denied by plan"); }
+    }
+
     private static JSONObject parseTbResponse(HttpResponse res) throws IOException {
         JSONObject obj = null;
         if (!res.body.isEmpty()) {
@@ -824,6 +833,9 @@ final class Debrid {
             String detail = extractTbError(obj);
             if (detail.isEmpty()) {
                 throw new IOException("TorBox HTTP " + res.code);
+            }
+            if (res.code == 403 && detail.toLowerCase(Locale.US).contains("api feature not available on your plan")) {
+                throw new TorBoxPlanException();
             }
             throw new IOException("TorBox error (" + res.code + "): " + detail);
         }

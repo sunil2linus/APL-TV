@@ -48,7 +48,12 @@ final class Player {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private PlayerView view;
     private ExoPlayer exo;
-    private DefaultTrackSelector selector;
+    private static final class VideoSelector extends DefaultTrackSelector {
+        VideoSelector(android.content.Context ctx) { super(ctx); }
+        void recheck() { invalidate(); }
+    }
+    private volatile VideoSelector selector;
+    private volatile String bypassReason = "";
     private WebView web;
     private String url = null;
     private boolean prepared = false, wantPlay = false, suspended = false, wasPlaying = false;
@@ -106,8 +111,13 @@ final class Player {
     private volatile String lastLoggedDecoderKey = "";
     private volatile boolean forcePcmDecode = false;
     private volatile boolean dvP7Fallback = false;
-    private boolean sdrRequested;
-    private SdrOutput sdrOutput;
+    private boolean sdrRequested, requestUhd, requestWide, requestWcgWin, fixedUhd, wcgWinApplied;
+    private ToneSettings tone = ToneSettings.DEFAULT;
+    private int requestGamut = SdrWindow.GAMUT_BT709;
+    private int savedWinColorMode = android.content.pm.ActivityInfo.COLOR_MODE_DEFAULT;
+    private long nextOutputTrace = Long.MAX_VALUE;
+    private int traceFrames, traceDrops;
+    private volatile SdrOutput sdrOutput;
     private boolean sdrFirstFrame;
     private volatile String activeVideoDecoder = "";
     private static final String UA = "APL TV (Android)";
@@ -297,10 +307,160 @@ final class Player {
         return f;
     }
 
+    int toneSession() {
+        SdrOutput g = sdrOutput;
+        return g != null && g.configured && g.usesRgb() ? g.session : 0;
+    }
+
+    boolean adjustTone(int session, String values) {
+        SdrOutput g = sdrOutput;
+        if (g == null || session != g.session || !g.configured || !g.usesRgb()) return false;
+        g.controls = ToneSettings.parse(values);
+        return true;
+    }
+
     private String sdrStatus() {
-        if (sdrOutput == null || !sdrOutput.configured) return "Native (SDR conversion bypassed)";
+        if (sdrOutput == null || !sdrOutput.configured) return "Native (SDR skipped: " + (bypassReason.isEmpty() ? "pending" : bypassReason) + ")";
         if (!sdrFirstFrame) return "Starting SDR conversion";
-        return "SDR BT.709 (" + sdrOutput.path() + ", " + sdrOutput.input + ")";
+        SdrWindow w = sdrOutput.window;
+        String bitTag = w.shortBitTag();
+        String color = w.wide
+            ? SdrWindow.modeLabel(w.mode) + (bitTag.isEmpty() ? "" : " " + bitTag)
+            : "BT.709 " + (bitTag.isEmpty() ? "8b" : bitTag);
+        return "SDR " + color + " (" + sdrOutput.path() + ", " + sdrOutput.input + ")";
+    }
+
+    private android.view.SurfaceView surfaceView() {
+        View v = view == null ? null : view.getVideoSurfaceView();
+        return v instanceof android.view.SurfaceView ? (android.view.SurfaceView) v : null;
+    }
+
+    private void resetBufferSize() {
+        if (!fixedUhd) return;
+        fixedUhd = false;
+        android.view.SurfaceView v = surfaceView();
+        if (v != null) v.getHolder().setSizeFromLayout();
+        VodTrace.log("SDR", "surface_reset layout");
+    }
+
+    private void resetWindowColorMode() {
+        if (!wcgWinApplied) return;
+        wcgWinApplied = false;
+        try {
+            if (act.getWindow() != null) {
+                act.getWindow().setColorMode(savedWinColorMode);
+                VodTrace.log("SDR", "win_color_reset mode=" + savedWinColorMode);
+            }
+        } catch (RuntimeException e) {
+            VodTrace.log("SDR", "win_color_reset_err " + e.getClass().getSimpleName());
+        }
+    }
+
+    private void applyWindowColorMode(boolean eligible) {
+        if (!sdrRequested || !requestWide || !requestWcgWin || !eligible) {
+            resetWindowColorMode();
+            return;
+        }
+        android.view.Display d = act.getWindowManager().getDefaultDisplay();
+        boolean isWideDisplay = d != null && d.isWideColorGamut();
+        if (!isWideDisplay) {
+            resetWindowColorMode();
+            VodTrace.log("SDR", "win_color_skip display_not_wide_gamut");
+            return;
+        }
+        if (wcgWinApplied) return;
+        try {
+            android.view.Window win = act.getWindow();
+            if (win == null) return;
+            savedWinColorMode = win.getColorMode();
+            win.setColorMode(android.content.pm.ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT);
+            wcgWinApplied = true;
+            VodTrace.log("SDR", "win_color_set old=" + savedWinColorMode + " now=" + win.getColorMode()
+                    + " isWideDisplay=true hdmi=unverified");
+        } catch (RuntimeException e) {
+            VodTrace.log("SDR", "win_color_err " + e.getClass().getSimpleName());
+        }
+    }
+
+    private void selectBufferSize(Format f) {
+        if (!sdrRequested || sdrOutput == null || f == null) return;
+        boolean accepts = sdrOutput.accepts(f);
+        applyWindowColorMode(accepts);
+        if (!requestUhd) return;
+        android.view.SurfaceView v = surfaceView();
+        android.view.Display d = v != null && v.getDisplay() != null ? v.getDisplay() : act.getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode mode = d == null ? null : d.getMode();
+        boolean is4kInput = SdrOutput.isUhdInput(f.width, f.height);
+        boolean is4kMode = mode != null && Math.max(mode.getPhysicalWidth(), mode.getPhysicalHeight()) >= 3840
+                && Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) >= 2160;
+        if (!accepts || !is4kInput || !is4kMode || v == null) {
+            resetBufferSize();
+            VodTrace.log("SDR", "surface_layout input=" + f.width + "x" + f.height
+                    + " accepts=" + accepts + " is4kIn=" + is4kInput + " is4kMode=" + is4kMode
+                    + " display=" + displayBrief());
+            return;
+        }
+        if (fixedUhd) return;
+        try {
+            // Change only the backing buffer. UI and overlay layout coordinates remain 1920x1080.
+            v.getHolder().setFixedSize(3840, 2160);
+            fixedUhd = true;
+            VodTrace.log("SDR", "surface_request=3840x2160 input=" + f.width + "x" + f.height
+                    + " layout=" + v.getWidth() + "x" + v.getHeight()
+                    + " display=" + displayBrief());
+        } catch (RuntimeException e) {
+            VodTrace.log("SDR", "surface_request_failed " + e.getClass().getSimpleName());
+        }
+    }
+
+    private String bufferSize() {
+        android.view.SurfaceView v = surfaceView();
+        if (v == null) return "unknown";
+        android.graphics.Rect r = v.getHolder().getSurfaceFrame();
+        return r.width() + "x" + r.height();
+    }
+
+    private static int processPssMiB() {
+        try {
+            android.os.Debug.MemoryInfo mi = new android.os.Debug.MemoryInfo();
+            android.os.Debug.getMemoryInfo(mi);
+            return mi.getTotalPss() >> 10;
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private void traceOutput(String phase) {
+        if (exo == null || !sdrRequested || sdrOutput == null || url == null) return;
+        try {
+            DecoderCounters dc = exo.getVideoDecoderCounters();
+            if (dc != null) dc.ensureUpdated();
+            int rendered = dc == null ? 0 : dc.renderedOutputBufferCount;
+            int dropped = dc == null ? 0 : dc.droppedBufferCount;
+            Runtime rt = Runtime.getRuntime();
+            android.view.SurfaceView v = surfaceView();
+            VodTrace.log("SDR", phase + " posMs=" + exo.getCurrentPosition()
+                    + " output=" + sdrStatus()
+                    + " " + sdrOutput.controls
+                    + (sdrOutput.timing == null ? "" : " " + sdrOutput.timing.summary())
+                    + " req4k=" + requestUhd + " reqWide=" + requestWide + " reqWcgWin=" + requestWcgWin
+                    + " fixed=" + fixedUhd + " wcgApplied=" + wcgWinApplied
+                    + " holder=" + bufferSize()
+                    + (v == null ? "" : " view=" + v.getWidth() + "x" + v.getHeight())
+                    + (sdrOutput.configured ? " " + sdrOutput.window.description() : " path=native")
+                    + " display=" + displayBrief()
+                    + " rendered=" + rendered + " drops=" + dropped
+                    + " interval=" + (rendered - traceFrames) + "/" + (dropped - traceDrops)
+                    + " bufferedMs=" + exo.getTotalBufferedDuration()
+                    + " javaMiB=" + ((rt.totalMemory() - rt.freeMemory()) >> 20)
+                    + " nativeMiB=" + (android.os.Debug.getNativeHeapAllocatedSize() >> 20)
+                    + " pssMiB=" + processPssMiB()
+                    + " hdmi=unverified");
+            traceFrames = rendered;
+            traceDrops = dropped;
+        } catch (RuntimeException e) {
+            VodTrace.log("SDR", "output_trace_error " + e.getClass().getSimpleName());
+        }
     }
 
     private long elapsedMs() {
@@ -338,6 +498,11 @@ final class Player {
             + " color={" + colorSummary(f.colorInfo) + "}";
     }
 
+    private static int colorKey(android.media.MediaFormat mf, String key) {
+        try { return mf.getInteger(key, Format.NO_VALUE); }
+        catch (RuntimeException ignored) { return Format.NO_VALUE; }
+    }
+
     private static String mediaFormatSummary(android.media.MediaFormat mf) {
         if (mf == null) return "null";
         StringBuilder sb = new StringBuilder();
@@ -373,6 +538,7 @@ final class Player {
 
     private final class DvFallbackVideoRenderer extends androidx.media3.exoplayer.video.MediaCodecVideoRenderer {
         private final SdrOutput output;
+        private final VideoSelector owner = selector;
         DvFallbackVideoRenderer(
             android.content.Context context,
             androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory codecAdapterFactory,
@@ -389,10 +555,10 @@ final class Player {
             if (output != null) output.renderer = this;
         }
         private Format routed(Format format) {
-            return output == null ? effectiveVideoFormat(format) : SdrOutput.baseLayer(format);
+            return output == null ? effectiveVideoFormat(format) : output.baseLayer(format);
         }
         @Override protected void onReadyToInitializeCodec(Format format) throws androidx.media3.exoplayer.ExoPlaybackException {
-            if (output != null && !SdrOutput.accepts(format)) {
+            if (output != null && !output.accepts(format)) {
                 throw createRendererException(new IllegalArgumentException("SDR input changed"), format,
                     PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED);
             }
@@ -401,10 +567,78 @@ final class Player {
             if (output != null) {
                 output.input = MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) ? "DV base layer" : "HDR10";
                 output.configured = true;
-                VodTrace.log("SDR", "graph_ready path=" + output.path() + " input=" + formatSummary(format) + " output=BT709 gamma=2.2");
+                VodTrace.log("SDR", "graph_ready path=" + output.path() + " input=" + formatSummary(format)
+                    + " req4k=" + requestUhd + " reqGamut=" + SdrWindow.gamutName(requestGamut)
+                    + " reqWide=" + requestWide + " reqWcgWin=" + requestWcgWin);
             }
         }
+        private Format probe;
+        private int probeSamples;
+        @Override protected androidx.media3.exoplayer.DecoderReuseEvaluation onInputFormatChanged(
+                androidx.media3.exoplayer.FormatHolder holder) throws androidx.media3.exoplayer.ExoPlaybackException {
+            if (output != null && output.timing != null) {
+                Format f = holder.format;
+                output.timing.format(f != null && f.drmInitData == null && f.cryptoType == C.CRYPTO_TYPE_NONE
+                        && MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType) && f.codecs != null
+                        && f.codecs.matches("(?i)^(dvhe|dvh1|hev1|hvc1)[.]0?8([.].*)?$") && output.accepts(f));
+            }
+            probe = null;
+            SdrOutput graph = sdrOutput;
+            if (output == null && owner == selector && graph != null && holder.format != null
+                    && graph.evidence.needsSample(holder.format)) {
+                probe = holder.format;
+                probeSamples = 2;
+            }
+            return super.onInputFormatChanged(holder);
+        }
+
+        @Override protected void onPositionReset(long positionUs, boolean joining)
+                throws androidx.media3.exoplayer.ExoPlaybackException {
+            if (output != null && output.timing != null) output.timing.flush();
+            super.onPositionReset(positionUs, joining);
+        }
+
+        @Override protected void onQueueInputBuffer(androidx.media3.decoder.DecoderInputBuffer buffer)
+                throws androidx.media3.exoplayer.ExoPlaybackException {
+            super.onQueueInputBuffer(buffer);
+            if (output != null && output.timing != null && buffer.data != null && !buffer.isEncrypted()
+                    && getCodecInfo() != null && !getCodecInfo().secure) {
+                output.timing.observe(buffer.data, buffer.timeUs + getBufferTimestampAdjustmentUs());
+            }
+            SdrOutput graph = sdrOutput;
+            if (probe == null || owner != selector || graph == null || buffer.isEncrypted()
+                    || buffer.data == null || !buffer.isKeyFrame()) return;
+            if (graph.evidence.sample(probe, buffer.data)) {
+                reselect(graph, "in-band SPS");
+                probe = null;
+            } else if (--probeSamples <= 0 || !graph.evidence.needsSample(probe)) {
+                VodTrace.log("SDR", "in-band result=" + graph.evidence.get(probe).reason);
+                probe = null;
+            }
+        }
+
+        private void reselect(SdrOutput graph, String source) {
+            ui.post(() -> {
+                if (owner != selector || graph != sdrOutput || exo == null || url == null) return;
+                VodTrace.log("SDR", source + " PQ confirmed; reselect once");
+                owner.recheck();
+            });
+        }
+
         @Override protected void onOutputFormatChanged(Format format, android.media.MediaFormat mediaFormat) {
+            SdrOutput graph = sdrOutput;
+            if (sdrRequested && owner == selector && graph != null) {
+                VodTrace.log("SDR", "decoder_output graph=" + (output != null)
+                    + " " + mediaFormatSummary(mediaFormat));
+                if (output == null && mediaFormat != null && graph.evidence.get(format).canProbe) {
+                    int space = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_STANDARD);
+                    int transfer = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_TRANSFER);
+                    int range = colorKey(mediaFormat, android.media.MediaFormat.KEY_COLOR_RANGE);
+                    if (graph.evidence.confirm(format, space, transfer, range)) {
+                        reselect(graph, "decoder");
+                    }
+                }
+            }
             // The graph registers its input separately from decoder configuration.
             super.onOutputFormatChanged(output == null ? format : output.graphInput(routed(format)), mediaFormat);
         }
@@ -415,7 +649,7 @@ final class Player {
         @Override protected int supportsFormat(
             androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
             Format format) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
-            if (output != null && !SdrOutput.accepts(format)) {
+            if (output != null && !output.accepts(format)) {
                 return androidx.media3.exoplayer.RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
             }
             return super.supportsFormat(mediaCodecSelector, routed(format));
@@ -464,7 +698,7 @@ final class Player {
             androidx.media3.exoplayer.mediacodec.MediaCodecInfo codecInfo,
             Format oldFormat,
             Format newFormat) {
-            if (output != null && !SdrOutput.accepts(newFormat)) {
+            if (output != null && !output.accepts(newFormat)) {
                 return new androidx.media3.exoplayer.DecoderReuseEvaluation(codecInfo.name, oldFormat, newFormat,
                     androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO,
                     androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_VIDEO_COLOR_INFO_CHANGED);
@@ -497,7 +731,7 @@ final class Player {
                     if (sdrRequested) {
                         // Media3 maps tracks to the first renderer with full support. All other
                         // tracks (including SDR and DV P5) go straight to the original renderer.
-                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs);
+                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs, requestGamut, tone);
                         out.add(i, new DvFallbackVideoRenderer(
                             context, getCodecAdapterFactory(), mediaCodecSelector,
                             allowedVideoJoiningTimeMs, enableDecoderFallback,
@@ -605,7 +839,7 @@ final class Player {
         if (audioListener == null) {
             audioListener = AudioRouter.registerListener(act, () -> ui.post(this::onAudioRouteChanged));
         }
-        selector = new DefaultTrackSelector(act);
+        selector = new VideoSelector(act);
         // IPTV MPEG-TS streams: keyframes not always marked, access units to be found
         DefaultExtractorsFactory ex = new DefaultExtractorsFactory()
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES | DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS);
@@ -653,6 +887,13 @@ final class Player {
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms vdec=" + activeVideoDecoder + " initMs=" + initializationDurationMs + " dvP7Fallback=" + dvP7Fallback);
             }
             @Override public void onVideoInputFormatChanged(EventTime eventTime, Format format, androidx.media3.exoplayer.DecoderReuseEvaluation decoderReuseEvaluation) {
+                if (sdrRequested && sdrOutput != null) {
+                    HdrEvidence e = sdrOutput.evidence.get(format);
+                    bypassReason = e.convert ? "renderer unavailable" : e.reason;
+                    VodTrace.log("SDR", "decision=" + (e.convert ? "convert" : "native")
+                        + " reason=" + e.reason + " csdCount=" + format.initializationData.size());
+                }
+                selectBufferSize(format);
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoInputFmt " + formatSummary(format));
             }
             @Override public void onVideoSizeChanged(EventTime eventTime, androidx.media3.common.VideoSize videoSize) {
@@ -722,7 +963,27 @@ final class Player {
                 }
                 event("error", JSONObject.quote(codeName + (e != null && e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : "")));
             }
-            @Override public void onTracksChanged(Tracks t) { readTracks(); }
+            @Override public void onSurfaceSizeChanged(int width, int height) {
+                if (sdrRequested) {
+                    VodTrace.log("SDR", "surface_changed=" + width + "x" + height
+                        + " fixed=" + fixedUhd + " holder=" + bufferSize()
+                        + " wcgApplied=" + wcgWinApplied);
+                }
+            }
+            @Override public void onTracksChanged(Tracks t) {
+                readTracks();
+                if (sdrRequested) {
+                    for (Tracks.Group group : t.getGroups()) {
+                        if (group.getType() != C.TRACK_TYPE_VIDEO) continue;
+                        for (int k = 0; k < group.length; k++) {
+                            if (group.isTrackSelected(k)) {
+                                selectBufferSize(group.getTrackFormat(k));
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
             @Override public void onCues(CueGroup g) {
                 StringBuilder b = new StringBuilder();
                 for (Cue c : g.cues) if (c.text != null) { if (b.length() > 0) b.append("\n"); b.append(c.text); }
@@ -777,8 +1038,15 @@ final class Player {
                         && android.os.SystemClock.elapsedRealtime() - readyMonoMs >= 3000L) {
                     loggedPostReadyStats = true;
                     traceAudio("stats_3s");
+                    traceOutput("stats_3s");
+                    nextOutputTrace = android.os.SystemClock.elapsedRealtime() + 12000L;
                     readStats();
                     VodTrace.log("EXO", "t+" + elapsedMs() + "ms stats_3s " + statsJson + " display=" + displayBrief());
+                }
+                if (sdrRequested && prepared && loggedPostReadyStats && exo.isPlaying()
+                        && android.os.SystemClock.elapsedRealtime() >= nextOutputTrace) {
+                    traceOutput("playing");
+                    nextOutputTrace = android.os.SystemClock.elapsedRealtime() + 30000L;
                 }
                 if (System.currentTimeMillis() - statsWanted < 4000) readStats();
             }
@@ -808,6 +1076,8 @@ final class Player {
         if (view != null) view.setPlayer(null);
         if (exo != null) { exo.release(); exo = null; }
         audioTrack.clear();
+        resetBufferSize();
+        resetWindowColorMode();
     }
 
     private void onAudioRouteChanged() {
@@ -897,19 +1167,42 @@ final class Player {
         } catch (Throwable ignored) {}
     }
 
-    void open(String u, boolean requestSdr) {
+    void open(String u, boolean requestSdr, boolean uhd, boolean wide, boolean wcgWin) {
+        open(u, requestSdr, uhd, wide ? SdrWindow.GAMUT_BT2020 : SdrWindow.GAMUT_BT709, wcgWin);
+    }
+
+    void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin) {
+        open(u, requestSdr, uhd, gamut, wcgWin, ToneSettings.DEFAULT);
+    }
+
+    void open(String u, boolean requestSdr, boolean uhd, int gamut, boolean wcgWin, ToneSettings settings) {
+        final int normGamut = requestSdr && (gamut == SdrWindow.GAMUT_DISPLAY_P3 || gamut == SdrWindow.GAMUT_BT2020)
+                ? gamut : SdrWindow.GAMUT_BT709;
+        final boolean wide = normGamut != SdrWindow.GAMUT_BT709;
         openMonoMs = android.os.SystemClock.elapsedRealtime();
         readyMonoMs = 0L;
         loggedPostReadyStats = false;
         lastLoggedDecoderKey = "";
-        VodTrace.log("EXO", "t+0ms open sdrRequested=" + requestSdr + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
+        VodTrace.log("EXO", "t+0ms open sdrRequested=" + requestSdr
+                + " req4k=" + uhd + " reqGamut=" + SdrWindow.gamutName(normGamut)
+                + " reqWide=" + wide + " reqWcgWin=" + wcgWin
+                + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
             // A graph retains output and stream state. Never reuse it for another title or Live TV.
             if (exo != null && (sdrRequested || requestSdr || prof.isHeadphones != lastIsHeadphones)) {
                 discardPlaybackEngine();
             }
+            bypassReason = "";
+            tone = requestSdr ? settings : ToneSettings.DEFAULT;
+            if (requestSdr) VodTrace.log("SDR", "tone " + tone);
             sdrRequested = requestSdr;
+            requestUhd = requestSdr && uhd;
+            requestGamut = normGamut;
+            requestWide = wide;
+            requestWcgWin = wide && wcgWin;
+            traceFrames = traceDrops = 0;
+            nextOutputTrace = Long.MAX_VALUE;
             sdrFirstFrame = false;
             sdrOutput = null;
             ensure();
@@ -941,15 +1234,22 @@ final class Player {
     }
     void play() { ui.post(() -> { wantPlay = true; if (exo != null) exo.setPlayWhenReady(true); }); }
     void pause() { ui.post(() -> { wantPlay = false; if (exo != null) exo.setPlayWhenReady(false); }); }
-    void stop() { ui.post(() -> { wantPlay = false; if (exo != null) exo.stop(); }); }
+    void stop() { ui.post(() -> { traceOutput("stop"); wantPlay = false; if (exo != null) exo.stop(); }); }
     void close() {
         ui.post(() -> {
+            if (wantPlay || prepared) traceOutput("close");
             wantPlay = false; url = null; prepared = false;
             vadReset();
             resetSurfaceAfr();
+            resetBufferSize();
+            resetWindowColorMode();
             if (sdrRequested) {
                 discardPlaybackEngine();
                 sdrRequested = false;
+                requestUhd = false;
+                requestGamut = SdrWindow.GAMUT_BT709;
+                requestWide = false;
+                requestWcgWin = false;
             } else if (exo != null) {
                 exo.stop();
                 exo.clearMediaItems();
@@ -1127,15 +1427,35 @@ final class Player {
                 } else if (isDv) {
                     String dvProf = "";
                     if (v.codecs != null) {
-                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:dv[ha][e1v]|dav1)\\.0?(\\d{1,2})").matcher(v.codecs);
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:dv[ha][e1v]|dav1|hev1|hvc1)\\.0?(\\d{1,2})").matcher(v.codecs);
                         if (m.find()) dvProf = " P" + m.group(1);
                     }
                     o.put("hdr", "Dolby Vision" + dvProf);
+                } else if (sdrRequested && sdrOutput != null && sdrOutput.evidence.get(v).convert) {
+                    o.put("hdr", "HDR10");
                 } else if (v.colorInfo != null) {
                     if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) o.put("hdr", "HDR10");
                     else if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) o.put("hdr", "HLG");
                 }
-                if (sdrRequested) o.put("sdrOutput", sdrStatus());
+                if (sdrRequested) {
+                    o.put("sdrOutput", sdrStatus());
+                    if (sdrOutput != null) o.put("sdrDetection", sdrOutput.evidence.get(v).reason);
+                    if (sdrOutput != null && sdrOutput.configured) {
+                        SdrWindow w = sdrOutput.window;
+                        o.put("sdrBuffer", bufferSize() + " / " + (w.width > 0 ? w.width + "x" + w.height : "pending"));
+                        String winTag = wcgWinApplied ? " · WCG win" : "";
+                        String winFmt = w.bitDepthLabel();
+                        boolean addFbo = !w.isFloatSurface() && w.fboPrecisionBits >= 16;
+                        String bitsTag = winFmt.isEmpty() ? "" : " · " + winFmt + (addFbo ? "/16F FBO" : "");
+                        if (requestWide) {
+                            o.put("sdrColor", w.wide
+                                ? SdrWindow.modeLabel(w.mode) + " verified (producer only)" + bitsTag + winTag
+                                : "BT.709 (" + w.reason + ")" + bitsTag + winTag);
+                        } else {
+                            o.put("sdrColor", "BT.709 (Rec.709 selected)" + bitsTag + winTag);
+                        }
+                    }
+                }
                 if (activeVideoDecoder != null && !activeVideoDecoder.isEmpty()) o.put("vdec", activeVideoDecoder);
             }
             if (a != null) {

@@ -159,7 +159,7 @@
             stremioFor(it, m, my);
             if (it.kind === "series") enrichSeason();
         }).catch(function (e) { TV.log("detail: " + e.message); });
-        onCloseCb = opts.onClose || null;
+        if (!opts.push && !opts.back) onCloseCb = opts.onClose || null;
     }
 
     function close() {

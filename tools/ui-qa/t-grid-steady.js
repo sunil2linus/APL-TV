@@ -20,7 +20,7 @@ for(const dev of ['tv','port']){
  {const {page,ctx}=await L.open(dev);await L.mountHome(page);await L.openSeeAll(page);await page.waitForTimeout(600);
   await page.evaluate(()=>{window.qaC0=document.querySelector('.wgrid .vod__gridin > .card.is-focused');qaExtra.push(Object.assign({},qaC0._item,{name:'Revised',title:'Revised',year:1999}));});
   await page.waitForTimeout(1800);await page.evaluate(()=>qaView.probed&&qaView.probed());await page.waitForTimeout(2200);
-  const r=await page.evaluate(()=>{const c=document.querySelector('.wgrid .vod__gridin > .card.is-focused');return {same:c===qaC0,cap:c.querySelector('.card__cap').textContent,year:c.querySelector('.card__sub').textContent,info:document.querySelector('.wgrid .wfocus__title')?.textContent,img:!!c.querySelector('.card__img')}});
+  const r=await page.evaluate(()=>{const c=document.querySelector('.wgrid .vod__gridin > .card.is-focused');return {same:c===qaC0,cap:c.querySelector('.card__cap').textContent,year:c.querySelector('.card__sub').textContent,info:document.querySelector('.wgrid .wfocus__slot.is-cur .wfocus__title')?.textContent,img:!!c.querySelector('.card__img')}});
   ck(dev+' See All: a corrected title shows on its kept card and in its description',r.same&&r.cap==='Revised'&&r.year==='1999'&&r.img&&r.info==='Revised',r);
   await ctx.close();}
  {const {page,ctx}=await L.open(dev);await L.mountHome(page);

@@ -126,7 +126,7 @@
         open = false;
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer);
-        scrub = null; pop = null;
+        scrub = null; closePop(true);
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
@@ -1047,6 +1047,19 @@
     }
     function infoItems() {
         var s = TV.player.stats() || {}, items = [];
+        var engine = mode === "vod" && !tsh && TV.player.comparisonEngine && TV.player.comparisonEngine();
+        if (engine) {
+            items.push({
+                label: engine === "exo_sdr" ? "Switch to default ExoPlayer" : "Switch to experimental ExoPlayer SDR",
+                sub: "This video only. Resumes here after a brief restart.",
+                run: function () {
+                    if (mode !== "vod" || TV.player.comparisonEngine() !== engine) return;
+                    lastSeekAt = Date.now();  // this intentional restart is not a bandwidth stall
+                    if (!TV.player.comparePlayer(engine, subsOn && !ext)) return;
+                    closePop();
+                }
+            });
+        }
         function row(label, value) { if (value) items.push({ label: label, value: value, run: function () {} }); }
         var fps = +s.fps ? Math.round(+s.fps * 100) / 100 : 0;
         row(T("Picture"), s.w ? s.w + " × " + s.h + (fps ? " · " + T("{n} fps", { n: fps }) : "") : "");
@@ -1055,6 +1068,9 @@
         var vf = vc && hdr && hdr.toLowerCase().indexOf(vc.toLowerCase()) === 0 ? hdr : [vc, hdr].filter(Boolean).join(" · ");
         row(T("Video Format"), vf);
         if (s.sdrOutput) row("Video output", s.sdrOutput);
+        if (s.sdrDetection) row("SDR detection", s.sdrDetection);
+        if (s.sdrBuffer) row("SDR Buffer", s.sdrBuffer);
+        if (s.sdrColor) row("SDR Color", s.sdrColor);
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
@@ -1064,17 +1080,94 @@
         row(T("Dropped Frames"), s.dropped !== undefined ? String(s.dropped) + (s.frames ? " / " + s.frames : "") : "");
         if (streamQ && streamQ.list.length > 1) row(T("Stream Quality"), streamQ.current === "auto" ? T("Automatic") : qName(streamQ.list.filter(function (q) { return q.id === streamQ.current; })[0] || {}));
         row(T("Stream"), [s.format || "", s.engine || ""].filter(Boolean).join(" · "));
-        if (items.length < 2) items.unshift({ label: T("Waiting for the picture…"), run: function () {} });
+        if (!engine && items.length < 2) items.unshift({ label: T("Waiting for the picture…"), run: function () {} });
         return items;
     }
     /* Picture Size: the whole picture (black bars if needed), stretched to the whole screen, or the shape the video asks for */
     function pictureItems() {
         var cur = TV.pref("pictureMode") || "fit";
-        return [["fit", T("Fit to Screen"), T("The whole picture, with black bars if it is not 16:9")],
+        var items = [["fit", T("Fit to Screen"), T("The whole picture, with black bars if it is not 16:9")],
                 ["fill", T("Fill the Screen"), T("Stretched to the whole screen, no black bars")],
                 ["auto", T("Original Shape"), T("The shape the video asks for: for old 4:3 channels that look squeezed")]].map(function (m) {
             return { label: m[1], sub: m[2], check: m[0] === cur, run: function () { TV.setPref("pictureMode", m[0]); TV.player.setPicture(m[0]); closePop(); } };
         });
+        if (mode === "vod" && TV.tone && TV.tone.session()) {
+            items.unshift({ label:"Adjust SDR picture", sub:"Gamma, midtones, shadows and brightness", run:openTone });
+        }
+        return items;
+    }
+
+    function openTone() {
+        var session = TV.tone.session();
+        if (!session) { closePop(); return; }
+        clearInterval(lineTimer);
+        var before = TV.tone.fields.map(TV.tone.read);
+        pop = { kind:"tone", session:session, index:0, before:before, values:before.slice(), compare:false };
+        root.classList.add("is-tuning");
+        popEl.className = "osd__pop is-on is-tone";
+        popEl.innerHTML = "<div class='osd__pophead'>SDR picture</div><div class='osd__poplist'>" +
+            TV.tone.fields.map(function (field, i) {
+                return "<div class='osd__popitem' data-i='" + i + "'><span class='osd__poptxt'><b>" + esc(field.label) +
+                    "</b></span><span class='tone-step' data-step='-1'>‹</span><em></em><span class='tone-step' data-step='1'>›</span></div>";
+            }).join("") + ["Compare with saved", "Reset to defaults", "Save and close"].map(function (label, j) {
+                return "<div class='osd__popitem tone-action' data-i='" + (TV.tone.fields.length+j) + "'><b>" + label + "</b></div>";
+            }).join("") + "</div><div class='osd__pophint'></div>";
+        updateTonePanel();
+        show(0);
+    }
+
+    function updateTonePanel() {
+        var listBox = popEl.querySelector(".osd__poplist"), rows = listBox.children;
+        var fields = TV.tone.fields, values = pop.compare ? pop.before : pop.values;
+        for (var i = 0; i < rows.length; i++) {
+            rows[i].classList.toggle("is-focused", i === pop.index);
+            if (i < fields.length) {
+                var choices = fields[i].options;
+                for (var j = 0; j < choices.length; j++) {
+                    if (choices[j][0] === values[i]) rows[i].querySelector("em").textContent = choices[j][1];
+                }
+            }
+        }
+        rows[fields.length].querySelector("b").textContent = pop.compare ? "Show adjustments" : "Compare with saved";
+        rows[fields.length + 2].querySelector("b").textContent = pop.compare ? "Keep saved picture" : "Save and close";
+        popEl.querySelector(".osd__pophint").textContent = pop.compare ? "Showing saved picture" :
+            (TV.player.state() === "PAUSED" ? "Resume to preview changes" : (touchUi() ? "Tap arrows to adjust · Back cancels" : "◀ ▶ Adjust  ·  Back cancels"));
+        var row = rows[pop.index];
+        if (row.offsetTop < listBox.scrollTop) listBox.scrollTop = row.offsetTop;
+        else if (row.offsetTop + row.offsetHeight > listBox.scrollTop + listBox.clientHeight)
+            listBox.scrollTop = row.offsetTop + row.offsetHeight - listBox.clientHeight;
+    }
+
+    function toneAction(i, step) {
+        if (!pop || pop.kind !== "tone") return;
+        var fields = TV.tone.fields;
+        if (i < 0 || i >= fields.length + 3) return;
+        pop.index = i;
+        if (i < fields.length) {
+            var choices = fields[i].options, cur = 0;
+            for (var j = 0; j < choices.length; j++) if (choices[j][0] === pop.values[i]) cur = j;
+            var next = step ? cur + step : (cur+1) % choices.length;
+            if (next < 0 || next >= choices.length) { TV.sound.edge(); updateTonePanel(); return; }
+            pop.values[i] = choices[next][0];
+            pop.compare = false;
+        } else if (i === fields.length) {
+            pop.compare = !pop.compare;
+        } else if (i === fields.length+1) {
+            pop.values = fields.map(function (field) { return field.def; });
+            pop.compare = false;
+        } else if (pop.compare) {
+            closePop(); return;
+        }
+        if (!TV.tone.apply(pop.session, pop.compare ? pop.before : pop.values)) {
+            closePop(); TV.toast("SDR controls unavailable for this video"); return;
+        }
+        if (i === fields.length + 2) {
+            var values = pop.values;
+            pop.saved = true;
+            fields.forEach(function (field, n) { if (TV.tone.read(field) !== values[n]) TV.setPref(field.key, values[n]); });
+            closePop(); TV.toast("SDR picture saved"); return;
+        }
+        updateTonePanel();
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
@@ -1116,6 +1209,10 @@
         show(0);
     }
     function closePop(silent) {
+        if (pop && pop.kind === "tone") {
+            root.classList.remove("is-tuning");
+            if (!pop.saved) TV.tone.apply(pop.session, pop.before);
+        }
         clearInterval(lineTimer);
         pop = null;
         if (popEl) { popEl.classList.remove("is-on"); popEl.innerHTML = ""; }
@@ -1135,6 +1232,7 @@
         return zone === "next";
     }
     function refreshPop() {
+        if (pop && pop.kind === "tone") { updateTonePanel(); return; }
         if (!pop || !popEl) return;
         if (pop.kind === "sync") {
             popEl.innerHTML = "<div class='osd__pophead'>" + esc(T("Subtitle Delay")) + "</div><div class='osd__sync'><span>◀</span><b>" + esc(fmtDelay()) + "</b><span>▶</span></div>" +
@@ -1165,6 +1263,22 @@
         if (f && listBox) listBox.scrollTop = Math.max(0, f.offsetTop - listBox.clientHeight / 2 + f.offsetHeight / 2);
     }
     function popKey(code) {
+        if (pop.kind === "tone") {
+            if (TV.isBack(code)) { closePop(); return; }
+            if (code === K.UP || code === K.DOWN) {
+                var next = pop.index + (code === K.DOWN ? 1 : -1);
+                if (next < 0 || next >= TV.tone.fields.length + 3) { TV.sound.edge(); return; }
+                pop.index = next; TV.sound.tick(); updateTonePanel();
+            } else if ((code === K.LEFT || code === K.RIGHT) && pop.index < TV.tone.fields.length) {
+                toneAction(pop.index, code === K.RIGHT ? 1 : -1);
+            } else if (code === K.PLAY || code === K.PLAYPAUSE || code === K.PAUSE) {
+                if (code === K.PLAY) TV.player.resume();
+                else if (code === K.PAUSE) TV.player.pause();
+                else TV.player.toggle();
+                updateTonePanel();
+            }
+            return;
+        }
         if (pop.kind === "line") {
             if (code === K.LEFT || code === K.RIGHT) { lineStep(code === K.RIGHT ? 1 : -1); return; }
             if (TV.isBack(code) || code === K.UP || code === K.DOWN) { openPop("subs"); return; }
@@ -1185,6 +1299,7 @@
         if (TV.isBack(code) || code === K.LEFT || code === K.RIGHT) { closePop(); return; }
     }
     function popOk() {
+        if (pop.kind === "tone") { toneAction(pop.index, 0); return; }
         if (pop.kind === "line") { lineHeard(); return; }
         if (pop.kind === "sync") { openPop("subs"); return; }
         var it = pop.items && pop.items[pop.index];
@@ -1519,6 +1634,9 @@
                 var metaStr = String(o.streamText || "").replace(/[\r\n]+/g, " ").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>").trim().slice(0, 140);
                 global.APLAndroid.vodLog("PLAY",
                     "vodPlayer=" + (TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
+                    + " sdr4k=" + (TV.pref("sdr4kMode") === "4k" ? "4k" : "layout")
+                    + " sdrWide=" + ((TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709")
+                    + " sdrWcg=" + (TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default")
                     + " dvP7=" + (TV.pref("dvP7Mode") || "native")
                     + " afr=" + (TV.pref("matchFrameRate") || "off")
                     + " qual=" + (TV.pref("preferredQuality") || "highest")
@@ -1647,6 +1765,23 @@
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
+                if (e === "TorBox API access denied by plan") {
+                    // A direct pick may have an independent IPTV or RD fallback. Never mark a good hash bad.
+                    var next = (o.alts || []).filter(function (a) {
+                        return a && a.url && !/^(?:debrid:\/\/tb\/|stremio:)/i.test(a.url);
+                    });
+                    if (vod === o && next.length) {
+                        usingAlt = next.shift();
+                        o.alts = next;
+                        o._activeUrl = usingAlt.url;
+                        if (o.onAlt) o.onAlt(usingAlt);
+                        TV.player.play(usingAlt.url, popts);
+                        return;
+                    }
+                    error("TorBox denied API access", "The current TorBox plan does not allow this request.",
+                        "Check your TorBox account and API key, or choose another provider in Versions.");
+                    return;
+                }
                 // Alternate stream fallback: if a Stremio/Debrid link failed before playing stably, mark it failed and auto-try the next link
                 // Skip redundant retries when resolve() already exhausted all candidates so o.alts (e.g. IPTV) plays immediately
                 var errExhausted = /All available links were uncached|No playable stream found|found nothing that plays on a TV|only found torrents|no longer there/i.test(String(e || ""));
@@ -1917,6 +2052,7 @@
         var items = [{ label: T("Start Over"), icon: "restart", run: function () { scrub = null; TV.player.seekTo(0); show(); } },
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
                      { label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } }];
+        if (TV.tone && TV.tone.session()) items.push({ label:"Adjust SDR picture", icon:"aspect", run:openTone });
         if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
         if (vod && vod.prev) items.push({ label: T("Previous Episode") + "  ·  " + vod.prev.label, icon: "back10", run: function () { goEpisode(vod.prev); } });
@@ -2052,7 +2188,7 @@
             case K.DOWN:
                 if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(0); return; }
                 drawVod(); show(); return;
-            case K.INFO: drawVod(); show(); return;
+            case K.INFO: drawVod(); if (!scrub) openPop("info"); else show(); return;
             case K.PLAY: TV.player.resume(); drawVod(); show(); return;
             case K.PAUSE: TV.player.pause(); drawVod(); show(0); return;
             case K.PLAYPAUSE: TV.player.toggle(); drawVod(); show(); return;
@@ -2147,7 +2283,7 @@
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
-        touchOutside: touchOutside, hasPop: function () { return !!pop; }
+        toneAction: toneAction, touchOutside: touchOutside, hasPop: function () { return !!pop; }
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs, releaseMatchScore: releaseMatchScore, correlateVad: correlateVad };
     TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "te", "ta", "kn", "ml"] };   // fork: Telugu, Tamil, Kannada, Malayalam

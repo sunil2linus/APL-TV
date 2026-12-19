@@ -227,7 +227,7 @@
             rows.push({
                 label: "Built-in On-Device Scrapers",
                 value: dst.scrapers ? "On" : "Off",
-                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio, TorrentsDB, MediaFusion and StremThru Torz indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
+                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio, TorrentsDB and StremThru Torz indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
                 run: function () {
                     var nextOn = !dst.scrapers;
                     global.APLAndroid.setScrapersEnabled(nextOn);
@@ -238,6 +238,25 @@
                     redraw();
                 }
             });
+            if (dst.scrapers && global.APLAndroid.setScraperIndexes && TV.stremio && TV.stremio.setMediaFusion) {
+                var mf = TV.load("mfIndex", "");
+                rows.push({ label: "MediaFusion index", value: mf ? "Configured" : "Optional", acc: "chevron",
+                    desc: "Use a trusted MediaFusion instance that supplies torrent hashes for Play and Versions. The public ElfHosted instance disables this mode.",
+                    run: function () {
+                        function saveIndex(value) {
+                            if (!TV.stremio.setMediaFusion(value)) { TV.toast("Use a compatible HTTPS manifest URL."); return; }
+                            TV.toast(value ? "Index saved" : "Index removed");
+                            redraw();
+                        }
+                        TV.fieldPrompt({ title: "MediaFusion index", secret: true, value: mf,
+                            message: "Enter a P2P manifest URL from your instance. Do not enter a debrid key or a debrid profile.",
+                            placeholder: "https://host/profile/manifest.json", okLabel: "Save",
+                            extra: mf ? [{ label: "Remove index", run: function () { saveIndex(""); } }] : [],
+                            onSave: function (value) { if (value.trim()) saveIndex(value.trim()); }
+                        });
+                    }
+                });
+            }
         }
         rows.push({ section: T("Playback") });
         rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
@@ -281,16 +300,68 @@
                     choose("VOD Player Engine", "vodPlayer", choices);
                 }
             });
+            if (canSdr && engine === "exo_sdr" && global.APLAndroid.adjustTone && TV.tone) {
+                var sdr4k = TV.pref("sdr4kMode") === "4k" ? "4k" : "layout";
+                var rawSdrColor = TV.pref("sdrColorMode");
+                var sdrColor = (rawSdrColor === "p3" || rawSdrColor === "bt2020") ? rawSdrColor : "bt709";
+                TV.tone.fields.forEach(function (field) {
+                    var v = TV.tone.read(field), text = "";
+                    field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
+                    rows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
+                        run: function () { choose(field.label, field.key, field.options); } });
+                });
+                var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
+                rows.push({
+                    label: "SDR Render Resolution (Experimental)",
+                    value: sdr4k === "4k" ? "True 4K Buffer (3840\u00d72160)" : "1080p Layout (Default)",
+                    acc: "chevron",
+                    desc: "Controls the Media3 SurfaceHolder backing buffer for eligible 4K HDR/DV-base-layer SDR conversion on a physical 4K display. UI and overlays stay at 1920\u00d71080.",
+                    run: function () {
+                        choose("SDR Render Resolution", "sdr4kMode", [
+                            ["layout", "1080p Layout (Default)"],
+                            ["4k", "True 4K Buffer (3840\u00d72160)"]
+                        ]);
+                    }
+                });
+                rows.push({
+                    label: "SDR Output Color Gamut (Experimental)",
+                    value: sdrColor === "p3" ? "Display-P3 Wide SDR" : (sdrColor === "bt2020" ? "BT.2020 Non-Linear SDR" : "Rec.709 (Default)"),
+                    acc: "chevron",
+                    desc: "Tests non-HDR wide-gamut SDR output: Display-P3 via EGL/Surface dataspace, or BT.2020 non-linear (170M/Gamma 2.2 without linear FP16 so TVs/projectors stay in SDR instead of switching to HDR10). Falls back to Rec.709 if rejected.",
+                    run: function () {
+                        choose("SDR Output Color Gamut", "sdrColorMode", [
+                            ["bt709", "Rec.709 (Default)"],
+                            ["p3", "Display-P3 Wide SDR (Experimental)"],
+                            ["bt2020", "BT.2020 Non-Linear SDR (Experimental)"]
+                        ]);
+                    }
+                });
+                rows.push({
+                    label: "SDR Window Color Mode (Experimental)",
+                    value: sdrWin === "wide" ? "Wide Color Gamut" : "Default (sRGB UI)",
+                    acc: "chevron",
+                    desc: "Only applies when Display-P3 or BT.2020 SDR is selected on a wide-gamut display. Requests COLOR_MODE_WIDE_COLOR_GAMUT on the Activity Window to test whether SurfaceFlinger passes wide gamut through without clamping.",
+                    run: function () {
+                        choose("SDR Window Color Mode", "sdrWinColorMode", [
+                            ["default", "Default (sRGB UI)"],
+                            ["wide", "Wide Color Gamut (Experimental)"]
+                        ]);
+                    }
+                });
+                rows.push({ label: "P8 timing diagnostics", value: TV.pref("sdrTiming") === "on" ? "On" : "Off",
+                    acc: "chevron", desc: "Count possible metadata headers and compare timestamps during clear Profile 8 conversion. No effect on color. Starts on next play.",
+                    run: function () { choose("P8 timing diagnostics", "sdrTiming", [["off","Off"],["on","On"]]); } });
+            }
         }
-        if (TV.ANDROID) rows.push({
-            label: "Dolby Vision Profile 7 (ExoPlayer)",
-            value: TV.pref("dvP7Mode") === "hdr10" ? "Fallback to HDR10 (Experimental)" : "Native Dolby Vision (Default)",
+        if (TV.ANDROID && engine === "media3") rows.push({
+            label: "Dolby Vision Profile 7 (Default ExoPlayer)",
+            value: TV.pref("dvP7Mode") === "hdr10" ? "Use HDR10 base layer" : "Native Dolby Vision (Default)",
             acc: "chevron",
-            desc: "Default ExoPlayer can play Profile 7 in Dolby Vision or use its HDR10 base layer. Experimental SDR uses the base layer for conversion.",
+            desc: "Choose native Dolby Vision or the HDR10 base layer for Profile 7 movies in the default player.",
             run: function () {
                 choose("Dolby Vision Profile 7 (ExoPlayer)", "dvP7Mode", [
                     ["native", "Native Dolby Vision (Default)"],
-                    ["hdr10", "Fallback to HDR10 (Experimental)"]
+                    ["hdr10", "Use HDR10 base layer"]
                 ], function () {
                     try {
                         if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
@@ -979,7 +1050,17 @@
         var settings = {
             jsVersion: runVer,
             apkVersion: apkVersion(),
+            variant: global.TV_VARIANT || "official",
             vodPlayer: TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3",
+            sdr4kMode: TV.pref("sdr4kMode") === "4k" ? "4k" : "layout",
+            sdrColorMode: (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709",
+            sdrScene: TV.pref("sdrScene") || "auto",
+            sdrWhite: TV.pref("sdrWhite") || "75",
+            sdrGamma: TV.pref("sdrGamma") || "22",
+            sdrMid: TV.pref("sdrMid") || "0",
+            sdrTiming: TV.pref("sdrTiming") || "off",
+            sdrShadows: TV.pref("sdrShadows") || "0",
+            sdrWinColorMode: TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default",
             dvP7Mode: TV.pref("dvP7Mode") || "native",
             matchFrameRate: TV.pref("matchFrameRate") || "off",
             preferredQuality: TV.pref("preferredQuality") || "highest",

@@ -407,13 +407,9 @@ final class Scraper {
                     long elapsed = System.currentTimeMillis() - startedAt;
                     long remaining = DEADLINE_MS - elapsed;
                     if (remaining <= 0) break;
-                    boolean has4k = false;
-                    for (Hit h : deduped.values()) {
-                        if (resolutionRank(h.title) >= 3) { has4k = true; break; }
-                    }
-                    // Play / Versions: stop once enough hits are in. Background: stop only on a confirmed qualifying hit (below).
-                    // Play / Versions: stop once enough hits are in (Sunil: don't wait for slow sources).
-                    boolean enough = !background && (deduped.size() >= 4 || (has4k && deduped.size() >= 2));
+                    // A fast page of HD results says nothing about slower UHD indexes.
+                    // TorBox eligibility is known only after its cache check.
+                    boolean enough = !background && hasRd && !hasTb && enoughForEarlyExit(deduped);
                     if (elapsed >= FAST_EXIT_MIN_MS && enough) {
                         break;
                     }
@@ -439,7 +435,14 @@ final class Scraper {
                         break;
                     }
                 }
-                if (completed < total && !earlyHit) progress.fail(0);
+                if (completed < total && !earlyHit) {
+                    // Preserve Home's partial-success semantics. A truncated foreground list
+                    // needs the short cache lifetime in both the native and JS caches.
+                    if (background) progress.fail(0);
+                    else progress.hardFail();
+                    VodTrace.log("SCRAPE", "partial imdb=" + cleanImdb + " completed=" + completed + "/" + total
+                            + " uhd=" + countUhd(deduped.values()) + " ms=" + (System.currentTimeMillis() - startedAt));
+                }
             } catch (InterruptedException ie) {
                 progress.hardFail();
                 Thread.currentThread().interrupt();
@@ -536,13 +539,23 @@ final class Scraper {
             VodTrace.log("SCRAPE", "done imdb=" + cleanImdb + " bg=" + background + " early=false hits=" + deduped.size() + " out=" + out.length()
                     + " incomplete=" + result.incomplete + (result.holdHost.isEmpty() ? "" : " hold=" + result.holdHost) + " ms=" + (System.currentTimeMillis() - startedAt));
             if (!background && (out.length() > 0 || !result.incomplete)) {
-                SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS));
+                SCRAPE_CACHE.put(cacheKey, new CacheEntry(result, System.currentTimeMillis(), result.incomplete ? 60000L : (out.length() > 0 ? CACHE_TTL_MS : EMPTY_CACHE_TTL_MS)));
             }
             return result;
         } catch (Throwable ignored) {
             progress.hardFail();
             return progress.result(new JSONArray());
         }
+    }
+
+    private static int countUhd(Iterable<Hit> hits) {
+        int count = 0;
+        for (Hit h : hits) if (resolutionRank(h.title) >= 3 && !isCam(h.title)) count++;
+        return count;
+    }
+
+    private static boolean enoughForEarlyExit(Map<String, Hit> hits) {
+        return hits.size() >= 2 && countUhd(hits.values()) > 0;
     }
 
     private static int tierOf(long sizeBytes) {
@@ -637,8 +650,10 @@ final class Scraper {
             } else {
                 long bestSize = Math.max(existing.sizeBytes, size);
                 int bestSeeders = Math.max(existing.seeders, seeders);
-                boolean preferNew = seeders > existing.seeders
-                        || (seeders == existing.seeders && size > existing.sizeBytes);
+                // A second index may omit the resolution for the very same hash.
+                int quality = resolutionRank(normTitle) - resolutionRank(existing.title);
+                boolean preferNew = quality > 0 || (quality == 0 && (seeders > existing.seeders
+                        || (seeders == existing.seeders && size > existing.sizeBytes)));
                 String bestTitle = preferNew ? normTitle : existing.title;
                 String bestSource = preferNew ? source : existing.source;
                 deduped.put(normHash, new Hit(normHash, bestTitle, bestSize, bestSeeders, bestSource));
@@ -916,7 +931,7 @@ final class Scraper {
     private static final Pattern IDX_SEEDS = Pattern.compile("(?:\uD83D\uDC64|\uD83D\uDC65)\\s*(\\d+)");   // 👤 / 👥
     private static final Pattern IDX_SIZE = Pattern.compile("(?:\uD83D\uDCBE|\uD83D\uDCE6)\\s*([0-9]+(?:[.,][0-9]+)?)\\s*([KMGT])i?B", Pattern.CASE_INSENSITIVE);
     private static final Pattern IDX_SOURCE = Pattern.compile("(?:\u2699\uFE0F?|\uD83D\uDD17)\\s*([^\\n]+)");   // ⚙️ Torrentio, 🔗 MediaFusion
-    private static final Pattern IDX_RES = Pattern.compile("(?i)(2160p|4k|1080p|720p)");
+    private static final Pattern IDX_RES = Pattern.compile("(?i)(?<![A-Za-z0-9])(2160p|4k|uhd|1080p|720p)(?![A-Za-z0-9])");
 
     private static List<String[]> parseIndexes(String json) {
         List<String[]> out = new ArrayList<>();
@@ -1037,6 +1052,7 @@ final class Scraper {
      */
     private static List<Hit> scrapeIndex(String name, String base, String imdb, boolean isSeries, int season, int episode, ScrapeProgress progress) {
         List<Hit> hits = new ArrayList<>();
+        int rows = -1, hashed = 0;
         try {
             if (base.contains(MF_SECRET)) {
                 String secret = mediaFusionSecret(base);
@@ -1048,11 +1064,13 @@ final class Scraper {
             if (body == null || body.isEmpty()) return hits;
             JSONArray arr = new JSONObject(body).optJSONArray("streams");
             if (arr == null) return hits;
+            rows = arr.length();
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject st = arr.optJSONObject(i);
                 if (st == null) continue;
                 String hash = st.optString("infoHash", "").trim().toLowerCase(Locale.US);
                 if (!HEX40_PATTERN.matcher(hash).matches()) continue;
+                hashed++;
                 String text = st.optString("title", "");
                 if (text.isEmpty()) text = st.optString("description", "");
                 String label = st.optString("name", "");
@@ -1076,8 +1094,10 @@ final class Scraper {
             }
         } catch (Throwable ignored) {
             progress.fail(0);
+        } finally {
+            VodTrace.log("SCRAPE_IDX", "index=" + name + " imdb=" + imdb + " rows=" + rows
+                    + " hashes=" + hashed + " hits=" + hits.size() + " uhd=" + countUhd(hits));
         }
-        VodTrace.log("SCRAPE_IDX", "index=" + name + " imdb=" + imdb + " hits=" + hits.size());
         return hits;
     }
 

@@ -39,7 +39,9 @@ public class MainActivity extends Activity {
     private WebView web;
     private Player player;
     private volatile String pendingUrl = null;
-    private volatile boolean pendingSdr;
+    private volatile boolean pendingSdr, pendingUhd, pendingWide, pendingWcgWin;
+    private volatile ToneSettings pendingTone = ToneSettings.DEFAULT;
+    private volatile int pendingGamut = SdrWindow.GAMUT_BT709;
     private final java.util.List<String[]> pendingProps = new java.util.concurrent.CopyOnWriteArrayList<>();
     private Helper helper;
     private volatile boolean editing = false;
@@ -588,9 +590,15 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void typeText(String value, String kind) { runOnUiThread(() -> startTyping(value, kind)); }
         @JavascriptInterface public void typeEnd() { runOnUiThread(() -> endTyping(false, false)); }
         // Live TV and both VOD modes use the same Media3 bridge.
+        @JavascriptInterface public int toneSession() { return player == null ? 0 : player.toneSession(); }
+        @JavascriptInterface public boolean adjustTone(int session, String values) {
+            return player != null && player.adjustTone(session, values);
+        }
         @JavascriptInterface public boolean supportsExoSdr() { return android.os.Build.VERSION.SDK_INT >= 29; }
         @JavascriptInterface public void open(String url) {
-            pendingSdr = false;
+            pendingTone = ToneSettings.DEFAULT;
+            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
+            pendingGamut = SdrWindow.GAMUT_BT709;
             pendingUrl = url;
             pendingProps.clear();
         }
@@ -598,7 +606,7 @@ public class MainActivity extends Activity {
             String url = pendingUrl;
             pendingUrl = null;
             if (url == null) return;
-            player.open(url, pendingSdr);
+            player.open(url, pendingSdr, pendingUhd, pendingGamut, pendingWcgWin, pendingTone);
             for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
             pendingProps.clear();
             player.prepare();
@@ -607,6 +615,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void pause() { if (player != null) player.pause(); }
         @JavascriptInterface public void stop() { if (player != null) player.stop(); }
         @JavascriptInterface public void close() {
+            pendingTone = ToneSettings.DEFAULT;
+            pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
+            pendingGamut = SdrWindow.GAMUT_BT709;
             pendingUrl = null;
             pendingProps.clear();
             if (player != null) player.close();
@@ -623,6 +634,34 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void property(String key, String value) {
             if ("AURA_EXO_SDR".equals(key)) {
                 pendingSdr = pendingUrl != null && supportsExoSdr() && "1".equals(value);
+                if (!pendingSdr) {
+                    pendingUhd = pendingWide = pendingWcgWin = false;
+                    pendingGamut = SdrWindow.GAMUT_BT709;
+                }
+                return;
+            }
+            if ("AURA_SDR_4K".equals(key)) {
+                pendingUhd = pendingSdr && "1".equals(value);
+                return;
+            }
+            if ("AURA_SDR_TONE".equals(key)) {
+                pendingTone = pendingSdr ? ToneSettings.parse(value) : ToneSettings.DEFAULT;
+                return;
+            }
+            if ("AURA_SDR_GAMUT".equals(key)) {
+                pendingGamut = pendingSdr ? SdrWindow.parseGamut(value) : SdrWindow.GAMUT_BT709;
+                pendingWide = pendingSdr && pendingGamut != SdrWindow.GAMUT_BT709;
+                return;
+            }
+            if ("AURA_SDR_WIDE".equals(key)) {
+                boolean w = pendingSdr && "1".equals(value);
+                pendingWide = w;
+                if (!w) pendingGamut = SdrWindow.GAMUT_BT709;
+                else if (pendingGamut == SdrWindow.GAMUT_BT709) pendingGamut = SdrWindow.GAMUT_BT2020;
+                return;
+            }
+            if ("AURA_SDR_WCG_WIN".equals(key)) {
+                pendingWcgWin = pendingSdr && "1".equals(value);
                 return;
             }
             if ("AURA_LIVE".equals(key)) {

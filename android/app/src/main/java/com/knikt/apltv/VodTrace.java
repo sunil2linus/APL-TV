@@ -199,7 +199,12 @@ final class VodTrace {
                     }
                     sb.append("Display Supported Modes (").append(modes.length).append("): ").append(modeSet).append("\n");
                 }
-                sb.append("Display isHdr=").append(d.isHdr()).append(" isWideColorGamut=").append(d.isWideColorGamut()).append("\n");
+                sb.append("Display isHdr=").append(d.isHdr()).append(" isWideColorGamut=").append(d.isWideColorGamut());
+                if (Build.VERSION.SDK_INT >= 29) {
+                    android.graphics.ColorSpace pcs = d.getPreferredWideGamutColorSpace();
+                    sb.append(" prefWideCs=").append(pcs != null ? pcs.getName() : "none");
+                }
+                sb.append("\n");
                 Display.HdrCapabilities hc = d.getHdrCapabilities();
                 if (hc != null) {
                     int[] types = hc.getSupportedHdrTypes();
@@ -220,7 +225,8 @@ final class VodTrace {
                 String cmStr = cm == ActivityInfo.COLOR_MODE_HDR ? "HDR"
                     : cm == ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT ? "WIDE_COLOR_GAMUT"
                     : cm == ActivityInfo.COLOR_MODE_DEFAULT ? "DEFAULT" : String.valueOf(cm);
-                sb.append("Window ColorMode: ").append(cmStr).append("\n");
+                sb.append("Window ColorMode: ").append(cmStr)
+                  .append(" isWideColorGamut=").append(act.getWindow().isWideColorGamut()).append("\n");
             }
         } catch (Throwable t) {
             sb.append("Display inspection error: ").append(sanitize(t.getMessage())).append("\n");

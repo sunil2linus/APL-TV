@@ -227,7 +227,7 @@
     function lookup(item, tmdbId) {
         if (!KEY || !item) return Promise.resolve(null);
         var key = cacheKey(item), fly = key + (tmdbId ? "#" + tmdbId : "");
-        if (memo[key] && (!tmdbId || memo[key].tmdbId === tmdbId) && memo[key].lang === TV.lang) return Promise.resolve(memo[key]);
+        if (memo[key] && (!tmdbId || String(memo[key].tmdbId) === String(tmdbId)) && memo[key].lang === TV.lang) return Promise.resolve(memo[key]);
         if (inflight[fly]) return inflight[fly];
         var kind = item.kind === "series" ? "tv" : "movie";
         var lh = hintLangInfo(item);
@@ -235,7 +235,7 @@
             /* Kept in the language it was asked in: an app in Italian showed the French descriptions it kept from before
                (Reddit); one in another language is asked again */
             var savedLangOk = !saved || saved.none || !lh || !saved.olang || saved.olang === lh.code;
-            if (saved && savedLangOk && Date.now() - saved.at < MAX_AGE && (!tmdbId || saved.tmdbId === tmdbId || lh) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;
+            if (saved && savedLangOk && Date.now() - saved.at < MAX_AGE && (!tmdbId || String(saved.tmdbId) === String(tmdbId) || lh) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;
             var t = S.title(item.name || item.title);
             function bySearch() {
                 return search(kind, t.title || item.title, t.year || item.year, lh).then(function (r) {

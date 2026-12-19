@@ -35,7 +35,7 @@ for(const dev of ['tv','port','land']){
  {const {page,ctx}=await L.open(dev);await L.mountHome(page);await L.openSeeAll(page);await page.waitForTimeout(600);
   await page.evaluate(()=>{const o=qaRows[0].all[0];window.qaC0=document.querySelector('.wgrid .vod__gridin > .card.is-focused');o.name='In place';o.title='In place';o.year=1990;});
   await page.waitForTimeout(1800);await page.evaluate(()=>qaView.probed&&qaView.probed());await page.waitForTimeout(2200);
-  const r=await page.evaluate(()=>{const c=qaC0;return {cap:c.querySelector('.card__cap').textContent,year:c.querySelector('.card__sub').textContent,info:document.querySelector('.wgrid .wfocus__title')?.textContent}});
+  const r=await page.evaluate(()=>{const c=qaC0;return {cap:c.querySelector('.card__cap').textContent,year:c.querySelector('.card__sub').textContent,info:document.querySelector('.wgrid .wfocus__slot.is-cur .wfocus__title')?.textContent}});
   ck(dev+' M1: a title corrected in place shows on its card and in the header',r.cap==='In place'&&r.year==='1990'&&r.info==='In place',r);
   await ctx.close();}
  // M1 c: Top Rated, focus on the filters, a correction that moves the title, then Down
@@ -47,7 +47,7 @@ for(const dev of ['tv','port','land']){
   await page.evaluate(()=>{const f=qaRows[0].all.slice().sort((a,b)=>b.wVote-a.wVote)[0];window.qaF=f.id;qaExtra.push(Object.assign({},f,{name:'Harbor fixed',title:'Harbor fixed',wVote:0.5,rating:0.5}));});
   await page.waitForTimeout(1800);await page.evaluate(()=>qaView.probed&&qaView.probed());await page.waitForTimeout(2200);
   await L.key(page,'DOWN',1,500);
-  const r=await page.evaluate(()=>{const c=document.querySelector('.wgrid .vod__gridin > .card.is-focused');return {inP:0,cap:c&&c.querySelector('.card__cap').textContent,info:document.querySelector('.wgrid .wfocus__title')?.textContent}});
+  const r=await page.evaluate(()=>{const c=document.querySelector('.wgrid .vod__gridin > .card.is-focused');return {inP:0,cap:c&&c.querySelector('.card__cap').textContent,info:document.querySelector('.wgrid .wfocus__slot.is-cur .wfocus__title')?.textContent}});
   ck(dev+' M1: after a correction made with the filters focused, the header and the tile agree',inP&&r.cap&&r.cap===r.info,r);
   await ctx.close();}
 }

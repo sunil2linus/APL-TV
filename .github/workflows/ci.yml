@@ -23,7 +23,7 @@ jobs:
       - name: VOD checks (fork)
         run: node tools/test-vod.js && node tools/test-netspeed.js
       - name: ExoPlayer SDR routing and recovery
-        run: node tools/test-exo-sdr.js
+        run: node tools/test-exo-sdr.js && node tools/test-provider-denial.js && node tools/test-ui-recovery.js && python3 tools/test-tone.py
 
   android-compile:
     runs-on: ubuntu-24.04

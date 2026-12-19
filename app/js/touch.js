@@ -789,6 +789,11 @@
         var popItem = closest(target, ".osd__popitem");
         if (popEl && popEl.classList.contains("is-on")) {
             if (popItem) {
+                if (popEl.classList.contains("is-tone")) {
+                    var arrow = closest(target, ".tone-step");
+                    TV.osd.toneAction(Number(popItem.getAttribute("data-i")), arrow ? Number(arrow.getAttribute("data-step")) : 0);
+                    return;
+                }
                 stepToInList(popEl.querySelectorAll(".osd__popitem"), popItem, K.UP, K.DOWN);
                 sendOk();
                 return;

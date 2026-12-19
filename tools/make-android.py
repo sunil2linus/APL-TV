@@ -4,7 +4,7 @@
     python tools/make-android.py --release    the package for GitHub Releases: no personal file
     python tools/make-android.py --dev        your own devices, with the development log (js/dev.local.js)
 
-Needs a JDK 17+, the Android SDK (platforms/android-35, build-tools/35.0.0) and Gradle 8.10:
+Needs a JDK 17+, the Android SDK (platforms/android-36, build-tools/35.0.0, NDK r28c) and Gradle 8.10:
     ANDROID_HOME (default E:/Android/Sdk), GRADLE (default E:/Android/gradle-8.10.2/bin/gradle.bat),
     JAVA_HOME (default: the Temurin JDK 21 of this PC), GRADLE_USER_HOME (default E:/Android/gradle-home).
 
@@ -33,6 +33,10 @@ variant = sys.argv[sys.argv.index("--variant") + 1] if "--variant" in sys.argv e
 if variant not in VARIANTS:
     sys.exit("--variant: one of " + ", ".join(v for v in VARIANTS if v))
 app_id, app_label, banner_sub = VARIANTS[variant]
+# Compile both ARM libraries from this checkout, including on incremental release builds.
+if not os.environ.get("ANDROID_NDK_HOME"):
+    os.environ["ANDROID_NDK_HOME"] = os.path.join(os.environ.get("ANDROID_HOME", "E:/Android/Sdk"), "ndk", "28.2.13676358")
+subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build-sdr-window.py")], check=True)
 dev = "--dev" in sys.argv and not release
 out = os.path.join(ROOT, "dist")
 

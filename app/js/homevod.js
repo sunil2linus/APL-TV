@@ -1301,6 +1301,7 @@
     /* ---------- Unified Home View (TV.views.home) ---------- */
     function makeView() {
         var v = TV.vodView({
+            myListItems: myListItems,
             id: ID,
             lang: function (it) {
                 var l = it.tLang || it.wLang || (it.isTeluguTmdb ? "te" : "") || SOUND_LANG[it.id] || "";
@@ -1350,7 +1351,7 @@
 
                     if (cfg.showMyList) {
                         var ml = myListItems();
-                        rows.push({ title: T("My List"), items: ml.slice(0, ROW_MAX), all: ml });
+                        rows.push({ myList: true, title: T("My List"), items: ml.slice(0, ROW_MAX), all: ml });
                     }
                     if (cfg.showRecommended) {
                         rows.push({ title: "Recommended for You", items: rec.slice(0, ROW_MAX), all: rec, sub: "From what you watch" });

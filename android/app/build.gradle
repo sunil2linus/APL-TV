@@ -11,6 +11,8 @@ def parts = aplVersion.tokenize(".").collect { it as int } + [0, 0, 0, 0]
 android {
     namespace "com.knikt.apltv"
     compileSdk 36
+    sourceSets.main.assets.srcDir("src/tone/assets")
+    sourceSets.main.jniLibs.srcDir("build/sdr-libs")
 
     defaultConfig {
         // fork: installs beside the official app; tools/make-android.py --variant world: APL TV World, beside this one

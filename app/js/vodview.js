@@ -87,14 +87,6 @@
             };
             /* Phones: a flick of the page comes to rest with a row right under the plot (or the hero at the top),
                a row's own flick brings that row up there too, and the last row can come up that far */
-            function stripTops() {
-                if (!strips.length) return [];
-                if (!strips[0].root.offsetParent) return strips.map(rowTop);
-                if (!page._stripTops || page._stripTops.length !== strips.length) {
-                    page._stripTops = strips.map(rowTop);
-                }
-                return page._stripTops;
-            }
             page._vodSnapY = function (y) {
                 var spot = spotY(), tops = stripTops(), best = featured.length ? 0 : -1, bestD = featured.length ? Math.abs(y) : 1e9;
                 for (var i = 0; i < tops.length; i++) {
@@ -171,7 +163,7 @@
             var ib = !it.virtual ? (iptvQual[it.id] || titleBadge(it) || ((it.url || it.sid || it.seriesId) ? "IPTV" : "")) : "";
             return qRank(sb) >= qRank(ib) ? (sb || ib) : ib;
         }
-        function probeQuality(it, tid, onDone) {
+        function probeQuality(it, tid, onDone, onPlot) {
             var S2 = TV.stremio, type = it.kind === "series" ? "series" : "movie";
             if (tid && S2 && S2.account && S2.account() && S2.knownHas && S2.knownHas(type, tid) === null) {
                 S2.wantHas(type, tid, function () { onDone(); }, true);
@@ -180,6 +172,8 @@
                 iptvQual[it.id] = "";
                 var p = it.kind === "movie" ? (D.vodInfo && D.vodInfo(it)) : (D.seriesInfo && D.seriesInfo(it));
                 if (p && p.then) p.then(function (r) {
+                    var plot = r && r.info && (r.info.plot || r.info.description);
+                    if (plot) { it._plot = plot; if (onPlot) onPlot(plot); }
                     var v = null;
                     if (it.kind === "movie") v = r && r.info && r.info.video;
                     else if (r && r.seasons) {
@@ -202,9 +196,12 @@
             fillInfo(info, it, function () { return infoOf === it; });
         }
         /* See All's header: the same rule. g.infoSig is what it shows. */
+        function headerSig(it) {
+            return gridSig(it) + "~" + (it._plot || it.plot || (it._ref && it._ref.ov) || "");
+        }
         function gridInfo(g, it, force) {
-            if (!it || (!force && g.infoOf === it && g.infoSig === gridSig(it))) return;
-            g.infoOf = it; g.infoSig = gridSig(it);
+            if (!it || (!force && g.infoOf === it && g.infoSig === headerSig(it))) return;
+            g.infoOf = it; g.infoSig = headerSig(it);
             fillInfo(g.info, it, function () { return grid === g && g.infoOf === it; });
         }
         TV.onSettle = TV.onSettle || [];
@@ -281,7 +278,10 @@
             stopPlotScroll(box);
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
             var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
-            var initPlot = (cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "";
+            var initPlot = String((cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "").trim();
+            var revision = box._revision = (box._revision || 0) + 1;
+            var selected = still;
+            still = function () { return box._revision === revision && selected(); };
             // Two stacked slots inside a relative stage: when the title changes, the old slot fades out (1 -> 0)
             // at the exact same time the new slot fades in (0 -> 1) with zero blank flash.
             var fresh = !box._stage || !box.contains(box._stage);
@@ -323,8 +323,20 @@
             box._mTimer = setTimeout(function () {
                 box._mTimer = null;
                 if (!still()) return;
-                var tid = it.tmdb || (it._ref && it._ref.id) || 0;
-                probeQuality(it, tid, paintMeta);
+                var tid = (it._ref && it._ref.id) || it.tmdb || 0;
+                // The provider response already used for the quality badge also carries Detail's plot.
+                probeQuality(it, tid, paintMeta, function (text) { if (!initPlot && !(lastM && lastM.overview)) setPlot(text); });
+                function missingPlot() {
+                    if (!still() || initPlot || slot._pEl.textContent || !it.virtual || !TV.stremio || !TV.stremio.synopsis) return;
+                    // Don't send metadata requests for tiles crossed during a swipe.
+                    box._mTimer = setTimeout(function () {
+                        box._mTimer = null;
+                        if (!still()) return;
+                        TV.stremio.synopsis(it).then(function (text) {
+                            if (text && still()) { it._plot = text; setPlot(text); }
+                        }, function () {});
+                    }, 450);
+                }
                 if (TV.meta && TV.meta.enabled()) {
                     TV.meta.lookup(it, tid || undefined).then(function (m) {
                         if (!still()) return;
@@ -345,17 +357,9 @@
                                 return;
                             }
                         }
-                        if (!initPlot && !it.virtual && D.details) {
-                            D.details(it).then(function (d) {
-                                if (d && d.plot) { it._plot = d.plot; setPlot(d.plot); }
-                            }, function () {});
-                        }
-                    });
-                } else if (!initPlot && !it.virtual && D.details) {
-                    D.details(it).then(function (d) {
-                        if (d && d.plot) { it._plot = d.plot; setPlot(d.plot); }
-                    }, function () {});
-                }
+                        missingPlot();
+                    }, missingPlot);
+                } else missingPlot();
             }, cached ? 40 : 80);
         }
 
@@ -427,7 +431,7 @@
         function rowItems(row) {
             var items = row.items || [];
             // a poster row ends with a See All card: the whole list on a page of its own
-            if ((row.kind || "poster") === "poster" && items.length) items = items.concat([{ seeAll: true, title: row.title, all: row.all || items, def: row.def || null, id: "seeall:" + row.title }]);
+            if ((row.kind || "poster") === "poster" && items.length) items = items.concat([{ seeAll: true, myList: !!row.myList, title: row.title, all: row.all || items, def: row.def || null, id: "seeall:" + row.title }]);
             return items;
         }
         /* a kept card, for its title's new item (the See All card: its list and count) */
@@ -652,7 +656,9 @@
                 return r.title + ":" + itemsSig(r.items);
             }).join("|");
         }
+        var listChanged = false;
         function render() {
+            listChanged = false;
             dirty = false;
             if (!page) build();
             var mine = ++token;
@@ -720,6 +726,14 @@
             if (!(y > 100)) return 380;
             spotAt = { k: land, y: y };
             return y;
+        }
+        function stripTops() {
+            if (!strips.length) return [];
+            if (!strips[0].root.offsetParent) return strips.map(rowTop);
+            if (!page._stripTops || page._stripTops.length !== strips.length) {
+                page._stripTops = strips.map(rowTop);
+            }
+            return page._stripTops;
         }
         function rowTop(s) {
             if (rowPad < 0 && s.root.offsetParent) rowPad = parseFloat(global.getComputedStyle(s.root).paddingTop) || 0;
@@ -966,7 +980,7 @@
             g.i = 0;
             /* the same title, drawn as it is now: the header keeps it (no redraw). Corrected: drawn again, its new
                identity taken only once its contents are (1.5.0.18 audit M1: the header read the old name) */
-            if (g.cards.length) { if (g.infoOf && next[j] && g.infoOf.id === next[j].id && g.infoSig === gridSig(next[j])) g.infoOf = next[j]; focusGrid(j); }
+            if (g.cards.length) focusGrid(j);
             else { g.info.innerHTML = "<div style='font-size:28px;color:rgba(255,255,255,0.7);margin-top:60px'>No titles with these filters.</div>"; g.infoOf = null; }
         }
         function sameIds(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i].id !== b[i].id) return false; return true; }
@@ -1059,7 +1073,7 @@
                 focusGrid(idx);
                 if (TV.sound && TV.sound.select) TV.sound.select();
                 var it = g.items[idx];
-                if (it) TV.detail.open(it);
+                if (it) openGridDetail(g, it);
             };
             g.inner._vodOnTouchScrollY = function (y) {
                 if (grid !== g) return;
@@ -1235,6 +1249,9 @@
                     // compared with the title as the grid last took it (g.sigs), not the object: a feed that corrects
                     // the same object in place looked unchanged (1.5.0.18 audit M1)
                     var o = g.src[at - 1], sig = gridSig(x);
+                    if (!o.plot && x.plot) o.plot = x.plot;
+                    if (!o._plot && x._plot) o._plot = x._plot;
+                    if (g.infoOf === o && !g.inPills && g.infoSig !== headerSig(o)) gridInfo(g, o);
                     if ((g.sigs[x.id] || gridSig(o)) !== sig) { g.src[at - 1] = x; g.sigs[x.id] = sig; fixed++; }
                 });
                 if (g.src.length === n0 && !fixed) return;
@@ -1244,14 +1261,25 @@
             });
         }
         var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);
+        function openGridDetail(g, it) {
+            TV.detail.open(it, { onClose: function () {
+                if (grid !== g || g.inPills || g.items[g.i] !== it) return;
+                var box = g.info, slot = box._slots && box._slots[box._cur];
+                // Detail may have populated the provider plot or the metadata cache.
+                if (!slot || !slot._pEl.textContent) gridInfo(g, it, true);
+            } });
+        }
         function closeGrid() {
             if (!grid) return;
             clearTimeout(grid.pendT);
+            clearTimeout(grid.info._mTimer);
+            stopPlotScroll(grid.info);
             TV.card.releaseAll(grid.held || []);
             grid.held = [];
             if (grid.el.parentNode) grid.el.parentNode.removeChild(grid.el);
             grid = null;
             TV.popNav(gridScreen);
+            if (visible && listChanged) render();
             if (visible) paint(true);
         }
         function pillOk(g) {
@@ -1300,7 +1328,7 @@
                 if (!g) return;
                 if (g.inPills) { pillOk(g); return; }
                 var it = g.items[g.i];
-                if (it) TV.detail.open(it);
+                if (it) openGridDetail(g, it);
             },
             longOk: function () { var g = grid, it = g && !g.inPills && g.items[g.i]; if (it) TV.titleMenu(it, function () {}, {}); }
         };
@@ -1471,7 +1499,21 @@
         // ignore data.js's own Home-tab list rebuilds ("genre", "trend", "top", "virtual") triggered every 5 s by stremio.js onHas:
         // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
         var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
-        D.onChange(function (what) { if (!SKIP_EVT[what]) changed(); });
+        D.onChange(function (what) {
+            if (what === "mylist") {
+                // This event covers both Detail and the long-press menu. Back can beat the 220 ms timer.
+                listChanged = dirty = true;
+                if (grid && grid.row.myList && cfg.myListItems) {
+                    var g = grid, cur = g.items[g.i], oldIndex = g.i;
+                    g.src = cfg.myListItems();
+                    syncPills(g);
+                    var remaining = filtered(g);
+                    var keep = cur && D.inMyList(cur.id) ? cur : remaining[Math.min(oldIndex, remaining.length - 1)];
+                    refill(g, keep && keep.id);
+                }
+                if (visible && !grid && TV.topNav() === TV.shell.screen) render();
+            } else if (!SKIP_EVT[what]) changed();
+        });
         var homeCfgSub = false;
         function bindHomeConfig() {
             if (!homeCfgSub && TV.homeConfig && TV.homeConfig.onChange) {

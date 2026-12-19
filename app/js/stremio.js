@@ -578,6 +578,7 @@
     }
     function onClear(fn) { if (typeof fn === "function") clearListeners.push(fn); }
     function clearHas(keepHits) {
+        tbDeniedUntil = 0;
         hasGen++;
         if (keepHits) {
             var kept = {};
@@ -639,17 +640,28 @@
     var NATIVE_INDEXES = [
         { name: "Torrentio", url: "https://torrentio.strem.fun" },
         { name: "TorrentsDB", url: "https://torrentsdb.com", bg: false },   // rate-limits hard: Play / Versions only
-        // MediaFusion (Indian release sites such as TamilMV / TamilBlasters): {mf} = a settings code the APK makes once
-        // (default settings, no debrid service), APKs from 1.4.17.218. StremThru Torz: its P2P store, base64 of
-        // {"stores":[{"c":"p2p","t":""}]}. Both Play / Versions only, as shared ElfHosted instances.
-        { name: "MediaFusion", url: "https://mediafusion.elfhosted.com/{mf}", bg: false },
         { name: "Torz", url: "https://stremthru.elfhosted.com/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==", bg: false }
     ];
-    (function syncNativeIndexes() {
-        var b = global.APLAndroid;
-        if (!TV.ANDROID || !b || !b.setScraperIndexes) return;
-        try { b.setScraperIndexes(JSON.stringify(NATIVE_INDEXES)); } catch (e) {}
-    })();
+    // The public MediaFusion instance disables P2P. The native resolver needs infoHash,
+    // so only ask a user-supplied hash index. Never provision a remote debrid account.
+    function mfIndex(value) {
+        var m = /^https:\/\/([a-z0-9.-]+)(?::\d{1,5})?\/(?:[a-z0-9_.~%=-]+\/)*manifest\.json$/i.exec(value);
+        return m && !/^mediafusion\.elfhosted\.com\.?$/i.test(m[1]) && !/\/\.\.?\//.test(value)
+            ? value.replace(/\/manifest\.json$/i, "") : "";
+    }
+    function syncNativeIndexes(value) {
+        var b = global.APLAndroid, url = mfIndex(value), indexes = NATIVE_INDEXES.slice();
+        if (!TV.ANDROID || !b || !b.setScraperIndexes || (value && !url)) return false;
+        if (url) indexes.push({ name: "MediaFusion", url: url, bg: false });
+        try { b.setScraperIndexes(JSON.stringify(indexes)); return true; } catch (e) { return false; }
+    }
+    function setMediaFusion(value) {
+        if (!syncNativeIndexes(value)) return false;
+        TV.save("mfIndex", value);
+        cache = {};
+        return true;
+    }
+    if (!syncNativeIndexes(TV.load("mfIndex", "")) && TV.ANDROID) syncNativeIndexes("");
     var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://eztvx.to"].concat(
         NATIVE_INDEXES.filter(function (x) { return x.bg !== false; }).map(function (x) { return x.url; })
     );
@@ -1286,6 +1298,18 @@
             return { seasons: seasons, info: { plot: (m && m.description) || item.plot || "", tmdb: "" } };
         });
     }
+    // Only a settled selection with no plot and an already known IMDb ID gets this fallback.
+    // Share the normal background budget and never run a stream search or episode load here.
+    function synopsis(item) {
+        var type = item.kind === "series" ? "series" : "movie";
+        var id = imdbs[hk(type, (item._ref && item._ref.id) || item.tmdb)];
+        if (!/^tt\d+$/.test(id || "") || TV.lang !== "en") return Promise.resolve("");
+        var url = CINEMETA + "/meta/" + type + "/" + id + ".json";
+        if (TV.vodBudget && (TV.vodBudget.wait(url, false) || TV.vodBudget.reserve(url, false))) return Promise.resolve("");
+        return getJSON(url, 4000, false).then(function (j) {
+            return String(j && j.meta && j.meta.description || "").trim();
+        });
+    }
     function info(item) {
         var src = src0(item.src);
         function d(m) {
@@ -1864,8 +1888,14 @@
     var resolvedDebrid = {};
     var RESOLVED_DEBRID_TTL = 15 * 60 * 1000;
     function isDebridUri(u) { return /^debrid:\/\//i.test(String(u || "")); }
+    // A plan refusal applies to the account, not a bad file. Keep other providers eligible.
+    var tbDeniedUntil = 0, tbDenied = "TorBox API access denied by plan";
+    function tbBlocked(link) {
+        return Date.now() < tbDeniedUntil && /^debrid:\/\/tb\//i.test(link);
+    }
     function resolveLink(link) {
         if (isDebridUri(link)) {
+            if (tbBlocked(link)) return Promise.reject(new Error(tbDenied));
             var hit = resolvedDebrid[link];
             if (hit && (Date.now() - hit.at) < RESOLVED_DEBRID_TTL) {
                 return Promise.resolve(hit.url);
@@ -1879,6 +1909,11 @@
                 if (res && res.url && !res.error) {
                     resolvedDebrid[link] = { url: res.url, at: Date.now() };
                     return res.url;
+                }
+                if (/^debrid:\/\/tb\//i.test(link) && /TorBox (?:API access denied by plan|error \(403\): API feature not available on your plan)/i.test(res && res.error || "")) {
+                    tbDeniedUntil = Date.now() + 60000;
+                    TV.log("TorBox plan denied API access. Skipping TorBox for 60 seconds.");
+                    throw new Error(tbDenied);
                 }
                 throw new Error((res && res.error) || "Debrid resolution failed");
             });
@@ -1900,7 +1935,8 @@
                 TV.stremio._lastLink = pickedLink;
                 TV.stremio._lastStreamText = streamTextByLink[pickedLink] || "";
                 return u;
-            }).catch(function () {
+            }).catch(function (err) {
+                if (err && err.message === tbDenied) throw err;
                 markFailed(pickedLink);
                 forget(cu);
                 TV.toast("Not cached · trying next link…");
@@ -1997,7 +2033,9 @@
                 if (hkF && seenH[hkF]) dupH.push(x);
                 else { if (hkF) seenH[hkF] = 1; distinct.push(x); }
             });
-            var candidates = (distinct.length ? distinct : fresh).slice(0, 5), idx = 0, lastErr = null;
+            var available = distinct.length ? distinct : fresh;
+            var candidates = available.filter(function (x) { return !tbBlocked(x.link); }).slice(0, 5);
+            var idx = 0, lastErr = candidates.length ? null : new Error(tbDenied);
             function tryNext() {
                 if (idx >= candidates.length) {
                     var e3 = lastErr || new Error("No playable stream found after " + candidates.length + " links.");
@@ -2014,6 +2052,13 @@
                     return resolved;
                 }, function (err) {
                     lastErr = err;
+                    if (err && err.message === tbDenied) {
+                        // A working RD or other candidate may be below the first five TorBox entries.
+                        candidates = candidates.slice(0, idx).concat(available.slice(idx).filter(function (v) {
+                            return !tbBlocked(v.link);
+                        }).slice(0, 5 - idx));
+                        return tryNext();
+                    }
                     markFailed(x.link);
                     TV.log("stremio: link " + idx + " failed: " + (err && err.message || err));
                     return tryNext();
@@ -2092,7 +2137,7 @@
         if (hkF) failedHashes[hkF] = now;
         delete resolvedDebrid[link];
     }
-    TV.stremio = { load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
+    TV.stremio = { setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
