@@ -145,9 +145,19 @@
     }
     /* An addon's answer, through the helper when the screen refuses to read it directly */
     function getJSON(url, timeout, playback, job, onSend) {
+        // Cinemeta title metadata is also read for IMDb ratings. Reuse that JSON,
+        // preserving the helper fallback for devices where direct XHR is blocked.
+        if (!job && !onSend && TV.fetchJSON && url.indexOf(CINEMETA + "/meta/") === 0) {
+            return TV.fetchJSON(url, { timeout: timeout || 20000, noProxy: true, playback: playback }).catch(function (e) {
+                if (e && e.status === 0 && TV.helper && TV.helper.sget) {
+                    return TV.helper.sget(url, { accept: "application/json" }, timeout || 20000).then(JSON.parse);
+                }
+                throw e;
+            });
+        }
         return sendRequest(url, playback, job, function () {
             if (onSend) onSend();
-            return TV.http(url, { headers: { "Accept": "application/json" }, timeout: timeout || 20000 });
+            return TV.http(url, { headers: { "Accept": "application/json" }, timeout: timeout || 20000, shareRead: !job && !onSend });
         }).then(function (r) {
             if (TV.vodBudget) TV.vodBudget.note(url, r, playback);
             if (job && job.expired) throw new Error("Check expired");
@@ -578,7 +588,7 @@
     }
     function onClear(fn) { if (typeof fn === "function") clearListeners.push(fn); }
     function clearHas(keepHits) {
-        tbDeniedUntil = 0;
+        providerBlocks = {};
         hasGen++;
         if (keepHits) {
             var kept = {};
@@ -592,7 +602,7 @@
         cache = {}; inflightVersions = {};
         hasQueue = []; deepQueue = []; hasWaiting = {}; retryQueue = []; staleTried = {};
         syncCatalog(true);
-        failedDebrid = {}; failedHashes = {}; resolvedDebrid = {};
+        failedDebrid = {}; failedHashes = {}; resolvedDebrid = {}; resolvingDebrid = {};
         addonFails = {}; addonDownUntil = {}; addonParkCycles = {};
         hasTimeouts = 0; nativePartialCooldownUntil = 0; nativeHoldHost = "";
         clearTimeout(retryTimer); retryTimer = null;
@@ -1885,17 +1895,26 @@
             });
         }, function () { return []; });
     }
-    var resolvedDebrid = {};
+    var resolvedDebrid = {}, resolvingDebrid = {};
     var RESOLVED_DEBRID_TTL = 15 * 60 * 1000;
     function isDebridUri(u) { return /^debrid:\/\//i.test(String(u || "")); }
-    // A plan refusal applies to the account, not a bad file. Keep other providers eligible.
-    var tbDeniedUntil = 0, tbDenied = "TorBox API access denied by plan";
-    function tbBlocked(link) {
-        return Date.now() < tbDeniedUntil && /^debrid:\/\/tb\//i.test(link);
+    // Account holds must not mark individual releases as bad or suppress other providers.
+    var providerBlocks = {}, tbDenied = "TorBox API access denied by plan";
+    function debridProvider(link) {
+        var m = /^debrid:\/\/(tb|rd)\//i.exec(String(link));
+        return m ? m[1].toLowerCase() : "";
+    }
+    function blockedReason(link) {
+        var hold = providerBlocks[debridProvider(link)];
+        return hold && Date.now() < hold.until ? hold.message : "";
+    }
+    function providerError(err) {
+        return err && (err.message === tbDenied || /^(TorBox|Real-Debrid) API cooling down$/.test(err.message));
     }
     function resolveLink(link) {
         if (isDebridUri(link)) {
-            if (tbBlocked(link)) return Promise.reject(new Error(tbDenied));
+            var blocked = blockedReason(link);
+            if (blocked) return Promise.reject(new Error(blocked));
             var hit = resolvedDebrid[link];
             if (hit && (Date.now() - hit.at) < RESOLVED_DEBRID_TTL) {
                 return Promise.resolve(hit.url);
@@ -1903,20 +1922,33 @@
             if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.resolveDebridAsync) {
                 return Promise.reject(new Error("Debrid resolution failed"));
             }
-            return auraCall(function (reqId) {
+            var active = resolvingDebrid;
+            if (active[link]) return active[link];
+            var request = auraCall(function (reqId) {
                 global.APLAndroid.resolveDebridAsync(reqId, link);
             }, 30000).then(function (res) {
+                if (active !== resolvingDebrid) throw new Error("Provider configuration changed");
                 if (res && res.url && !res.error) {
                     resolvedDebrid[link] = { url: res.url, at: Date.now() };
                     return res.url;
                 }
                 if (/^debrid:\/\/tb\//i.test(link) && /TorBox (?:API access denied by plan|error \(403\): API feature not available on your plan)/i.test(res && res.error || "")) {
-                    tbDeniedUntil = Date.now() + 60000;
-                    TV.log("TorBox plan denied API access. Skipping TorBox for 60 seconds.");
+                    providerBlocks.tb = { message: tbDenied, until: Number(res.retryAt) || Date.now() + 60000 };
+                    TV.log("TorBox plan denied API access. Pausing TorBox.");
                     throw new Error(tbDenied);
+                }
+                var provider = debridProvider(link);
+                if (provider && res && Number(res.retryAt) > Date.now()) {
+                    var message = (provider === "tb" ? "TorBox" : "Real-Debrid") + " API cooling down";
+                    providerBlocks[provider] = { message: message, until: Number(res.retryAt) };
+                    throw new Error(message);
                 }
                 throw new Error((res && res.error) || "Debrid resolution failed");
             });
+            active[link] = request;
+            function done() { delete active[link]; }
+            request.then(done, done);
+            return request;
         }
         return isLocalLink(link) ? engine().then(function () { return link; }) : Promise.resolve(link);
     }
@@ -1936,7 +1968,7 @@
                 TV.stremio._lastStreamText = streamTextByLink[pickedLink] || "";
                 return u;
             }).catch(function (err) {
-                if (err && err.message === tbDenied) throw err;
+                if (providerError(err)) throw err;
                 markFailed(pickedLink);
                 forget(cu);
                 TV.toast("Not cached · trying next link…");
@@ -2027,15 +2059,16 @@
                 return Promise.reject(e2);
             }
             // Deduplicate identical infoHashes for the same provider when building failover candidates
-            var seenH = {}, distinct = [], dupH = [];
+            var seenH = {}, distinct = [];
             fresh.forEach(function (x) {
                 var hkF = hashFailKey(x.link);
-                if (hkF && seenH[hkF]) dupH.push(x);
-                else { if (hkF) seenH[hkF] = 1; distinct.push(x); }
+                if (hkF && seenH[hkF]) return;
+                if (hkF) seenH[hkF] = 1;
+                distinct.push(x);
             });
-            var available = distinct.length ? distinct : fresh;
-            var candidates = available.filter(function (x) { return !tbBlocked(x.link); }).slice(0, 5);
-            var idx = 0, lastErr = candidates.length ? null : new Error(tbDenied);
+            var available = distinct.length ? distinct : fresh, attempted = Object.create(null);
+            var candidates = available.filter(function (x) { return !blockedReason(x.link); }).slice(0, 5);
+            var idx = 0, lastErr = candidates.length ? null : new Error(blockedReason(available[0].link));
             function tryNext() {
                 if (idx >= candidates.length) {
                     var e3 = lastErr || new Error("No playable stream found after " + candidates.length + " links.");
@@ -2043,6 +2076,7 @@
                     return Promise.reject(e3);
                 }
                 var x = candidates[idx++];
+                attempted[x.link] = true;
                 if (idx > 1) TV.toast("Link " + (idx - 1) + " unavailable · trying next (" + idx + "/" + candidates.length + ")…");
                 TV.log("stremio: trying " + idx + "/" + candidates.length + " " + x.label);
                 return resolveLink(x.link).then(function (resolved) {
@@ -2052,10 +2086,10 @@
                     return resolved;
                 }, function (err) {
                     lastErr = err;
-                    if (err && err.message === tbDenied) {
-                        // A working RD or other candidate may be below the first five TorBox entries.
-                        candidates = candidates.slice(0, idx).concat(available.slice(idx).filter(function (v) {
-                            return !tbBlocked(v.link);
+                    if (providerError(err)) {
+                        // Another provider may be below the first five entries.
+                        candidates = candidates.slice(0, idx).concat(available.filter(function (v) {
+                            return !attempted[v.link] && !blockedReason(v.link);
                         }).slice(0, 5 - idx));
                         return tryNext();
                     }

@@ -21,7 +21,7 @@ jobs:
       - name: APL TV checks
         run: python3 tools/check.py
       - name: VOD checks (fork)
-        run: node tools/test-vod.js && node tools/test-netspeed.js
+        run: node tools/test-vod.js && node tools/test-api-reads.js && node tools/test-netspeed.js
       - name: ExoPlayer SDR routing and recovery
         run: node tools/test-exo-sdr.js && node tools/test-provider-denial.js && node tools/test-ui-recovery.js && python3 tools/test-tone.py
 

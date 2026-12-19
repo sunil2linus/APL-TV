@@ -25,7 +25,7 @@
     }
     function tmdbReq(url, k, timeout, playback) {
         k = String(k || "").trim();
-        var opts = { timeout: timeout || 15000, noProxy: true };
+        var opts = { timeout: timeout || 15000, noProxy: true, budgetHandled: true };
         if (TV.vodBudget.wait(url, playback)) {
             var blocked = new Error("TMDB cooling down");
             blocked.status = 429;
@@ -68,11 +68,27 @@
     /* A title's IMDb id alone (a small request: Stremio's addons want it, js/stremio.js keeps it) */
     /* strict (the background check, js/stremio.js): a request that failed (no network, timeout, 429, 5xx) rejects instead
        of answering "", so it is retried rather than saved for a day as "no IMDb id". A 404 is still "". */
+    // /external_ids is already included in a full title response. Use that answer
+    // even when another card for the same title has a different provider ID.
+    var imdbIds = new Map();
+    function rememberId(kind, id, value) {
+        if (id && /^tt\d+$/.test(value || "")) {
+            if (imdbIds.size >= 512) imdbIds.delete(imdbIds.keys().next().value);
+            imdbIds.set(kind + "/" + id, value);
+        }
+    }
     function imdbIdOf(kind, id, playback, strict) {
         if (!KEY || !id) return Promise.resolve("");
-        return tmdb("/" + (kind === "series" || kind === "tv" ? "tv" : "movie") + "/" + id + "/external_ids", "", playback).then(function (j) { return (j && j.imdb_id) || ""; }, function (e) {
+        kind = kind === "series" || kind === "tv" ? "tv" : "movie";
+        var knownId = imdbIds.get(kind + "/" + id);
+        if (knownId) return Promise.resolve(knownId);
+        return tmdb("/" + kind + "/" + id + "/external_ids", "", playback).then(function (j) {
+            var value = (j && j.imdb_id) || "";
+            rememberId(kind, id, value);
+            return value;
+        }, function (e) {
             var st = (e && e.status) || 0;
-            if (strict && !(st >= 400 && st < 500 && st !== 408 && st !== 429)) throw e;
+            if (strict && st !== 404) throw e;
             return "";
         });
     }
@@ -189,6 +205,7 @@
     function details(kind, id) {
         var lang = TV.locale;
         return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords&include_image_language=" + TV.lang + ",en,null&include_video_language=" + TV.lang + ",en,null").then(function (d) {
+            rememberId(kind, d.id, d.imdb_id || (d.external_ids && d.external_ids.imdb_id));
             var needEn = !d.overview && TV.lang !== "en";
             return (needEn ? tmdb("/" + kind + "/" + id, "language=en-US").then(function (en) { d.overview = en.overview; d.tagline = d.tagline || en.tagline; return d; }, function () { return d; }) : Promise.resolve(d));
         }).then(function (d) {
@@ -259,6 +276,7 @@
             var mk = Object.keys(memo);
             if (mk.length >= 250) delete memo[mk[0]];
             memo[key] = m;
+            if (m) rememberId(kind, m.tmdbId, m.imdbId);
             if (m && TV.data && TV.data.checkTheme) TV.data.checkTheme(item, m);
             return m;
         }, function (e) { delete inflight[fly]; TV.log("meta " + item.title + ": " + e.message); return null; });
@@ -794,7 +812,8 @@
 
     function setKey(k) {
         KEY = String(k || "").trim() || (global.TV_KEYS && global.TV_KEYS.tmdb) || "";
-        memo = {}; inflight = {}; certMemo = {};
+        memo = {}; inflight = {}; certMemo = {}; imdbIds.clear();
+        if (TV.clearJsonReads) TV.clearJsonReads();
     }
     function testKey(k) {
         k = String(k || "").trim();

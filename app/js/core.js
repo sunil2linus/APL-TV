@@ -442,6 +442,17 @@
        or a compressed file the page cannot open), the helper service fetches it (helper.js). */
     TV.http = function (url, opts) {
         opts = opts || {};
+        if (!opts.shareRead || !readOnly(opts)) return xhr(url, opts);
+        var pending = jsonPending, id = "raw:" + readKey(url, opts) + ":" + (opts.timeout || 30000);
+        if (pending[id]) { shared++; return pending[id]; }
+        fetched++;
+        var request = xhr(url, opts);
+        pending[id] = request;
+        function done() { delete pending[id]; }
+        request.then(done, done);
+        return request;
+    };
+    function xhr(url, opts) {
         return new Promise(function (resolve, reject) {
             var x = new XMLHttpRequest(), done = false;
             var timer = setTimeout(function () { if (done) return; done = true; try { x.abort(); } catch (e) {} reject(new Error("timeout")); }, opts.timeout || 30000);
@@ -462,7 +473,7 @@
                 x.send(opts.body || null);
             } catch (e) { done = true; clearTimeout(timer); reject(e); }
         });
-    };
+    }
     /* A provider that refuses the screen's own request (403: many panels block a browser's User-Agent, or the
        Origin a TV app sends): the helper asks again without them, then under the names of players those panels let
        in (VLC first). What worked is remembered for that server: its next requests go that way at once, and the
@@ -568,9 +579,53 @@
         });
         return direct(url, opts, proxy);
     };
+    // Identical JSON reads share the wire response, never a mutable parsed object.
+    // Keep at most 32 small public metadata bodies. No URLs, keys or data go to disk.
+    var jsonPending = Object.create(null), recentReads = new Map();
+    var fetched = 0, shared = 0, reused = 0;
+    TV.jsonReadStats = function () { return "started=" + fetched + " joined=" + shared + " reused=" + reused; };
+    TV.clearJsonReads = function () { recentReads.clear(); jsonPending = Object.create(null); };
+    function jsonBody(text) {
+        try { return JSON.parse(text); } catch (e) { var er = new Error("bad JSON"); er.body = String(text).slice(0, 200); throw er; }
+    }
+    function readOnly(opts) {
+        return (!opts.method || opts.method === "GET") && opts.body == null && !opts.onprogress && !opts.type && !opts.noShare;
+    }
+    function readKey(url, opts) {
+        var headers = opts.headers || {};
+        return JSON.stringify([url, Object.keys(headers).sort().map(function (h) { return [h, headers[h]]; }),
+            !!opts.provider, !!opts.noProxy]);
+    }
     TV.fetchJSON = function (url, opts) {
-        return TV.fetchText(url, opts).then(function (t) {
-            try { return JSON.parse(t); } catch (e) { var er = new Error("bad JSON"); er.body = String(t).slice(0, 200); throw er; }
+        opts = opts || {};
+        if (!readOnly(opts)) return TV.fetchText(url, opts).then(jsonBody);
+        var cinema = /^https:\/\/v3-cinemeta\.strem\.io\/meta\/(movie|series)\/tt\d+\.json$/.test(url);
+        var tmdb = /^https:\/\/api\.themoviedb\.org\/3\/(?:movie|tv|person)\/\d+(?:[/?]|$)/.test(url);
+        var key = readKey(url, opts);
+        var budgeted = /^https:\/\/(?:v3-cinemeta\.strem\.io|api\.themoviedb\.org)\//.test(url) && !opts.budgetHandled;
+        var ttl = cinema ? 120000 : tmdb ? 60000 : 0;
+        var cached = ttl && recentReads.get(key);
+        if (cached && cached.until > Date.now()) { reused++; return Promise.resolve(jsonBody(cached.text)); }
+        if (cached) recentReads.delete(key);
+        var pending = jsonPending, id = key + ":" + (opts.timeout || 30000);
+        if (pending[id]) { shared++; return pending[id].then(jsonBody); }
+        if (budgeted && TV.vodBudget && TV.vodBudget.wait(url, opts.playback)) return Promise.reject(new Error("Provider cooling down"));
+        fetched++;
+        var operation = TV.fetchText(url, opts);
+        pending[id] = operation;
+        return operation.then(function (text) {
+            delete pending[id];
+            var value = jsonBody(text);
+            if (ttl && pending === jsonPending && text.length <= 49152 && value && !value.error && value.success !== false &&
+                    (cinema ? value.meta && value.meta.id : value.id || Array.isArray(value.results))) {
+                if (recentReads.size >= 32) recentReads.delete(recentReads.keys().next().value);
+                recentReads.set(key, { until: Date.now() + ttl, text: text });
+            }
+            return value;
+        }, function (e) {
+            delete pending[id];
+            if (budgeted && TV.vodBudget) TV.vodBudget.note(url, e, opts.playback);
+            throw e;
         });
     };
 

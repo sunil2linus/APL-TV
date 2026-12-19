@@ -46,7 +46,6 @@ final class Debrid {
     private static final int TB_CACHE_READ_MS = 2200;
     private static final int RESOLVE_CONNECT_TIMEOUT_MS = 6000;
     private static final int RESOLVE_READ_TIMEOUT_MS = 8000;
-    private static final int TB_BATCH_SIZE = 45;   // up to 90 candidates (6 size tiers x 15) = 2 requests (URL ~2 KB each)
     private static final int RD_META_ATTEMPTS = 2;
     private static final long RD_META_INTERVAL_MS = 150L;
     private static final int RD_POLL_ATTEMPTS = 2;
@@ -60,6 +59,20 @@ final class Debrid {
     private static final String[] VIDEO_EXTS = {
             ".mkv", ".mp4", ".m4v", ".avi", ".ts", ".m2ts", ".webm"
     };
+
+    // Separate identities even during key validation. Never serialize credentials or request URLs.
+    private static final Map<String, ProviderTraffic> traffic = new LinkedHashMap<String,ProviderTraffic>(4,0.75f,true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String,ProviderTraffic> entry) { return size() > 4; }
+    };
+    private static synchronized ProviderTraffic policy(boolean tb, String key) {
+        String id = (tb ? "tb:" : "rd:") + key;
+        return traffic.computeIfAbsent(id, ignored -> new ProviderTraffic(tb ? "TorBox" : "Real-Debrid", System::currentTimeMillis));
+    }
+    static long tbRetryAt(Context ctx, boolean background) { return policy(true, tbKey(ctx)).retryAt(background); }
+    static String trafficStats(Context ctx) {
+        return (hasTb(ctx) ? policy(true, tbKey(ctx)).stats() + "\n" : "")
+                + (hasRd(ctx) ? policy(false, rdKey(ctx)).stats() + "\n" : "");
+    }
 
     private Debrid() {
     }
@@ -97,6 +110,7 @@ final class Debrid {
     }
 
     static void setKeys(Context ctx, String rdKey, String tbKey) {
+        String oldTb = tbKey(ctx), oldRd = rdKey(ctx);
         SharedPreferences.Editor ed = prefs(ctx).edit();
         if (rdKey != null) {
             String trimmed = rdKey.trim();
@@ -115,6 +129,13 @@ final class Debrid {
             }
         }
         ed.apply();
+        if (!oldTb.equals(tbKey(ctx)) || !oldRd.equals(rdKey(ctx))) {
+            synchronized (Debrid.class) {
+                if (!oldTb.equals(tbKey(ctx))) traffic.remove("tb:" + oldTb);
+                if (!oldRd.equals(rdKey(ctx))) traffic.remove("rd:" + oldRd);
+            }
+            Scraper.credentialsChanged();
+        }
     }
 
     static void setScrapersEnabled(Context ctx, boolean on) {
@@ -209,9 +230,9 @@ final class Debrid {
 
     /* ---------- TorBox instant cache check ---------- */
 
-    /** The hashes TorBox has cached. Throws when a batch could not be asked and nothing was found, so a TorBox
+    /** The hashes TorBox has cached. Preserve partial hits and flag unconfirmed batches, so a TorBox
      *  failure (429, no network) is never taken for "not cached" (Scraper.java would save a 24-hour miss). */
-    static Set<String> checkTorBoxCached(Context ctx, List<String> hashes) throws IOException {
+    static Set<String> checkTorBoxCached(Context ctx, List<String> hashes, boolean background) throws IOException {
         String key = tbKey(ctx);
         if (key.isEmpty() || hashes == null || hashes.isEmpty()) {
             return Collections.emptySet();
@@ -229,46 +250,25 @@ final class Debrid {
             return Collections.emptySet();
         }
 
-        Set<String> cached = new HashSet<>();
-        boolean failed = false;
-        for (int start = 0; start < unique.size(); start += TB_BATCH_SIZE) {
-            int end = Math.min(start + TB_BATCH_SIZE, unique.size());
-            try {
-                StringBuilder url = new StringBuilder(TB_BASE).append("/torrents/checkcached?");
-                for (int i = start; i < end; i++) {
-                    if (i > start) url.append('&');
-                    url.append("hash=").append(urlEncode(unique.get(i)));
-                }
-                url.append("&format=object&list_files=false");
-
-                HttpResponse res = request(
-                        "GET",
-                        url.toString(),
-                        key,
-                        null,
-                        null,
-                        TB_CACHE_CONNECT_MS,
-                        TB_CACHE_READ_MS
-                );
-                if (res.code != 200 || res.body.isEmpty()) { failed = true; continue; }
-
-                JSONObject root = new JSONObject(res.body);
-                JSONObject data = root.optJSONObject("data");
-                if (data == null) continue;
-
-                Iterator<String> keys = data.keys();
-                while (keys.hasNext()) {
-                    String k = keys.next();
-                    if (!data.isNull(k)) {
-                        cached.add(k.toLowerCase(Locale.US));
-                    }
-                }
-            } catch (Exception ignored) {
-                failed = true;
+        return policy(true, key).cached(unique, background, batch -> {
+            StringBuilder url = new StringBuilder(TB_BASE).append("/torrents/checkcached?");
+            for (int i = 0; i < batch.size(); i++) {
+                if (i > 0) url.append('&');
+                url.append("hash=").append(urlEncode(batch.get(i)));
             }
-        }
-        if (failed && cached.isEmpty()) throw new IOException("TorBox cache check failed");
-        return cached;
+            url.append("&format=object&list_files=false");
+            HttpResponse res = request("GET", url.toString(), key, null, null, TB_CACHE_CONNECT_MS, TB_CACHE_READ_MS);
+            JSONObject root = parseTbResponse(res);
+            JSONObject data = root.optJSONObject("data");
+            if (data == null) throw new IOException("Invalid TorBox availability response");
+            Set<String> hits = new HashSet<>();
+            Iterator<String> keys = data.keys();
+            while (keys.hasNext()) {
+                String h = keys.next();
+                if (!data.isNull(h)) hits.add(h.toLowerCase(Locale.US));
+            }
+            return hits;
+        });
     }
 
     /* ---------- on-demand resolution ---------- */
@@ -307,13 +307,15 @@ final class Debrid {
         throw new IOException("Unsupported debrid service: " + service);
     }
 
-    private static JSONObject findExistingRdTorrent(String key, String hash) {
+    private static JSONObject findExistingRdTorrent(String key, String hash) throws IOException {
         try {
-            HttpResponse res = request("GET", RD_BASE + "/torrents?limit=50", key, null, null,
-                    RESOLVE_CONNECT_TIMEOUT_MS, RESOLVE_READ_TIMEOUT_MS);
-            if (res.code < 200 || res.code >= 300 || res.body == null) return null;
-            String body = res.body.trim();
-            if (!body.startsWith("[")) return null;
+            String body = policy(false, key).library(() -> {
+                HttpResponse res = request("GET", RD_BASE + "/torrents?limit=50", key, null, null,
+                        RESOLVE_CONNECT_TIMEOUT_MS, RESOLVE_READ_TIMEOUT_MS);
+                if (res.code == 204) return "[]";
+                if (res.code != 200 || !res.body.trim().startsWith("[")) throw new IOException("Real-Debrid library unavailable");
+                return res.body;
+            });
             JSONArray arr = new JSONArray(body);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
@@ -326,7 +328,7 @@ final class Debrid {
                     }
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (JSONException malformed) { throw new IOException("Invalid Real-Debrid library", malformed); }
         return null;
     }
 
@@ -379,8 +381,12 @@ final class Debrid {
                     JSONObject unrestricted = rdPostForm(RD_BASE + "/unrestrict/link", key, "link=" + urlEncode(reuseLink));
                     String downloadUrl = optStr(unrestricted, "download");
                     if (!downloadUrl.isEmpty()) return downloadUrl;
+                    throw new IOException("Real-Debrid returned an invalid download URL");
                 }
-            } catch (Throwable ignored) {}
+            } catch (IOException e) {
+                policy(false, key).invalidateLibrary();
+                throw e;
+            }
         }
 
         String magnet = "magnet:?xt=urn:btih:" + hash;
@@ -487,9 +493,11 @@ final class Debrid {
 
     private static JSONObject findExistingTbTorrent(String key, String hash) throws IOException {
         try {
-            JSONObject root = tbGetJson(TB_BASE + "/torrents/mylist?bypass_cache=false", key);
+            String body = policy(true, key).library(() ->
+                    tbGetJson(TB_BASE + "/torrents/mylist?bypass_cache=false", key).toString());
+            JSONObject root = new JSONObject(body);
             Object data = root.opt("data");
-            if (!(data instanceof JSONArray)) return null;
+            if (!(data instanceof JSONArray)) throw new IOException("Invalid TorBox library");
             JSONArray arr = (JSONArray) data;
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject obj = arr.optJSONObject(i);
@@ -498,9 +506,7 @@ final class Debrid {
                 JSONArray files = obj.optJSONArray("files");
                 if (files != null && files.length() > 0) return obj;
             }
-        } catch (TorBoxPlanException denied) {
-            throw denied;
-        } catch (Throwable ignored) {}
+        } catch (JSONException malformed) { throw new IOException("Invalid TorBox library", malformed); }
         return null;
     }
 
@@ -526,9 +532,11 @@ final class Debrid {
                     if (!downloadUrl.isEmpty() && downloadUrl.startsWith("http")) {
                         return downloadUrl;
                     }
-                } catch (TorBoxPlanException denied) {
-                    throw denied;
-                } catch (Throwable ignored) {}
+                    throw new IOException("TorBox returned an invalid download URL");
+                } catch (IOException e) {
+                    policy(true, key).invalidateLibrary();
+                    throw e;
+                }
             }
         }
 
@@ -536,6 +544,8 @@ final class Debrid {
         Map<String, String> fields = new LinkedHashMap<>();
         fields.put("magnet", magnet);
         fields.put("allow_zip", "false");
+        fields.put("add_only_if_cached", "true");
+        fields.put("details", "true");
 
         JSONObject created = tbPostMultipart(TB_BASE + "/torrents/createtorrent", key, fields);
         JSONObject createdData = created.optJSONObject("data");
@@ -552,11 +562,12 @@ final class Debrid {
 
         boolean keep = false;
         try {
-            JSONObject listRoot = tbGetJson(
-                    TB_BASE + "/torrents/mylist?id=" + torrentId + "&bypass_cache=true",
-                    key
-            );
-            JSONObject torrentObj = extractTorBoxTorrent(listRoot);
+            JSONObject torrentObj = createdData == null ? null : createdData.optJSONObject("details");
+            if (torrentObj == null || torrentObj.optLong("id", -1L) != torrentId ||
+                    torrentObj.optJSONArray("files") == null || torrentObj.optJSONArray("files").length() == 0) {
+                torrentObj = extractTorBoxTorrent(tbGetJson(
+                        TB_BASE + "/torrents/mylist?id=" + torrentId + "&bypass_cache=true", key));
+            }
             if (torrentObj == null) {
                 throw new IOException("TorBox torrent details unavailable");
             }
@@ -813,11 +824,6 @@ final class Debrid {
         return parseTbResponse(res);
     }
 
-    // Account-wide denial: never follow a refused library lookup with a create request.
-    private static final class TorBoxPlanException extends IOException {
-        TorBoxPlanException() { super("TorBox API access denied by plan"); }
-    }
-
     private static JSONObject parseTbResponse(HttpResponse res) throws IOException {
         JSONObject obj = null;
         if (!res.body.isEmpty()) {
@@ -833,9 +839,6 @@ final class Debrid {
             String detail = extractTbError(obj);
             if (detail.isEmpty()) {
                 throw new IOException("TorBox HTTP " + res.code);
-            }
-            if (res.code == 403 && detail.toLowerCase(Locale.US).contains("api feature not available on your plan")) {
-                throw new TorBoxPlanException();
             }
             throw new IOException("TorBox error (" + res.code + "): " + detail);
         }
@@ -880,6 +883,9 @@ final class Debrid {
             int connectTimeoutMs,
             int readTimeoutMs
     ) throws IOException {
+        boolean tb = urlStr.startsWith(TB_BASE + "/");
+        ProviderTraffic guard = policy(tb, bearerToken);
+        guard.start();
         HttpURLConnection conn = null;
         try {
             URL url = new URL(urlStr);
@@ -904,8 +910,15 @@ final class Debrid {
                 }
             }
             int code = conn.getResponseCode();
+            if (code == 401 || code == 429 || code == 503) guard.response(code, conn.getHeaderField("Retry-After"), false);
+            if (code >= 200 && code < 300 && !"GET".equals(method) && urlStr.contains("/torrents/")) {
+                guard.invalidateLibrary();
+            }
             InputStream stream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
             String respBody = stream == null ? "" : readStream(stream);
+            if (tb && code == 403 && respBody.toLowerCase(Locale.US).contains("api feature not available on your plan")) {
+                guard.response(code, conn.getHeaderField("Retry-After"), true);
+            }
             return new HttpResponse(code, respBody);
         } finally {
             if (conn != null) {

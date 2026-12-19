@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.53",
+ "version": "1.5.0.54",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.53 fixes See All and My List, improves UHD discovery and explains TorBox plan denials. Compare default and experimental ExoPlayer in Stream Info. Install the Android APK for the new 4K SDR renderer and picture controls.",
+ "notes": "Aura TV 1.5.0.54 reduces repeated metadata and provider requests, shares recent availability checks and respects provider cooldowns. Install the updated APK for native debrid improvements.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.53"
+   "package": "1.5.0.54"
   }
  },
  "scripts": [

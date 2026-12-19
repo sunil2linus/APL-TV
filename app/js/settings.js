@@ -1079,6 +1079,7 @@
             netSpeed: (TV.netSpeed && TV.netSpeed.label) ? TV.netSpeed.label() : "",
             realDebridConfigured: !!dst.rd,
             torBoxConfigured: !!dst.tb,
+            jsonReads: TV.jsonReadStats ? TV.jsonReadStats() : "",
             builtInScrapers: !!dst.scrapers
         };
         var rawLogs = (TV.logs || []).slice(-200), jsLogs = [];

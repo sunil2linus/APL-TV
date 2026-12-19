@@ -23,7 +23,7 @@ function setup(withRd, message) {
         resolveDebridAsync(id,link) {
             const tb = link.startsWith('debrid://tb/');
             calls.push(tb ? 'tb' : 'rd');
-            window.__auraCb(id, tb ? {error:message} : {url:'https://test.invalid/video'});
+            window.__auraCb(id, tb ? (typeof message === 'string' ? {error:message} : message) : {url:'https://test.invalid/video'});
         }
     }};
     vm.runInNewContext(src,{window,console,setTimeout,clearTimeout,Promise});
@@ -40,6 +40,15 @@ function setup(withRd, message) {
         assert.equal(await multi.S.resolve(url),'https://test.invalid/video');
         assert.deepEqual(multi.calls,['tb','rd']);
     }
+    const denied = setup(true,{error:'TorBox API cooling down',retryAt:Date.now()+60000});
+    assert.equal(await denied.S.resolve(url),'https://test.invalid/video');
+    assert.deepEqual(denied.calls,['tb','rd']);
+    await assert.rejects(denied.S.resolve('debrid://tb/'+'b'.repeat(40)),/cooling down/);
+    assert.deepEqual(denied.calls,['tb','rd']);
+    const parallel = setup(true,'');
+    const rd = 'debrid://rd/'+'c'.repeat(40);
+    await Promise.all([parallel.S.resolve(rd),parallel.S.resolve(rd)]);
+    assert.deepEqual(parallel.calls,['rd']);
     const t=setup(false,'TorBox error (403): bad file');
     await assert.rejects(t.S.resolve(url),/bad file/);
     assert.equal(t.calls.length,5);

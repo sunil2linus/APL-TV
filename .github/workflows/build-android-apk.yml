@@ -60,6 +60,9 @@ jobs:
           python3 tools/check.py
           node tools/test-vod.js
           node tools/test-provider-denial.js
+          node tools/test-api-reads.js
+          javac -d "$RUNNER_TEMP/api-checks" android/app/src/main/java/com/knikt/apltv/ProviderTraffic.java tools/ProviderTrafficChecks.java
+          java -cp "$RUNNER_TEMP/api-checks" com.knikt.apltv.ProviderTrafficChecks
           node tools/test-exo-sdr.js
           node tools/test-ui-recovery.js
           python3 tools/test-tone.py

@@ -1765,10 +1765,12 @@
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
-                if (e === "TorBox API access denied by plan") {
+                var rateHold = /^(TorBox|Real-Debrid) API cooling down$/.exec(String(e));
+                if (rateHold || e === "TorBox API access denied by plan") {
+                    var blockedPrefix = rateHold && rateHold[1] === "Real-Debrid" ? "debrid://rd/" : "debrid://tb/";
                     // A direct pick may have an independent IPTV or RD fallback. Never mark a good hash bad.
                     var next = (o.alts || []).filter(function (a) {
-                        return a && a.url && !/^(?:debrid:\/\/tb\/|stremio:)/i.test(a.url);
+                        return a && a.url && !/^stremio:/i.test(a.url) && a.url.toLowerCase().indexOf(blockedPrefix) !== 0;
                     });
                     if (vod === o && next.length) {
                         usingAlt = next.shift();
@@ -1776,6 +1778,11 @@
                         o._activeUrl = usingAlt.url;
                         if (o.onAlt) o.onAlt(usingAlt);
                         TV.player.play(usingAlt.url, popts);
+                        return;
+                    }
+                    if (rateHold) {
+                        error(rateHold[1] + " temporarily unavailable", "Requests are paused to protect your account.",
+                            "Try again later or select another provider in Versions.");
                         return;
                     }
                     error("TorBox denied API access", "The current TorBox plan does not allow this request.",

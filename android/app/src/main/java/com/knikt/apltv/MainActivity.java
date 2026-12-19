@@ -899,6 +899,7 @@ public class MainActivity extends Activity {
                         org.json.JSONObject o = new org.json.JSONObject();
                         o.put("url", "");
                         o.put("error", t.getMessage() != null ? t.getMessage() : "Debrid resolution failed");
+                        if (t instanceof ProviderTraffic.Blocked) o.put("retryAt", ((ProviderTraffic.Blocked)t).until);
                         auraCb(reqId, o.toString());
                     } catch (Throwable ignored) { auraCb(reqId, "{\"url\":\"\",\"error\":\"Debrid resolution failed\"}"); }
                 }

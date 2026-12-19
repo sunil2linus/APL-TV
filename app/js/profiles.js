@@ -180,6 +180,7 @@
         return pins;
     }
     function apply(id) {
+        if (id !== activeId && TV.clearJsonReads) TV.clearJsonReads();
         activeId = id;
         unlocked = false;
         TV.save("activeProfile", id);

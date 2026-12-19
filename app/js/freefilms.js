@@ -18,7 +18,7 @@
     var IA = "https://archive.org/download/", COMMONS = "https://upload.wikimedia.org/wikipedia/commons/";
 
     function get(url) {
-        return TV.http(url, { timeout: 30000 }).then(function (r) {
+        return TV.http(url, { timeout: 30000, shareRead: true }).then(function (r) {
             if (r.status !== 200 && !(r.status === 0 && r.text)) throw new Error("HTTP " + r.status);
             var j = JSON.parse(r.text);
             if (!j || !j.films || !j.fields) throw new Error("bad list");

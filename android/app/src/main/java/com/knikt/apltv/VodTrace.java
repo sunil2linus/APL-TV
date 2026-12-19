@@ -169,6 +169,7 @@ final class VodTrace {
           .append(" hw=").append(Build.HARDWARE).append(")\n");
         sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
           .append(") ABIs=").append(Arrays.toString(Build.SUPPORTED_ABIS)).append("\n");
+        sb.append(Debrid.trafficStats(act));
         sb.append("ExoPlayer SDR option: ").append(android.os.Build.VERSION.SDK_INT >= 29).append("\n");
 
         try {

@@ -28,7 +28,7 @@
     /* GET of a JSON answer, with the server's key in a header when it can be sent, through the helper when the
        screen refuses to read the answer directly */
     function getJSON(url, headers, timeout) {
-        return TV.http(url, { headers: headers, timeout: timeout || 60000 }).then(function (r) {
+        return TV.http(url, { headers: headers, timeout: timeout || 60000, shareRead: url.indexOf("/api/v2/pins/") < 0 }).then(function (r) {
             if (r.status === 0 && TV.helper && TV.helper.sget) {
                 var h = {}; Object.keys(headers || {}).forEach(function (k) { if (/^(authorization|accept)$/i.test(k)) h[k.toLowerCase()] = headers[k]; });
                 return TV.helper.sget(url, h, timeout || 60000).then(function (t) { return { status: 200, text: t }; });

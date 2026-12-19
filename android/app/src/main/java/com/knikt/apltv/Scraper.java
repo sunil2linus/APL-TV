@@ -73,6 +73,11 @@ final class Scraper {
     private static final long CACHE_TTL_MS = 10L * 60L * 1000L;
     private static final long EMPTY_CACHE_TTL_MS = 2L * 60L * 1000L;
     private static final int CACHE_MAX = 64;
+    private static volatile long credentialGeneration;
+    static synchronized void credentialsChanged() {
+        credentialGeneration++;
+        SCRAPE_CACHE.clear();
+    }
     private static final Map<String, CacheEntry> SCRAPE_CACHE = Collections.synchronizedMap(
             new LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
                 @Override
@@ -320,13 +325,18 @@ final class Scraper {
                     || (season > 0 && episode > 0);
             final boolean validImdb = IMDB_PATTERN.matcher(cleanImdb).matches();
 
-            final String cacheKey = (isSeries ? "s|" : "m|") + cleanImdb + "|" + cleanTitle.toLowerCase(Locale.US)
+            final String cacheKey = credentialGeneration + "|" + (isSeries ? "s|" : "m|") + cleanImdb + "|" + cleanTitle.toLowerCase(Locale.US)
                     + "|" + year + "|" + season + "|" + episode + "|" + (Debrid.hasTb(ctx) ? "1" : "0") + (Debrid.hasRd(ctx) ? "1" : "0");
             CacheEntry cached = SCRAPE_CACHE.get(cacheKey);
             if (cached != null && (System.currentTimeMillis() - cached.at) < cached.ttl) {
                 return cached.result;
             }
 
+            // Don't contact any indexes for a TorBox-only background job that cannot be verified.
+            if (background && !Debrid.hasRd(ctx)) {
+                long retry = Debrid.tbRetryAt(ctx, true);
+                if (retry > 0) return new ScrapeResult(new JSONArray(), true, retry, "api.torbox.app");
+            }
             final String primaryQuery;
             final String seasonPackQuery;
             if (isSeries) {
@@ -388,6 +398,7 @@ final class Scraper {
             final Set<String> tbChecked = new HashSet<>();
             final Set<String> tbCachedSoFar = new HashSet<>();
             boolean earlyHit = false;
+            boolean tbFailed = false;
             boolean acquired = false;
             List<Future<List<Hit>>> submitted = new ArrayList<>(tasks.size());
             final long startedAt = System.currentTimeMillis();
@@ -430,9 +441,18 @@ final class Scraper {
                     } catch (Throwable ignored) {
                         progress.fail(0);
                     }
-                    if (background && hasQualifyingHit(ctx, deduped, isSeries, hasTb, hasRd, tbChecked, tbCachedSoFar)) {
-                        earlyHit = true;
-                        break;
+                    if (background && !tbFailed) {
+                        try {
+                            if (hasQualifyingHit(ctx, deduped, isSeries, hasTb, hasRd, tbChecked, tbCachedSoFar)) {
+                                earlyHit = true;
+                                break;
+                            }
+                        } catch (java.io.IOException err) {
+                            if (err instanceof ProviderTraffic.Partial) tbCachedSoFar.addAll(((ProviderTraffic.Partial)err).hits);
+                            tbFailed = true;
+                            progress.hardFail();
+                            if (!hasRd) break;
+                        }
                     }
                 }
                 if (completed < total && !earlyHit) {
@@ -491,18 +511,20 @@ final class Scraper {
             for (List<Hit> tier : tiers) sorted.addAll(tier);
 
             Set<String> tbCached = new HashSet<>(tbCachedSoFar);
-            if (hasTb && !(background && earlyHit)) {
+            if (hasTb && !tbFailed && !(background && earlyHit)) {
                 List<String> hashes = new ArrayList<>(sorted.size());
                 for (Hit h : sorted) {
                     if (!tbChecked.contains(h.hash)) hashes.add(h.hash);   // the background check already asked about these
                 }
                 if (!hashes.isEmpty()) {
                     try {
-                        Set<String> res = Debrid.checkTorBoxCached(ctx, hashes);
+                        Set<String> res = Debrid.checkTorBoxCached(ctx, hashes, background);
                         if (res != null) {
                             tbCached.addAll(res);
                         }
-                    } catch (Throwable ignored) {
+                    } catch (java.io.IOException err) {
+                        if (err instanceof ProviderTraffic.Partial) tbCached.addAll(((ProviderTraffic.Partial)err).hits);
+                        tbFailed = true;
                         if (!earlyHit) progress.hardFail();
                         VodTrace.log("SCRAPE", "tb check failed imdb=" + cleanImdb);
                     }
@@ -534,6 +556,10 @@ final class Scraper {
                 VodTrace.log("SCRAPE", "done imdb=" + cleanImdb + " bg=" + background + " early=true hits=" + deduped.size() + " out=" + out.length() + " ms=" + (System.currentTimeMillis() - startedAt));
                 // Early background answer: complete for "does it play?", not for Play / Versions, so not cached.
                 return new ScrapeResult(out, false, 0, "");
+            }
+            if (background && tbFailed && !hasRd) {
+                long retry = Debrid.tbRetryAt(ctx, true);
+                if (retry > 0) return new ScrapeResult(out, true, retry, "api.torbox.app");
             }
             ScrapeResult result = progress.result(out);
             VodTrace.log("SCRAPE", "done imdb=" + cleanImdb + " bg=" + background + " early=false hits=" + deduped.size() + " out=" + out.length()
@@ -580,7 +606,7 @@ final class Scraper {
      * full scrape lists every hit for RD; TorBox: cached). Only hashes not asked about yet go to /checkcached.
      */
     private static boolean hasQualifyingHit(Context ctx, Map<String, Hit> deduped, boolean isSeries, boolean hasTb, boolean hasRd,
-                                            Set<String> tbChecked, Set<String> tbCachedSoFar) {
+                                            Set<String> tbChecked, Set<String> tbCachedSoFar) throws java.io.IOException {
         List<String> fresh = new ArrayList<>();
         boolean any = false;
         for (Hit h : deduped.values()) {
@@ -592,18 +618,10 @@ final class Scraper {
         if (!any) return false;
         if (hasRd) return true;
         if (!hasTb || fresh.isEmpty()) return false;
-        try {
-            Set<String> res = Debrid.checkTorBoxCached(ctx, fresh);
-            tbChecked.addAll(fresh);
-            if (res != null && !res.isEmpty()) {
-                tbCachedSoFar.addAll(res);
-                for (String hash : fresh) {
-                    if (res.contains(hash)) return true;
-                }
-            }
-        } catch (Throwable ignored) {
-            // not asked: the final /checkcached below asks again
-        }
+        Set<String> res = Debrid.checkTorBoxCached(ctx, fresh, true);
+        tbChecked.addAll(fresh);
+        tbCachedSoFar.addAll(res);
+        if (!res.isEmpty()) return true;
         return false;
     }
 
