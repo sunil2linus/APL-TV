@@ -12,7 +12,7 @@
    cfg:
      id                 the tab's id ("telugu": its section is #v-telugu)
      data()             Promise of { rows: [...], empty: "text when nothing" }; a row:
-                        { title, items, kind: "poster" | "wide", sub, make(it), all (See All's list), def, hero (n featured) }
+                        { title, items, kind: "poster" | "wide", sub, make(it), all (See All's list), def, hero (eligible for highlights) }
      lang(it)           the language's name shown for a title ("" for none)
      kicker(it)         the hero's small line above the title (default "VOD")
      more(def)          Promise of true when the next page of a row's lists was added (See All, near its end)
@@ -29,7 +29,7 @@
 
     TV.vodView = function (cfg) {
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDotsEl = null, heroOnDots = false, heroSeed = Math.floor(Math.random() * 1e9), emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
+        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDotsEl = null, heroOnDots = false, heroDay = 0, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
         var info = null, infoOf = null, lastSpot = null;
         function build() {
             root = TV.$("v-" + cfg.id);
@@ -554,56 +554,14 @@
             var all = [];
             rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
             if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { rowsEl.innerHTML = ""; heroSig = ""; empty(d.empty || T("Loading…")); return; }
-            featured = [];
-            var minHeroYear = new Date().getFullYear() - 2;
-            var resMap = TV.load ? (TV.load("resume", {}) || {}) : {};
-            function isWatched(x) {
-                if (!x || !x.id) return false;
-                var r = D.resumeOf ? D.resumeOf(x.id) : resMap[x.id];
-                if (r && (r.done || (r.dur > 0 && r.pos / r.dur >= 0.85))) return true;
-                var tid = (x._ref && x._ref.id) || x.tmdb || "";
-                if (tid) {
-                    var ks = Object.keys(resMap);
-                    for (var i = 0; i < ks.length; i++) {
-                        var e = resMap[ks[i]];
-                        if (e && (e.done || (e.dur > 0 && e.pos / e.dur >= 0.85)) &&
-                            (ks[i].indexOf("|mt" + tid) >= 0 || ks[i].indexOf("|st" + tid) >= 0)) return true;
-                    }
-                }
-                return false;
+            var today = TV.taste.day();
+            var current = featured[heroIndex];
+            featured = cfg.hero ? cfg.hero(rows, heroDay === today ? featured : []) :
+                all.filter(function (x) { return x && x.backdrop; }).slice(0, 9);
+            heroDay = today;
+            if (current) {
+                for (var hi = 0; hi < featured.length; hi++) if (featured[hi].id === current.id) heroIndex = hi;
             }
-            function heroOk(x) {
-                if (!x || !x.backdrop || isWatched(x)) return false;
-                var y = parseInt(x.year, 10) || (x.released ? parseInt(String(x.released).slice(0, 4), 10) : 0) || 0;
-                if (!y && TV.meta && TV.meta.known) {
-                    var km = TV.meta.known(x);
-                    if (km && km.year) y = parseInt(km.year, 10) || 0;
-                }
-                return !y || y >= minHeroYear;
-            }
-            function heroHash(id) {
-                var s = String(id || ""), h = heroSeed;
-                for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
-                return (h >>> 0);
-            }
-            var heroSeen = {}, heroPool = [];
-            rows.forEach(function (l) {
-                if (!l.hero) return;
-                (l.items || []).filter(heroOk).slice(0, l.hero * 4).forEach(function (x) {
-                    var k = String((x._ref && x._ref.id) || x.tmdb || x.id);
-                    if (!heroSeen[k]) { heroSeen[k] = 1; heroPool.push(x); }
-                });
-            });
-            if (heroPool.length < 3) {
-                var recentAll = all.filter(heroOk).slice(0, 18);
-                var fallbackAll = recentAll.length ? recentAll : all.filter(function (x) { return x && x.backdrop && !isWatched(x); }).slice(0, 18);
-                fallbackAll.forEach(function (x) {
-                    var k = String((x._ref && x._ref.id) || x.tmdb || x.id);
-                    if (!heroSeen[k]) { heroSeen[k] = 1; heroPool.push(x); }
-                });
-            }
-            heroPool.sort(function (a, b) { return heroHash(a.id) - heroHash(b.id); });
-            featured = heroPool.slice(0, 9);
             if (featured.length < 2) heroOnDots = false;
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
             heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "380px";
@@ -666,7 +624,7 @@
             cfg.data().then(function (d) {
                 if (mine !== token) return;
                 lastRows = d.rows || [];
-                var sig = rowSig(d.rows);
+                var sig = rowSig(d.rows) + "|" + TV.taste.day();
                 if (sig === lastSig && strips.length) {
                     // the first covers are the same, but a row's whole list (See All) may have grown: its list and count
                     lastRows.forEach(function (row) {
@@ -1500,6 +1458,7 @@
         // redrawing the whole VOD DOM every few seconds wipes out poster images mid-load and makes the focused card flicker
         var SKIP_EVT = { genre: 1, trend: 1, top: 1, virtual: 1 };
         D.onChange(function (what) {
+            if (what === "resume") { lastSig = ""; dirty = true; }
             if (what === "mylist") {
                 // This event covers both Detail and the long-press menu. Back can beat the 220 ms timer.
                 listChanged = dirty = true;
@@ -1521,6 +1480,7 @@
                 TV.homeConfig.onChange(function () {
                     zone = -1;
                     heroIndex = 0;
+                    featured = []; heroSig = "";
                     if (page) page._touchScrollY = 0;
                     lastSig = "";
                     dirty = true;
@@ -1548,6 +1508,7 @@
         }, 2200);
         return {
             changed: changed,
+            tasteChanged: function () { dirty = true; lastSig = ""; heroDay = 0; changed(); },
             inGrid: function () { return !!grid; },
             probed: function () {
                 dirty = true;
@@ -1555,7 +1516,7 @@
                 else settle();
                 gridSoon();
             },
-            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (featured.length) rotate(); if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
+            show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (heroDay !== TV.taste.day()) dirty = true; if (featured.length) rotate(); if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () {
                 lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");

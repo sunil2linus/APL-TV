@@ -1060,7 +1060,13 @@
         if (info && info.item) keepVirtual(info.item);
         var r = resumes();
         if (!info) delete r[id];
-        else { info.at = Date.now(); r[id] = info; }
+        else {
+            var prior = r[id];
+            // Keep evidence of a completed movie when playback restarts near the beginning.
+            if (prior && !prior.manual && !info.series && !info.ep &&
+                (prior.replayed || (prior.done && info.dur > 0 && info.pos < info.dur * 0.2))) info.replayed = true;
+            info.at = Date.now(); r[id] = info;
+        }
         trimResumes(r);
         TV.save("resume", r);
     }

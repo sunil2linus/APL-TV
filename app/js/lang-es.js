@@ -5,6 +5,11 @@
    Spanish from Spain, informal "tú", sentence case for labels.
    ============================================================ */
 window.TV_LANG_ES = {
+    "Like": "Me gusta",
+    "Liked": "Me gusta",
+    "Couldn’t save your preference": "No se pudo guardar tu preferencia",
+    "Liked \u00b7 More like this on Home": "Me gusta · Más títulos similares en Inicio",
+    "Like removed": "Se quitó Me gusta",
     /* 1.0.11: Stream Info, Quality, Audio */
     "Press OK for the sound": "Pulsa OK para activar el sonido",
     "Paused · OK to play": "En pausa · OK para reproducir",

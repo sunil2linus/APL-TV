@@ -177,7 +177,11 @@
 .detail__meta { margin-bottom: 16px; }
 .detail__desc { -webkit-line-clamp: 4; margin-bottom: 28px; }
 .detail__progress { margin: -10px 0 24px; }
-.detail__btns { margin-bottom: 24px; flex-wrap: nowrap; }
+.detail__btns { margin-bottom: 24px; flex-wrap: nowrap; max-width: 100%; }
+.detail__btns .btn--like { min-width: 6.1em; box-sizing: border-box; }
+.detail__btns .btn--like[aria-pressed="true"] svg { fill: currentColor; }
+.detail__btns .btn--like[aria-pressed="true"]:not(.is-focused) svg { color: #ff8099; }
+.detail__btns .btn:first-child:nth-last-child(n+6), .detail__btns .btn:first-child:nth-last-child(n+6) ~ .btn { padding-left: 24px; padding-right: 24px; }
 .detail__people { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 1400px; width: auto; }
 .detail__section { margin-top: 0; padding: 10px 96px 380px; }
 .detail__seasons { margin-bottom: 18px; }

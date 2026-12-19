@@ -1,0 +1,86 @@
+// Offline ranking tests with the real Home module, synthetic progress and TMDB responses.
+const fs=require('node:fs'), vm=require('node:vm'), assert=require('node:assert/strict');
+const read=name=>fs.readFileSync(__dirname+'/../app/js/'+name+'.js','utf8');
+const db=new Map(), progress={}, events=[], storage=new Map();
+let profile='one', history=[], requests=0;
+const D={resumeOf:id=>progress[id],myList:()=>[],recentlyWatched:k=>k==='movies'?history:[],
+    onChange:cb=>events.push(cb),findTitles:async()=>[]};
+const TV={data:D,debounce:f=>f,lang:'en',locale:'en-US',t:x=>x,log:console.log,profileKey:k=>profile+':'+k,
+    load:(k,d)=>db.get(profile+k)??d,save:(k,v)=>db.set(profile+k,v),vodBudget:{wait:()=>0},
+    vodView:c=>({changed(){},tasteChanged(){},data:c.data}),meta:{img:x=>x,known:()=>null},
+    fetchJSON:async()=>{requests++;return {results:[result(900)]};}};
+const box=vm.createContext({window:{TV,TV_KEYS:{tmdb:'sample'},localStorage:{
+    getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}},document:{hidden:false},console,setInterval(){},setTimeout,clearTimeout});
+vm.runInContext(read('taste'),box);
+vm.runInContext(read('homevod').replace('    /* ---------- New Episodes', '    TV.qa={rankRecommendations,loadRec,getCfg,recItems,resetTaste,lists};\n    /* ---------- New Episodes'),box);
+const T=TV.taste, qa=TV.qa, current=new Date().getFullYear();
+const item=(i,l='en',g=28)=>({id:'test|mt'+i,tmdb:i,title:'Movie '+i,kind:'movie',year:current,
+    backdrop:'w1280',_ref:{id:i,g:[g],l,v:8,n:500,pop:60}});
+const result=i=>({id:i,title:'Film '+i,original_language:'en',genre_ids:[28],poster_path:'image',vote_average:7,vote_count:100});
+const model=(watched=[],list=[])=>T.model(watched,list,x=>x._ref);
+const seed=item(1);
+assert.equal(T.watchWeight({pos:299,dur:600}),0);
+assert.equal(T.watchWeight({manual:true,done:true}),0);
+assert.ok(T.watchWeight({done:true,replayed:true})>T.watchWeight({done:true}));
+progress[seed.id]={done:true,at:42};
+assert.equal(model([seed]).seeds[0].weight,1);
+assert.equal(model([],[seed]).seeds[0].weight,.5);
+assert.ok(T.toggle(seed,null,seed._ref));
+assert.equal(model([seed]).seeds.length,1);
+assert.equal(model([seed]).seeds[0].weight,2);
+assert.ok(T.liked({...seed,id:'second provider'}));
+assert.ok(!T.liked({...seed,kind:'series',id:'test|st1'}));
+assert.ok(model().affinity({g:[28],l:'en',series:false,p:[]})>model().affinity({g:[18],l:'ko',series:true,p:[]}));
+profile='two';assert.equal(model().seeds.length,0);assert.ok(!T.liked(seed));
+profile='one';assert.equal(T.toggle(seed),false);
+const unknown={kind:'movie',id:'local:2'};
+T.toggle(unknown);
+assert.ok(T.enrich(unknown,{tmdbId:123,genreIds:[27],olang:'id'}));
+assert.equal(model().seeds[0].f.id,123);
+T.toggle(unknown);
+const movies=Array.from({length:40},(_,i)=>item(i+10));
+movies.forEach((x,i)=>{progress[x.id]={done:true,at:i+3};});
+assert.equal(model(movies).seeds.length,8);
+const rows=['en','ko','id','te'].map((l,i)=>({hero:1,items:Array.from({length:8},(_,j)=>item(1000+i*10+j,l,10+i))}));
+rows[0].items.push({...rows[0].items[2],id:'another copy'});
+rows[0].items[0].backdrop='';
+TV.save('resume',{[rows[1].items[0].id]:{pos:500},[rows[2].items[0].id]:{done:true}});
+const draw=(prev=[])=>T.hero(rows,model(),x=>x._ref,prev);
+const chosen=draw();
+assert.equal(chosen.length,9);
+assert.equal(new Set(chosen.map(x=>x.tmdb)).size,9);
+assert.ok(chosen.some(x=>x._ref.l==='te'));
+assert.ok(chosen.every(x=>x.backdrop && x.tmdb!==1010 && x.tmdb!==1020));
+rows[0].items.unshift(item(34567));
+assert.deepEqual(draw(chosen).map(x=>x.id),chosen.map(x=>x.id));
+const cfg=qa.getCfg(), empty=model();
+const ranked=qa.rankRecommendations([
+    {kind:'movie',id:31,weight:1,list:[result(65),{...result(70),original_language:'ko'},result(31)]},
+    {kind:'movie',id:32,weight:2,list:[result(66)]}
+],cfg,empty);
+assert.equal(ranked[0].id,66); assert.equal(ranked.length,2);
+const full=qa.rankRecommendations([{kind:'movie',id:1,weight:1,list:Array.from({length:80},(_,i)=>result(i+100))}],cfg,empty);
+assert.equal(full.filter(x=>!x.localOnly).length,40);
+assert.equal(full.filter(x=>x.localOnly).length,40);
+const flush=()=>new Promise(ok=>setImmediate(ok));
+(async()=>{
+    history=[seed];qa.resetTaste();
+    qa.loadRec(()=>{});await flush();
+    assert.equal(requests,1);
+    T.toggle(seed,null,seed._ref); TV.homeTasteChanged();
+    qa.loadRec(()=>{});await flush();
+    assert.equal(requests,1,'Like reuses an already fetched page');
+    const next=item(33); T.toggle(next,null,next._ref);TV.homeTasteChanged();
+    let release;
+    TV.fetchJSON=()=>new Promise(r=>{release=r;});
+    qa.loadRec(()=>{});await flush();
+    profile='two';qa.resetTaste();
+    release({results:[result(700)]});await flush();
+    assert.ok(!storage.has('two:aura_rec_v1'));
+    let probes=0;
+    TV.stremio={account:()=>({id:'mock'}),confirmedHas:()=>true,knownHas:()=>null,wantHas:()=>{probes++;}};
+    qa.lists.recm=full.slice(40);
+    const local=await qa.recItems(false);
+    assert.equal(local.length,40);assert.equal(probes,0);
+    console.log('Likes, undo, late metadata, progress, seeds, hero mix, stability, ranking, profile races, cache and zero-probe backfill passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -4,6 +4,11 @@
    {name} placeholders stay as they are.
    ============================================================ */
 window.TV_LANG_FR = {
+    "Like": "J’aime",
+    "Liked": "J’aime",
+    "Couldn’t save your preference": "Impossible d’enregistrer votre préférence",
+    "Liked \u00b7 More like this on Home": "J’aime · Plus de titres similaires sur l’accueil",
+    "Like removed": "Mention retirée",
     /* 1.0.11: Stream Info, Quality, Audio */
     "Press OK for the sound": "Appuie sur OK pour le son",
     "Paused · OK to play": "En pause · OK pour reprendre",

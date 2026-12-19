@@ -6,6 +6,11 @@
    so counts are written as "Label: {n}" rather than "{n} things".
    ============================================================ */
 window.TV_LANG_PL = {
+    "Like": "Lubię to",
+    "Liked": "Polubiono",
+    "Couldn’t save your preference": "Nie udało się zapisać preferencji",
+    "Liked \u00b7 More like this on Home": "Polubiono · Więcej podobnych na stronie głównej",
+    "Like removed": "Usunięto polubienie",
     "Press OK for the sound": "Naciśnij OK, aby włączyć dźwięk",
     "Paused · OK to play": "Wstrzymano · OK, aby odtworzyć",
     "OK pause · ◀ ▶ 10 s · Back to the match": "OK pauza · ◀ ▶ 10 s · Wstecz do meczu",

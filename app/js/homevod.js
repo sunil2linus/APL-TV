@@ -375,6 +375,8 @@
     }
 
     var REFS = {};
+    function homeRef(x, m) { return REFS[TV.taste.key(x, m)]; }
+    TV.homeRef = homeRef;
     var COUNTRY = {
         te: /india/i, hi: /india/i, ta: /india/i, ml: /india/i, kn: /india/i,
         ko: /korea/i, id: /indonesia/i, th: /thailand/i, ja: /japan/i,
@@ -454,7 +456,7 @@
             id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "",
             y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
             p: r.poster_path || "", b: r.backdrop_path || "",
-            ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0,
+            ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0, n: r.vote_count || 0, pop: r.popularity || 0,
             g: Array.isArray(r.genre_ids) ? r.genre_ids.slice(0, 3) : []
         };
     }
@@ -503,8 +505,8 @@
         var seriesLangs = allLangs.filter(function (l) { return l.type !== "movies"; });
         if (!seriesLangs.length) seriesLangs = allLangs;
 
-        (cfg.categories || []).forEach(function (cat, idx) {
-            var heroCount = idx === 0 ? 4 : idx === 1 ? 3 : idx === 2 ? 2 : 0;
+        (cfg.categories || []).forEach(function (cat) {
+            // Every category can contribute. Prefer movies for mixed categories.
             if (cat.kind === "genre") {
                 var gDef = GENRE_MAP[cat.id];
                 if (!gDef || !allLangs.length) return;
@@ -538,7 +540,7 @@
                         kind: "movies",
                         genre: cat.id,
                         feeds: gmFeeds,
-                        hero: heroCount,
+                        hero: true,
                         byDate: true
                     });
                 }
@@ -564,7 +566,7 @@
                         kind: "series",
                         genre: cat.id,
                         feeds: gsFeeds,
-                        hero: gtp === "series" ? heroCount : 0,
+                        hero: gtp === "series",
                         byDate: true
                     });
                 }
@@ -641,7 +643,7 @@
                     kind: "movies",
                     lang: code,
                     feeds: mFeeds,
-                    hero: heroCount,
+                    hero: true,
                     iptv: !kids && !genres.length && !!CAT_RE[code],
                     byDate: true
                 });
@@ -662,7 +664,7 @@
                     kind: "series",
                     lang: code,
                     feeds: [kLs],
-                    hero: tp === "series" ? heroCount : 0
+                    hero: tp === "series"
                 });
             }
         });
@@ -875,7 +877,7 @@
         var cap = TV.SMALL ? 12 : 24, added = 0;
         for (var i = 0; i < maxRefs && added < cap; i++) {
             var r = refs[i];
-            if (!r || !r.id || (curMine && curMine[r.id])) continue;
+            if (!r || !r.id || r.localOnly || (curMine && curMine[r.id])) continue;
             var l = r.l || f.lang || "", te = l === "te";
             REFS[(type === "series" ? "s" : "m") + r.id] = r;
             if (l === "id") LOW[(type === "series" ? "s" : "m") + r.id] = 1;
@@ -952,10 +954,10 @@
                 if (!x) {
                     if (!S2 || !S2.account()) return;
                     if (S2.rememberTmdb) S2.rememberTmdb(type, r.id, r.t || r.o || "", r.y || 0, r.o || "", l || "");
-                    var known = S2.knownHas(type, r.id);
+                    var known = r.localOnly ? !!(S2.confirmedHas && S2.confirmedHas(type, r.id)) : S2.knownHas(type, r.id);
                     if (known === null) { if (idx < maxScan) { hasUnknown = true; pending++; } return; }
                     if (known !== true) return;
-                    if (te) S2.imdbOf(type, r.id).then(markTe);
+                    if (te && !r.localOnly) S2.imdbOf(type, r.id).then(markTe);
                 }
                 x = x || virtual(f.kind, r);
                 if (!x || used[x.id]) return;
@@ -1111,7 +1113,7 @@
     }
 
     /* ---------- Recommended for You ---------- */
-    var REC = "aura_rec_v1", REC_TTL = 12 * 3600 * 1000, recBusy = false;
+    var REC = "aura_rec_v1", REC_TTL = 12 * 3600 * 1000, recBusy = false, recGeneration = 0;
     var SEEN = "aura_seen_v1", seen = null;
     function seenStore() { if (!seen) { try { seen = JSON.parse(global.localStorage.getItem(pk(SEEN)) || "{}") || {}; } catch (e) { seen = {}; } } return seen; }
     function bare(t) {
@@ -1140,25 +1142,28 @@
         if (r && (r.done || r.pos > 0)) return false;
         return !watchedBefore(x.kind, (x._ref && x._ref.id) || x.tmdb, [x.name || x.title, x._ref && x._ref.t, x._ref && x._ref.o]);
     }
-    function recSeeds() {
-        var out = [];
-        ["movies", "series"].forEach(function (k) { D.recentlyWatched(k).slice(0, 6).forEach(function (it) { out.push(it); }); });
-        out.sort(function (a, b) { var ra = D.resumeOf(a.id), rb = D.resumeOf(b.id); return ((rb && rb.at) || 0) - ((ra && ra.at) || 0); });
-        return out.slice(0, 8);
-    }
     function tmdbOf(it) {
         var id = it.tmdb || (it._ref && it._ref.id);
         if (id) return Promise.resolve(+id);
         return TV.meta && TV.meta.enabled() ? TV.meta.lookup(it).then(function (m) { return m && m.tmdbId; }, function () { return 0; }) : Promise.resolve(0);
     }
-    function readRec() { try { return JSON.parse(global.localStorage.getItem(pk(REC)) || "null"); } catch (e) { return null; } }
+    var cachedRec, recProfile;
+    function readRec() {
+        var profile = pk(REC);
+        if (recProfile !== profile) {
+            recProfile = profile;
+            try { cachedRec = JSON.parse(global.localStorage.getItem(profile) || "null"); }
+            catch (e) { cachedRec = null; }
+        }
+        return cachedRec;
+    }
     function recMatch(r, kind, cfg) {
         var l = r.original_language, entry = findLangEntry(cfg, l);
         if (!entry) return false;
         if (kidsOn() && !TV.profiles.kidsTmdbOk(r)) return false;
         if (kind === "movie" && entry.type === "series") return false;
         if (kind === "tv" && entry.type === "movies") return false;
-        if (l === "en" && kind === "movie" && r.release_date && Date.parse(r.release_date) > Date.now() - 45 * 864e5) return false;
+        if (Date.parse(r.release_date || r.first_air_date) > Date.now()) return false;
         var g = r.genre_ids || [];
         var excl = kidsOn() ? [99, 10763, 10764, 10767] : [99, 10762, 10763, 10764, 10767];
         for (var ei = 0; ei < excl.length; ei++) {
@@ -1180,53 +1185,129 @@
         }
         return true;
     }
+    var tasteModel, tasteDay, recRetry = 0, pages = new Map(), activeRec = [];
+    function preferences() {
+        var today = TV.taste.day();
+        if (!tasteModel || tasteDay !== today) {
+            tasteDay = today;
+            noteSeen();
+            tasteModel = TV.taste.model(D.recentlyWatched("movies").concat(D.recentlyWatched("series")), myListItems(), homeRef);
+        }
+        return tasteModel;
+    }
+    function resetTaste() {
+        recGeneration++; recBusy = false; recRetry = 0; tasteModel = null;
+    }
+    TV.homeTasteChanged = function () { resetTaste(); view.tasteChanged(); };
+    D.onChange(function (what) {
+        if (what === "resume" || what === "mylist" || what === "hidden" || what === "catalog") resetTaste();
+    });
+    // One public TMDB page per distinct seed. Retain a small working set so a new
+    // Like doesn't fetch the other seven pages again. Failed pages are retryable.
+    function recPage(kind, id) {
+        var url = API + "/" + kind + "/" + id + "/recommendations?language=" + (TV.locale || "en-US") + "&page=1";
+        var hit = pages.get(url);
+        if (hit && Date.now() < hit.until) return hit.work;
+        if (pages.size >= 24) pages.delete(pages.keys().next().value);
+        var item = { until: Date.now() + REC_TTL };
+        item.work = tmdb(url).then(function (j) {
+            if (!j || !Array.isArray(j.results)) throw new Error("Missing recommendations");
+            return j.results;
+        }).catch(function (e) { if (pages.get(url) === item) pages.delete(url); throw e; });
+        pages.set(url, item);
+        return item.work;
+    }
+    function rankRecommendations(all, cfg, model) {
+        var used = {}, candidates = {}, T = TV.taste, today = T.day();
+        model.liked.forEach(function (f) { used[f.k] = true; });
+        all.forEach(function (a) { if (a.id) used[(a.kind === "tv" ? "s" : "m") + a.id] = true; });
+        all.forEach(function (a) {
+            a.list.forEach(function (r, i) {
+                var k = (a.kind === "tv" ? "s" : "m") + r.id;
+                if (!r.id || used[k] || !recMatch(r, a.kind, cfg) || !(r.poster_path || r.backdrop_path) ||
+                    watchedBefore(k.charAt(0), r.id, [r.title || r.name, r.original_title || r.original_name])) return;
+                var c = candidates[k];
+                if (!c) {
+                    var b = ref(r); b.k = k.charAt(0);
+                    var x = { title:b.t, year:b.y, tmdb:b.id, kind:b.k === "s" ? "series" : "movie" };
+                    var m = TV.meta && TV.meta.known && TV.meta.known(x);
+                    var f = T.facts(x, m && +m.tmdbId === +b.id ? m : null, b);
+                    var affinity = model.affinity(f);
+                    var available = TV.stremio && TV.stremio.badge && TV.stremio.badge(f.series ? "series" : "movie", b.id);
+                    c = candidates[k] = { ref:b, affinity:affinity, score:18 * affinity + 8 * T.vote(b) + (available ? 8 : 0),
+                        random:T.novelty(k, today), hits:0 };
+                }
+                c.score += a.weight * (20 - i * 0.5 + (c.hits++ ? 10 : 0));
+            });
+        });
+        // A fifth of slots favor discovery within the user's allowed categories.
+        var pool = Object.keys(candidates).map(function (k) { return candidates[k]; });
+        var list = [], languages = {}, genres = {};
+        while (list.length < 80 && pool.length) {
+            var explore = list.length % 5 === 4, best = 0, high = -Infinity;
+            pool.forEach(function (c, i) {
+                var b = c.ref, value = c.score - (languages[b.l] || 0) * 2 - (genres[b.g[0]] || 0) * 2;
+                if (explore) value = value * 0.35 + 18 * c.random - 15 * c.affinity;
+                if (value > high) { best = i; high = value; }
+            });
+            var b = pool.splice(best, 1)[0].ref;
+            // Fill gaps from already playable titles without increasing the 40-title probe budget.
+            if (list.length >= 40) b.localOnly = true;
+            list.push(b);
+            languages[b.l] = (languages[b.l] || 0) + 1;
+            if (b.g.length) genres[b.g[0]] = (genres[b.g[0]] || 0) + 1;
+        }
+        return list;
+    }
     function loadRec(changed) {
         var cfg = getCfg();
         if (!cfg.showRecommended) return;
-        noteSeen();
-        var seeds = recSeeds(), c = readRec();
-        var langSig = cfg.languages.map(function (l) { return l.code + ":" + l.type + ":" + l.genres.join(","); }).join(";");
-        var sig = seeds.map(function (x) { return x.id; }).join(",") + "|" + langSig;
-        if (c && c.list) {
-            lists.recm = c.list.filter(function (r) { return r.k === "m"; });
-            lists.recs = c.list.filter(function (r) { return r.k === "s"; });
-        }
-        if ((c && c.sig === sig && Date.now() - c.at < REC_TTL) || recBusy || !key() || !seeds.length) return;
-        recBusy = true;
-        Promise.all(seeds.map(function (it) {
-            var kind = it.kind === "series" ? "tv" : "movie";
-            return tmdbOf(it).then(function (id) {
-                if (!id) return { kind: kind, id: 0, list: [] };
-                return tmdb(API + "/" + kind + "/" + id + "/recommendations?language=" + (TV.locale || "en-US") + "&page=1")
-                    .then(function (j) { return { kind: kind, id: id, list: (j && j.results) || [] }; }, function () { return { kind: kind, id: id, list: [] }; });
-            });
-        })).then(function (all) {
-            var score = {}, refs = {}, seeds0 = {};
-            all.forEach(function (a) { if (a.id) seeds0[(a.kind === "tv" ? "s" : "m") + a.id] = 1; });
-            all.forEach(function (a) {
-                a.list.forEach(function (r, i) {
-                    var k = (a.kind === "tv" ? "s" : "m") + r.id;
-                    if (!r.id || seeds0[k] || !recMatch(r, a.kind, cfg) || !(r.poster_path || r.backdrop_path) ||
-                        watchedBefore(k.charAt(0), r.id, [r.title || r.name, r.original_title || r.original_name])) return;
-                    if (!refs[k]) { refs[k] = ref(r); refs[k].k = k.charAt(0); }
-                    score[k] = (score[k] ? score[k] + 15 : 0) + 20 - i * 0.5;
-                });
-            });
-            var list = Object.keys(score).sort(function (a, b) { return score[b] - score[a]; }).slice(0, 40).map(function (k) { return refs[k]; });
-            try { global.localStorage.setItem(pk(REC), JSON.stringify({ at: Date.now(), sig: sig, list: list })); } catch (e) {}
+        var model = preferences(), seeds = model.seeds, c = readRec();
+        var sig = JSON.stringify([2, TV.locale, kidsOn(), cfg.categories, seeds.map(function (s) {
+            return [s.f.k, Math.round(s.weight * 100)];
+        }), model.liked.map(function (s) { return s.k; })]);
+        function show(list) {
+            activeRec = list;
             lists.recm = list.filter(function (r) { return r.k === "m"; });
             lists.recs = list.filter(function (r) { return r.k === "s"; });
+        }
+        if (!seeds.length) { if (activeRec.length) show([]); return; }
+        if (c && c.sig === sig && c.list) {
+            if (activeRec !== c.list) show(c.list);
+            if (Date.now() - c.at < REC_TTL) return;
+        }
+        if (recBusy || !key() || Date.now() < recRetry) return;
+        recBusy = true;
+        var generation = recGeneration, failed = false, profile = pk(REC);
+        function valid() { return generation === recGeneration && profile === pk(REC); }
+        Promise.all(seeds.map(function (seed) {
+            var kind = seed.f.series ? "tv" : "movie";
+            return (seed.f.id ? Promise.resolve(seed.f.id) : tmdbOf(seed.item)).then(function (id) {
+                if (!id || !valid()) return { list:[] };
+                return recPage(kind, id).then(function (list) { return { kind:kind, id:id, list:list, weight:seed.weight }; });
+            }).catch(function () { failed = true; return { list:[] }; });
+        })).then(function (all) {
+            if (!valid()) return;
+            var list = rankRecommendations(all, cfg, model);
             recBusy = false;
+            if (failed) recRetry = Date.now() + 60000;
+            if (failed && (!list.length || (c && c.sig === sig && c.list && c.list.length > list.length))) return;
+            if (!failed) {
+                cachedRec = { at:Date.now(), sig:sig, list:list };
+                try { global.localStorage.setItem(profile, JSON.stringify(cachedRec)); } catch (e) {}
+            }
+            show(list);
             changed();
-        }, function (e) { recBusy = false; TV.log("homevod: recommendations: " + e.message); });
+        }).catch(function (e) {
+            if (valid()) { recBusy = false; recRetry = Date.now() + 60000; TV.log("homevod: recommendations: " + e.message); }
+        });
     }
     function recItems(readOnly) {
-        var order = {}, c = readRec();
-        ((c && c.list) || []).forEach(function (r, i) { order[r.k + r.id] = i; });
+        var order = {};
+        activeRec.forEach(function (r, i) { order[r.k + r.id] = i; });
         return Promise.all([itemsOf({ key: "recm", kind: "movies" }, 0, false, !!readOnly), itemsOf({ key: "recs", kind: "series" }, 0, false, !!readOnly)]).then(function (l) {
             function rank(x) { var id = (x._ref && x._ref.id) || x.tmdb, k = (x.kind === "series" ? "s" : "m") + id; return order[k] === undefined ? 999 : order[k]; }
-            noteSeen();
-            return l[0].concat(l[1]).filter(notWatched).sort(function (a, b) { return rank(a) - rank(b); });
+            return l[0].concat(l[1]).filter(notWatched).sort(function (a, b) { return rank(a) - rank(b); }).slice(0, 40);
         });
     }
 
@@ -1302,6 +1383,7 @@
     function makeView() {
         var v = TV.vodView({
             myListItems: myListItems,
+            hero: function (rows, previous) { return TV.taste.hero(rows, preferences(), homeRef, previous); },
             id: ID,
             lang: function (it) {
                 var l = it.tLang || it.wLang || (it.isTeluguTmdb ? "te" : "") || SOUND_LANG[it.id] || "";
@@ -1430,6 +1512,7 @@
         newEp = null;
         checking = {};
         recBusy = false;
+        activeRec = [];
         delete lists.recm;
         delete lists.recs;
         var snap = getCfg();
@@ -1437,6 +1520,10 @@
     });
 
     TV.homeConfig.onChange(function () {
+        resetTaste();
+        activeRec = [];
+        delete lists.recm;
+        delete lists.recs;
         rebuildFeeds();
         loadAll(view.changed);
         if (getCfg().showRecommended) loadRec(view.changed);

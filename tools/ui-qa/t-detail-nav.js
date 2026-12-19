@@ -9,7 +9,7 @@ for(const dev of ['tv','port']){const {page,ctx}=await L.open(dev);
  await page.waitForTimeout(700);
  // My List toggle keeps focus on My List
  const nb=await page.evaluate(()=>document.querySelectorAll('.detail__btns .btn').length);
- await L.key(page,'RIGHT',nb-1,150);await L.key(page,'ENTER',1,300);
+ await L.key(page,'RIGHT',nb-2,150);await L.key(page,'ENTER',1,300);
  let f=await page.evaluate(()=>({f:document.querySelector('.detail__btns .btn.is-focused').textContent,in:TV.data.inMyList(qa.catalog.series.items[1].id)}));
  ck(dev+' My List toggled, focus stays',/My List/.test(f.f)&&f.in,f);
  // down: seasons, then switch season with RIGHT, episodes show season 2

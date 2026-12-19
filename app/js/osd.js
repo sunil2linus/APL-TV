@@ -1901,11 +1901,19 @@
             var sTxt = (TV.stremio && TV.stremio._lastStreamText) || vod.streamText || "";
             if (sTxt) rec.streamText = String(sTxt).slice(0, 220);
         }
+        // Save only small, already available descriptors alongside progress. No lookup on playback.
+        if (TV.taste && vod.item && (done || pos >= 300)) {
+            if (!vod.tasteFacts) {
+                var known = TV.meta && TV.meta.known && TV.meta.known(vod.item);
+                vod.tasteFacts = TV.taste.facts(vod.item, known, TV.homeRef && TV.homeRef(vod.item, known));
+            }
+            rec.taste = vod.tasteFacts;
+        }
         D.setResume(vod.resumeKey, rec);
         if (vod.ep) {
-            if (done && vod.next) D.setResume(vod.item.id, { pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
-            else if (done) D.setResume(vod.item.id, { pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
-            else D.setResume(vod.item.id, { pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true });
+            if (done && vod.next) D.setResume(vod.item.id, { taste: rec.taste, pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
+            else if (done) D.setResume(vod.item.id, { taste: rec.taste, pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
+            else D.setResume(vod.item.id, { taste: rec.taste, pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true });
         }
     }
 

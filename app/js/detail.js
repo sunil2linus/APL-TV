@@ -400,6 +400,18 @@
             TV.toast(on ? T("Added to My List") : T("Removed from My List"));
             draw();
         });
+        if (m.tmdbId && TV.taste.enrich(it, m, TV.homeRef && TV.homeRef(it, m)) && TV.homeTasteChanged) TV.homeTasteChanged();
+        var liked = TV.taste.liked(it, m);
+        add("like", "btn--like", TV.icon("heart", 27) + esc(liked ? T("Liked") : T("Like")), function () {
+            var on = TV.taste.toggle(it, meta, TV.homeRef && TV.homeRef(it, meta));
+            if (on === null) { TV.toast(T("Couldn’t save your preference")); return; }
+            if (TV.homeTasteChanged) TV.homeTasteChanged();
+            TV.toast(on ? T("Liked") : T("Like removed"));
+            draw();
+        });
+        pg.btnEls.like.setAttribute("role", "button");
+        pg.btnEls.like.setAttribute("aria-label", T("Like"));
+        pg.btnEls.like.setAttribute("aria-pressed", liked ? "true" : "false");
         Object.keys(pg.btnEls).forEach(function (id) { if (!seenBtn[id]) { delete pg.btnEls[id]; delete pg.acts[id]; } });
         order(pg.btns, btns);
         var people = [];

@@ -17,7 +17,7 @@ A = os.path.join(ROOT, "app")
 SCRIPTS = [
     "js/lang-fr.js", "js/lang-es.js", "js/lang-pl.js", "js/lang-it.js", "js/i18n.js", "js/keys.local.js", "js/dev.local.js", "js/core.js", "js/profiles.js", "js/android.js", "js/nav.js", "js/qr.js", "js/helper.js",
     "js/smart.js", "js/stalker.js", "js/media.js", "js/stremio.js", "js/freefilms.js", "js/data.js", "js/epg.js", "js/meta.js", "js/mkv.js", "js/player.js", "js/netspeed.js", "js/ui.js", "js/live.js", "js/guide.js",
-    "js/sports.js", "js/vod.js", "js/library.js", "js/vodview.js", "js/homevod.js", "js/detail.js", "js/person.js", "js/search.js", "js/settings.js", "js/firstrun.js", "js/multiview.js", "js/subfind.js", "js/osd.js", "js/voice.js",
+    "js/sports.js", "js/vod.js", "js/library.js", "js/taste.js", "js/vodview.js", "js/homevod.js", "js/detail.js", "js/person.js", "js/search.js", "js/settings.js", "js/firstrun.js", "js/multiview.js", "js/subfind.js", "js/osd.js", "js/voice.js",
     "js/saver.js", "js/updater.js", "js/crash.js", "js/touch.js", "js/app.js",
 ]
 STYLES = ["css/tv.css", "css/tv2.css"]
@@ -36,7 +36,7 @@ REINSTALL = "1.0.1"  # minimum installed version: raise it when config.xml or se
 # Android "package": the last version whose android/ part changed (the .apk). Older packages still take the update
 # (the web part works there) but are told, once and in Settings › Updates, to install the new .apk for its own
 # changes (js/updater.js packageNeed). Raise it with every APK change.
-ANDROID_PACKAGE = "1.5.0.54"
+ANDROID_PACKAGE = "1.5.0.55"
 PLATFORMS = {
     "tizen":   {"reinstall": REINSTALL},
     "webos":   {"reinstall": "1.0.3"},

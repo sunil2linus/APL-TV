@@ -634,6 +634,11 @@
         hasQueue.push({ k: k, type: type === "series" ? "series" : "movie", id: tmdbId, imdb: "", stale: true });
         if (!staleKick) staleKick = setTimeout(function () { staleKick = null; pumpHas(); }, 0);
     }
+    // Read-only availability for recommendation backfill. Never starts a stale refresh.
+    function confirmedHas(type, tmdbId) {
+        var e = has[hasK(type, tmdbId)];
+        return !!(e && e[0] && Date.now() < hasExpires(e));
+    }
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
         if (!e) return null;
@@ -2176,7 +2181,7 @@
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
-                   imdbOf: imdbOf, knownHas: knownHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
+                   imdbOf: imdbOf, knownHas: knownHas, confirmedHas: confirmedHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
                    auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, clearMisses: clearMisses,
                    _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,

@@ -14,7 +14,7 @@
 
     var TV = global.TV;
     var PER_PROFILE = {
-        auraHomeConfig: 1, resume: 1, resumeForgot: 1, lastWatch: 1, mylist: 1, favs: 1, recent: 1, hidden: 1, hiddenChans: 1,
+        auraLikes: 1, auraHeroDays: 1, auraHomeConfig: 1, resume: 1, resumeForgot: 1, lastWatch: 1, mylist: 1, favs: 1, recent: 1, hidden: 1, hiddenChans: 1,
         chanGroups: 1, prefVersion: 1, stremioPicks: 1, stremioSeries: 1
     };
     var COLORS = ["#0a84ff", "#ff9f0a", "#30d158", "#ff375f", "#bf5af2", "#64d2ff", "#ffd60a", "#8e8e93"];
