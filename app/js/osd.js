@@ -678,7 +678,6 @@
         return true;
     }
     function correlateVad(vad, cues) {
-        if (vad && vad.engine === "mpv") return { status: "mpv" };
         if (!vad || !Array.isArray(vad.bins) || !cues || !cues.length) return { status: "short" };
         var step = vad.step || 100;
         var raw = vad.bins.filter(function (b) { return Array.isArray(b) && b.length >= 2 && b[0] >= 0; });
@@ -808,10 +807,6 @@
             TV.toast(T("Subtitles synced ({d})", { d: fmtDelay() }));
             return;
         }
-        if (res.status === "mpv") {
-            TV.toast("Auto Sync (Audio) works with ExoPlayer — use Sync to a Line on libmpv");
-            return;
-        }
         if (res.status === "passthrough") {
             TV.toast("Auto Sync unavailable with HDMI passthrough — use Sync to a Line");
             return;
@@ -884,11 +879,7 @@
         items.push({ head: T("Settings") });
         items.push({ label: T("Delay"), value: fmtDelay(), keep: true, run: function () { openPop("sync"); } });
         if (ext && ext.cues.length && global.APLAndroid && global.APLAndroid.audioVad) {
-            var vadEng = "";
-            try { vadEng = (JSON.parse(global.APLAndroid.audioVad() || "{}") || {}).engine || ""; } catch (e) {}
-            if (vadEng !== "mpv") {
-                items.push({ label: "Auto Sync (Audio)", sub: "Match subtitles to speech automatically", keep: true, run: autoSyncSubs });
-            }
+            items.push({ label: "Auto Sync (Audio)", sub: "Match subtitles to speech automatically", keep: true, run: autoSyncSubs });
         }
         if (ext && ext.cues.length) items.push({ label: T("Sync to a Line"), sub: T("OK the moment you hear it"), keep: true, run: function () { openPop("line"); } });
         items.push({ label: T("Subtitle Style"), run: function () { closePop(); styleMenu(); } });
@@ -1063,6 +1054,7 @@
         if (dvp && hdr && hdr.indexOf(dvp) < 0 && /dolby vision/i.test(hdr)) hdr += " " + dvp;
         var vf = vc && hdr && hdr.toLowerCase().indexOf(vc.toLowerCase()) === 0 ? hdr : [vc, hdr].filter(Boolean).join(" · ");
         row(T("Video Format"), vf);
+        if (s.sdrOutput) row("Video output", s.sdrOutput);
         row("Decoder", s.vdec || "");
         row("Decoder Note", s.vdecNote || "");
         row(T("Video Bitrate"), +s.vbitrate > 0 ? mbps(s.vbitrate) : "");
@@ -1526,10 +1518,8 @@
                     : /^https?:/i.test(uStr) ? "http" : "other";
                 var metaStr = String(o.streamText || "").replace(/[\r\n]+/g, " ").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>").trim().slice(0, 140);
                 global.APLAndroid.vodLog("PLAY",
-                    "vodPlayer=" + (TV.pref("vodPlayer") || "media3")
+                    "vodPlayer=" + (TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
                     + " dvP7=" + (TV.pref("dvP7Mode") || "native")
-                    + " mpvVo=" + (TV.pref("mpvVo") || "gpu")
-                    + " mpvGamut=" + (TV.pref("mpvGamut") || "bt709")
                     + " afr=" + (TV.pref("matchFrameRate") || "off")
                     + " qual=" + (TV.pref("preferredQuality") || "highest")
                     + " start=" + Math.round(o.start || 0) + "s"
@@ -1541,7 +1531,7 @@
         openOsd("vod");
         var start = o.start || 0;
         stateBox.classList.add("is-on");
-        var usingAlt = null, playedFrames = 0, lastPosMs = -1, vodStartAt = Date.now(), placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
+        var usingAlt = null, playedFrames = 0, lastPosMs = -1, placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
         o._activeUrl = o.url;
         function offerStepDown() {
             if (vod !== o || !stateBox.classList.contains("is-on") || playedFrames < 3) return;
@@ -1656,27 +1646,8 @@
                 stateBox.classList.remove("is-on"); clearBufPill();
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }
-                // Silent 0:00 failover #1: if libmpv was actually used and failed before video started, retry the same link on ExoPlayer
                 var curUrl = (usingAlt && usingAlt.url) || o._activeUrl || o.url;
-                if (playedFrames < 3 && vod === o && popts._usedMpv && !popts.forceExo) {
-                    var st = TV.player.stats ? (TV.player.stats() || {}) : {};
-                    var why = String(e || "error");
-                    if (/timeout/i.test(why) && st.mpvErr) why += ": " + st.mpvErr;
-                    why = why.replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>");
-                    var dt = Date.now() - vodStartAt;
-                    TV.log("osd: libmpv failed (" + why + ") after " + Math.round(dt / 1000) + "s, falling back to ExoPlayer");
-                    if (TV.ANDROID && global.APLAndroid && global.APLAndroid.vodLog) {
-                        try { global.APLAndroid.vodLog("FALLBACK", "t+" + dt + "ms libmpv->exo why=" + why); } catch (e2) {}
-                    }
-                    if (TV.toast) TV.toast("libmpv failed (" + why + ") \u00B7 switched to ExoPlayer");
-                    popts.forceExo = true;
-                    playedFrames = 0;
-                    lastPosMs = -1;
-                    stateBox.classList.add("is-on"); errBox.classList.remove("is-on");
-                    TV.player.play(curUrl, popts);
-                    return;
-                }
-                // Silent 0:00 failover #2: if a Stremio/Debrid link failed before playing stably, mark it failed and auto-try the next link
+                // Alternate stream fallback: if a Stremio/Debrid link failed before playing stably, mark it failed and auto-try the next link
                 // Skip redundant retries when resolve() already exhausted all candidates so o.alts (e.g. IPTV) plays immediately
                 var errExhausted = /All available links were uncached|No playable stream found|found nothing that plays on a TV|only found torrents|no longer there/i.test(String(e || ""));
                 if (playedFrames < 3 && vod === o && /^(stremio:|debrid:\/\/)/i.test(String(curUrl || "")) && stremioRetries < 4 && !errExhausted && TV.stremio) {

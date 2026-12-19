@@ -19,7 +19,7 @@ import android.os.SystemClock;
 
 import java.util.List;
 
-/* Active audio output detection for libmpv / ExoPlayer routing across Android TV and Fire TV.
+/* Active audio output detection for ExoPlayer routing across Android TV and Fire TV.
    Determines the currently routed USAGE_MEDIA / CONTENT_TYPE_MOVIE output rather than enumerating
    all plugged-in devices (e.g. a permanently attached USB headset dongle when output is set to HDMI). */
 final class AudioRouter {
@@ -28,13 +28,13 @@ final class AudioRouter {
     static final class Profile {
         final boolean isHeadphones;
         final String deviceName;
-        final String mpvAudioSpdif;
+        final String audioSpdif;
         final int maxChannels;
 
-        Profile(boolean isHeadphones, String deviceName, String mpvAudioSpdif, int maxChannels) {
+        Profile(boolean isHeadphones, String deviceName, String audioSpdif, int maxChannels) {
             this.isHeadphones = isHeadphones;
             this.deviceName = deviceName != null ? deviceName : "Default";
-            this.mpvAudioSpdif = mpvAudioSpdif != null ? mpvAudioSpdif : "";
+            this.audioSpdif = audioSpdif != null ? audioSpdif : "";
             this.maxChannels = maxChannels;
         }
 
@@ -42,7 +42,7 @@ final class AudioRouter {
             if (other == null) return false;
             return isHeadphones == other.isHeadphones
                     && maxChannels == other.maxChannels
-                    && mpvAudioSpdif.equals(other.mpvAudioSpdif)
+                    && audioSpdif.equals(other.audioSpdif)
                     && deviceName.equals(other.deviceName);
         }
     }

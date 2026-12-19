@@ -123,7 +123,7 @@
        A live stream that stops moving for 10 s (a movie for 20 s), or that breaks, is opened again by itself,
        up to 5 times in a row (0.8, 2, 4, 6, 8 s apart), a movie at the place it had reached. After a minute
        of good playback the count starts again. Nothing is reopened while the picture moves. */
-    var tickAt = 0, started = false, advTicks = 0, attempts = 0, goodSince = 0, stallTimer = null, retryTimer = null, bufAt = 0, userPaused = false;
+    var tickAt = 0, started = false, attempts = 0, goodSince = 0, stallTimer = null, retryTimer = null, bufAt = 0, userPaused = false;
     var DELAYS = [800, 2000, 4000, 6000, 8000];
     /* The provider refused the connection (#27: an account for one screen, the stream just closed still counted by the
        provider for a while, at the next episode or after a stutter): longer waits, about a minute in all */
@@ -142,12 +142,6 @@
        error could keep the TV's decoder, and every app failed to play until the TV was restarted (#27). */
     function fail(why) {
         if (cur && cur.failed) return;                         // one message for one stream given up
-        if (cur && cur.opts && cur.opts._usedMpv && /timeout/i.test(String(why || "")) && TV.ANDROID && global.APLAndroid && typeof global.APLAndroid.stats === "function") {
-            try {
-                var st = JSON.parse(global.APLAndroid.stats() || "{}");
-                if (st && st.mpvErr) why = String(why) + ": " + st.mpvErr;
-            } catch (e) {}
-        }
         if (cur) cur.failed = true;
         clearTimeout(watchdog); clearTimeout(retryTimer);
         closeAv();
@@ -169,13 +163,6 @@
         // another address is waiting for this video: only fail fast before playback actually starts;
         // once playing, reconnect the current stream instead of jumping to a different link
         if (c.opts && c.opts.quickFail && !started) { TV.log("not playing (" + why + "): its other address next"); fail(why); return; }
-        // libmpv failed or stalled before proven playback (< 3 advancing ticks): switch to ExoPlayer once instead of 5x cold-start retries
-        if (c.opts && c.opts._usedMpv && !c.opts.forceExo && (!started || advTicks < 3)) {
-            TV.log("libmpv failed before stable playback (" + why + "): switching to ExoPlayer");
-            vodTrace("PLAYER", "t+" + (openAt ? Date.now() - openAt : 0) + "ms mpv_early_fail why=" + why);
-            fail(why);
-            return;
-        }
         var held = refusedConn(why) && justLeft(c.url), list = held ? LEFT_DELAYS : refusedConn(why) ? BUSY_DELAYS : DELAYS;
         if (attempts >= list.length) { TV.log("giving up after " + attempts + " reconnections (" + why + ")"); fail(held ? "held " + why : why); return; }
         if (held && !c.heldSaid) {
@@ -321,22 +308,39 @@
         closeAv();
         shelved = null;
         cur = { url: url, opts: opts, token: my };
-        if (!again) { lastTime = 0; advTicks = 0; }
+        if (!again) lastTime = 0;
         openAt = Date.now();
-        var wantMpv = !!(TV.ANDROID && !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "mpv");
-        opts._usedMpv = wantMpv;
+        var wantSdr = !!(TV.ANDROID && !opts.live && !opts.forceExo && TV.pref("vodPlayer") === "exo_sdr"
+            && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
+        // Fall back on the already resolved URL once. Never mark the provider as failed for a GL error.
+        function retryNative(reason) {
+            if (!wantSdr || opts.forceExo || !cur || cur.token !== my) return false;
+            opts.forceExo = true;
+            if (started && lastTime > 0) opts.start = lastTime / 1000;
+            vodTrace("FALLBACK", "t+" + (Date.now() - openAt) + "ms exo_sdr->exo " + reason);
+            if (TV.toast) TV.toast(reason === "no_yuv_target" ?
+                "This GPU lacks HDR texture support. Using default ExoPlayer." :
+                "SDR conversion unavailable. Using default ExoPlayer.");
+            open(url, opts, false);
+            return true;
+        }
+        function sdrError(reason) {
+            if (reason === "SDR_BLANK_OUTPUT") return retryNative("blank_output");
+            if (reason === "SDR_NO_YUV_TARGET") return retryNative("no_yuv_target");
+            return /SDR_|VIDEO_FRAME_PROCESS|DECODING_FAILED|DECODER_INIT_FAILED/.test(String(reason)) && retryNative("video_error");
+        }
         buffering = true; started = false; tickAt = Date.now(); goodSince = 0; bufAt = 0; userPaused = false;
         setVideoState();
         emit("onBuffering", true);
         TV.log((again ? "reopen " : "play ") + (opts.live ? "live " : "") + (opts.uhd ? "4K " : "") + url.replace(/^(https?:\/\/[^\/]+).*?([^\/]*)$/, "$1/…/$2"));
-        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (wantMpv ? "libmpv" : "exo") + " live=" + (opts.live ? 1 : 0));
+        vodTrace("PLAYER", "t+0ms " + (again ? "reopen" : "open") + " engine=" + (wantSdr ? "exo_sdr" : "exo") + " live=" + (opts.live ? 1 : 0));
         watchStall();
         watchdog = setTimeout(function () {
             if (cur && cur.token === my && !started && !userPaused) {
                 TV.log("start timeout");
-                vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms start_timeout engine=" + (wantMpv ? "libmpv" : "exo"));
+                vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms start_timeout engine=" + (wantSdr ? "exo_sdr" : "exo"));
                 if (!opts.live) probeLink(url, opts);
-                if (wantMpv && !opts.forceExo) { fail("start timeout"); return; }
+                if (retryNative("start_timeout")) return;
                 if (again || opts.live) reconnect("start timeout"); else emit("onError", "timeout");
             }
         }, opts.live ? 25000 : 40000);                     // a movie or an episode: some providers are slow to start them
@@ -360,10 +364,9 @@
         try {
             av.open(url);
             if (TV.ANDROID) {
-                try { av.setStreamingProperty("AURA_LIVE", wantMpv ? "0" : "1"); } catch (e) {}
+                try { av.setStreamingProperty("AURA_LIVE", "1"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off"); } catch (e) {}
-                try { av.setStreamingProperty("AURA_MPV_GAMUT", TV.pref("mpvGamut") || "bt709"); } catch (e) {}
-                try { av.setStreamingProperty("AURA_MPV_VO", TV.pref("mpvVo") || "gpu"); } catch (e) {}
+                if (wantSdr) { try { av.setStreamingProperty("AURA_EXO_SDR", "1"); } catch (e) {} }
                 try { av.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native"); } catch (e) {}
                 try { av.setStreamingProperty("AURA_START_MS", String(startMs || 0)); } catch (e) {}
             }
@@ -383,7 +386,7 @@
                     if (!started) {
                         started = true; goodSince = Date.now();
                         clearTimeout(watchdog);
-                        vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms first_time ms=" + ms + " engine=" + (wantMpv ? "libmpv" : "exo"));
+                        vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms first_time ms=" + ms + " engine=" + (wantSdr ? "exo_sdr" : "exo"));
                         // fork: if ExoPlayer/AVPlay ignored the pre-play seekTo (e.g. track switch or MKV/HLS start at 0), seek once playback begins
                         if (startMs > 5000 && !startSeekRetried && ms < startMs - 5000) {
                             startSeekRetried = true;
@@ -406,13 +409,13 @@
                         if (opts._paused) { opts._paused = false; userPaused = true; try { av.pause(); } catch (e) {} }
                     }
                     if (ms !== lastTime) tickAt = Date.now();
-                    if (ms > 0 && ms > lastTime) advTicks++;
                     lastTime = ms; emit("onTime", ms);
                 },
                 onstreamcompleted: function () { if (cur && cur.token === my) { if (opts.live) reconnect("stream ended"); else emit("onEnded"); } },
                 onerror: function (type) {
                     if (!cur || cur.token !== my) return;
                     TV.log("avplay error " + type);
+                    if (sdrError(type)) return;
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
                     if (started || opts.live || refusedConn(type)) reconnect(String(type)); else fail(String(type));
                 },
@@ -443,6 +446,7 @@
                 if (!cur || cur.token !== my) return;
                 var why = String(err && (err.name || err.message) || err);
                 TV.log("prepare failed " + why);
+                if (sdrError(why)) return;
                 // refused in 4K mode: the next try without it, once; remembered if it plays then (#27)
                 if (opts.uhd && TV.TIZEN && !opts._was4k) { opts.uhd = false; opts._was4k = true; opts._try2k = true; TV.log("next try without the 4K mode"); }
                 // a movie that cannot open: its error stays, the start timer does not add a "timeout" later

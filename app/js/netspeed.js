@@ -2,7 +2,7 @@
    netspeed.js: how fast this device downloads a debrid stream (TorBox / Real-Debrid), so Play can take the best
    quality the connection keeps up with.
 
-   - Measured during real playback, from the player's own numbers (ExoPlayer's bandwidth meter, mpv's cache speed),
+   - Measured during real playback, from the player's own numbers (ExoPlayer's bandwidth meter),
      only while the buffer is filling or stalled: then the download runs as fast as the line allows, whatever the
      quality that plays. So a 1080p play still measures a faster line, and an upgrade shows on the next play.
    - One value per device (shared by every profile): a rolling average, each play weighing half, so a change of

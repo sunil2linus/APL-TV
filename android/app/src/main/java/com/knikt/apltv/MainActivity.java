@@ -38,9 +38,8 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private WebView web;
     private Player player;
-    private MpvPlayer mpvPlayer;
-    private volatile boolean useMpv = false;
     private volatile String pendingUrl = null;
+    private volatile boolean pendingSdr;
     private final java.util.List<String[]> pendingProps = new java.util.concurrent.CopyOnWriteArrayList<>();
     private Helper helper;
     private volatile boolean editing = false;
@@ -107,12 +106,6 @@ public class MainActivity extends Activity {
 
         this.stage = stage;
         player = new Player(this, stage);
-        try {
-            mpvPlayer = new MpvPlayer(this, stage);
-        } catch (Throwable t) {
-            android.util.Log.e("APLTV", "MpvPlayer init skipped", t);
-            mpvPlayer = null;
-        }
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitWebView());
@@ -120,7 +113,6 @@ public class MainActivity extends Activity {
         applyFullscreen();
 
         player.attach(web);
-        if (mpvPlayer != null) mpvPlayer.attach(web);
 
         helper = new Helper(this);
         helper.start();
@@ -341,7 +333,6 @@ public class MainActivity extends Activity {
         editing = false;
         endTyping(false, false);
         if (player != null) { player.page(null); player.close(); }
-        if (mpvPlayer != null) { mpvPlayer.page(null); mpvPlayer.close(); }
         dead.destroy();
         if (helper != null) helper.pageGone(why);
         if (visible) Crash.pageStopped(crashed);           // the new page offers to send a report (js/crash.js)
@@ -359,7 +350,6 @@ public class MainActivity extends Activity {
         stage.addView(web, idx >= 0 ? idx : stage.getChildCount(), new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));   // over the video
         fitWebView();
         player.page(web);
-        if (mpvPlayer != null) mpvPlayer.page(web);
         web.loadUrl(PAGE);
         web.requestFocus();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -524,7 +514,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean canUhd() { return Player.canUhd(MainActivity.this); }
         /* The version of the package itself (.apk): the app's pages update themselves, the package doesn't */
         @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
-        @JavascriptInterface public void exit() { runOnUiThread(() -> { player.close(); if (mpvPlayer != null) mpvPlayer.close(); finishAndRemoveTask(); }); }
+        @JavascriptInterface public void exit() { runOnUiThread(() -> { player.close(); finishAndRemoveTask(); }); }
         /* Phones only (js/stremio.js syncCatalog): keep a big Home check running when you leave the app. on: start (only
            works while the app is on screen) or update the notification; off: stop. TVs: nothing. */
         @JavascriptInterface public void catalogScan(boolean on, int left, String title, String text) {
@@ -597,67 +587,49 @@ public class MainActivity extends Activity {
         /* Typing in Android's own field (#40): kind "text", "secret" or "url"; typeEnd when the page ended it (Back) */
         @JavascriptInterface public void typeText(String value, String kind) { runOnUiThread(() -> startTyping(value, kind)); }
         @JavascriptInterface public void typeEnd() { runOnUiThread(() -> endTyping(false, false)); }
-        // The player (Player.java for Live TV, MpvPlayer.java for VOD): the same calls as Samsung's AVPlay, through js/android.js
+        // Live TV and both VOD modes use the same Media3 bridge.
+        @JavascriptInterface public boolean supportsExoSdr() { return android.os.Build.VERSION.SDK_INT >= 29; }
         @JavascriptInterface public void open(String url) {
+            pendingSdr = false;
             pendingUrl = url;
             pendingProps.clear();
-            // Default to Media3 ExoPlayer until AURA_LIVE="0" explicitly selects libmpv
-            useMpv = false;
         }
         @JavascriptInterface public void prepare() {
             String url = pendingUrl;
             pendingUrl = null;
             if (url == null) return;
-            boolean runMpv = useMpv && mpvPlayer != null && mpvPlayer.isAvailable();
-            useMpv = runMpv;
-            if (runMpv) {
-                if (player != null) player.releaseInactive();
-                mpvPlayer.open(url);
-                for (String[] kv : pendingProps) mpvPlayer.property(kv[0], kv[1]);
-                pendingProps.clear();
-                mpvPlayer.prepare();
-            } else {
-                if (mpvPlayer != null) mpvPlayer.releaseInactive();
-                player.open(url);
-                for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
-                pendingProps.clear();
-                player.prepare();
-            }
+            player.open(url, pendingSdr);
+            for (String[] kv : pendingProps) player.property(kv[0], kv[1]);
+            pendingProps.clear();
+            player.prepare();
         }
-        @JavascriptInterface public void play() { if (useMpv && mpvPlayer != null) mpvPlayer.play(); else if (player != null) player.play(); }
-        @JavascriptInterface public void pause() { if (useMpv && mpvPlayer != null) mpvPlayer.pause(); else if (player != null) player.pause(); }
-        @JavascriptInterface public void stop() { if (useMpv && mpvPlayer != null) mpvPlayer.stop(); else if (player != null) player.stop(); }
+        @JavascriptInterface public void play() { if (player != null) player.play(); }
+        @JavascriptInterface public void pause() { if (player != null) player.pause(); }
+        @JavascriptInterface public void stop() { if (player != null) player.stop(); }
         @JavascriptInterface public void close() {
             pendingUrl = null;
             pendingProps.clear();
-            if (useMpv && mpvPlayer != null) mpvPlayer.close(); else if (player != null) player.close();
+            if (player != null) player.close();
         }
-        @JavascriptInterface public void seek(double ms, int id) { if (useMpv && mpvPlayer != null) mpvPlayer.seek((long) ms, id); else if (player != null) player.seek((long) ms, id); }
-        @JavascriptInterface public double duration() { return (useMpv && mpvPlayer != null) ? mpvPlayer.duration() : (player != null ? player.duration() : 0); }
-        @JavascriptInterface public double position() { return (useMpv && mpvPlayer != null) ? mpvPlayer.position() : (player != null ? player.position() : 0); }
-        @JavascriptInterface public void rect(double x, double y, double w, double h) { if (useMpv && mpvPlayer != null) mpvPlayer.rect(x, y, w, h); else if (player != null) player.rect(x, y, w, h); }
-        @JavascriptInterface public void method(String m) { if (useMpv && mpvPlayer != null) mpvPlayer.method(m); else if (player != null) player.method(m); }
-        @JavascriptInterface public String tracks() { return (useMpv && mpvPlayer != null) ? mpvPlayer.tracksJson() : (player != null ? player.tracksJson() : "[]"); }
-        @JavascriptInterface public String current() { return (useMpv && mpvPlayer != null) ? mpvPlayer.currentJson() : (player != null ? player.currentJson() : "[]"); }
-        @JavascriptInterface public void select(String type, int index) { if (useMpv && mpvPlayer != null) mpvPlayer.select(type, index); else if (player != null) player.select(type, index); }
-        @JavascriptInterface public void subtitles(boolean on) { if (useMpv && mpvPlayer != null) mpvPlayer.subtitles(on); else if (player != null) player.subtitles(on); }
+        @JavascriptInterface public void seek(double ms, int id) { if (player != null) player.seek((long) ms, id); }
+        @JavascriptInterface public double duration() { return player != null ? player.duration() : 0; }
+        @JavascriptInterface public double position() { return player != null ? player.position() : 0; }
+        @JavascriptInterface public void rect(double x, double y, double w, double h) { if (player != null) player.rect(x, y, w, h); }
+        @JavascriptInterface public void method(String m) { if (player != null) player.method(m); }
+        @JavascriptInterface public String tracks() { return player != null ? player.tracksJson() : "[]"; }
+        @JavascriptInterface public String current() { return player != null ? player.currentJson() : "[]"; }
+        @JavascriptInterface public void select(String type, int index) { if (player != null) player.select(type, index); }
+        @JavascriptInterface public void subtitles(boolean on) { if (player != null) player.subtitles(on); }
         @JavascriptInterface public void property(String key, String value) {
+            if ("AURA_EXO_SDR".equals(key)) {
+                pendingSdr = pendingUrl != null && supportsExoSdr() && "1".equals(value);
+                return;
+            }
             if ("AURA_LIVE".equals(key)) {
-                useMpv = !"1".equals(value) && mpvPlayer != null && mpvPlayer.isAvailable();
-                if (!useMpv && mpvPlayer != null) mpvPlayer.close();
                 return;
             }
             if ("AURA_AFR".equals(key)) {
                 if (player != null) player.setAfrMode(value);
-                if (mpvPlayer != null) mpvPlayer.setAfrMode(value);
-                return;
-            }
-            if ("AURA_MPV_GAMUT".equals(key)) {
-                if (mpvPlayer != null) mpvPlayer.setTargetGamut(value);
-                return;
-            }
-            if ("AURA_MPV_VO".equals(key)) {
-                if (mpvPlayer != null) mpvPlayer.setVoBackend(value);
                 return;
             }
             if ("AURA_DV_P7".equals(key)) {
@@ -665,20 +637,18 @@ public class MainActivity extends Activity {
                 return;
             }
             if (pendingUrl != null) pendingProps.add(new String[]{key, value});
-            if (player != null) player.property(key, value);
-            if (mpvPlayer != null) mpvPlayer.property(key, value);
+            else if (player != null) player.property(key, value);
         }
         /* 1.0.11: Stream Info and the Quality button */
-        @JavascriptInterface public String stats() { return (useMpv && mpvPlayer != null) ? mpvPlayer.stats() : (player != null ? player.stats() : "{}"); }
-        @JavascriptInterface public String audioVad() { return useMpv ? "{\"engine\":\"mpv\"}" : (player != null ? player.audioVadJson() : "{}"); }
-        @JavascriptInterface public String videoTracks() { return (useMpv && mpvPlayer != null) ? mpvPlayer.videoJson() : (player != null ? player.videoJson() : "{}"); }
-        @JavascriptInterface public void selectVideo(int index) { if (useMpv && mpvPlayer != null) mpvPlayer.selectVideo(index); else if (player != null) player.selectVideo(index); }
+        @JavascriptInterface public String stats() { return player != null ? player.stats() : "{}"; }
+        @JavascriptInterface public String audioVad() { return player != null ? player.audioVadJson() : "{}"; }
+        @JavascriptInterface public String videoTracks() { return player != null ? player.videoJson() : "{}"; }
+        @JavascriptInterface public void selectVideo(int index) { if (player != null) player.selectVideo(index); }
         /* AV Sync, in milliseconds: + the sound later, - earlier (Settings > Playback) */
         @JavascriptInterface public void audioDelay(int ms) {
             Player.audioOffsetUs = Math.max(-2000, Math.min(2000, ms)) * 1000L;
-            if (mpvPlayer != null) mpvPlayer.setAudioDelayMs(ms);
         }
-        @JavascriptInterface public void suspend() { if (useMpv && mpvPlayer != null) mpvPlayer.suspend(); else if (player != null) player.suspend(); }
+        @JavascriptInterface public void suspend() { if (player != null) player.suspend(); }
         /* js/crash.js: what Android knows about the last stop without warning, then "answered" */
         /* js/core.js TV.SMALL: { total, free (MB), small, heap } */
         @JavascriptInterface public String memory() { return Crash.memoryJson(MainActivity.this); }
@@ -692,7 +662,7 @@ public class MainActivity extends Activity {
             if ("page".equals(kind)) runOnUiThread(() -> { WebView w = web; if (w != null) w.loadUrl("chrome://crash"); });
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
-        @JavascriptInterface public void restore() { if (useMpv && mpvPlayer != null) mpvPlayer.restore(); else if (player != null) player.restore(); }
+        @JavascriptInterface public void restore() { if (player != null) player.restore(); }
         /* fork: hand off a video ExoPlayer cannot decode to an external Android player (VLC, Nova, MX, Just Player, Kodi…) with optional OpenSubtitles URL */
         @JavascriptInterface public boolean openExternal(String url, String title) { return openExternal(url, title, ""); }
         @JavascriptInterface public boolean openExternal(String url, String title, String subUrl) {
@@ -905,8 +875,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String exportDiagLog(String metaJson) {
             try {
                 VodTrace.init(MainActivity.this);
-                boolean mpvAvail = mpvPlayer != null && mpvPlayer.isAvailable();
-                byte[] report = VodTrace.buildDiagReport(MainActivity.this, metaJson, mpvAvail);
+                byte[] report = VodTrace.buildDiagReport(MainActivity.this, metaJson);
                 org.json.JSONObject saved = VodTrace.saveReportToDownloads(MainActivity.this, report, "AuraTV-diag");
                 if (helper != null) helper.start();
                 String fname = saved.optString("filename", "AuraTV-diag.txt");
@@ -942,25 +911,20 @@ public class MainActivity extends Activity {
         // Keep WebView alive onPause so system settings overlays (e.g. projector/TV picture settings) never pause playback
     }
     @Override protected void onResume() { super.onResume(); VodTrace.log("LIFECYCLE", "onResume"); }
-    @Override protected void onStop() { super.onStop(); visible = false; VodTrace.log("LIFECYCLE", "onStop"); if (player != null) player.suspend(); if (mpvPlayer != null) mpvPlayer.suspend(); }
-    @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); if (mpvPlayer != null) mpvPlayer.restore(); }
+    @Override protected void onStop() { super.onStop(); visible = false; VodTrace.log("LIFECYCLE", "onStop"); if (player != null) player.suspend(); }
+    @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
         VodTrace.log("LIFECYCLE", "onTrimMemory level=" + level);
         if (helper != null && (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE))
             helper.trim("Android asked to free memory (" + level + ")");
-        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL) {
-            if (!useMpv && mpvPlayer != null) mpvPlayer.releaseInactive();
-            else if (useMpv && player != null) player.releaseInactive();
-        }
     }
     @Override
     protected void onDestroy() {
         CatalogService.stop(getApplicationContext());
         if (helper != null) helper.stop();
         if (player != null) player.release();
-        if (mpvPlayer != null) mpvPlayer.destroy();
         if (web != null) { web.removeJavascriptInterface("APLAndroid"); web.destroy(); }
         super.onDestroy();
     }

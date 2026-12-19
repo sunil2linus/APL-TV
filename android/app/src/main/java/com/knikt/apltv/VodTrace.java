@@ -157,7 +157,7 @@ final class VodTrace {
         }
     }
 
-    static String buildSystemSnapshot(Activity act, boolean mpvAvailable) {
+    static String buildSystemSnapshot(Activity act) {
         StringBuilder sb = new StringBuilder();
         try {
             PackageInfo pi = act.getPackageManager().getPackageInfo(act.getPackageName(), 0);
@@ -169,7 +169,7 @@ final class VodTrace {
           .append(" hw=").append(Build.HARDWARE).append(")\n");
         sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT)
           .append(") ABIs=").append(Arrays.toString(Build.SUPPORTED_ABIS)).append("\n");
-        sb.append("libmpv available: ").append(mpvAvailable).append("\n");
+        sb.append("ExoPlayer SDR option: ").append(android.os.Build.VERSION.SDK_INT >= 29).append("\n");
 
         try {
             ActivityManager am = (ActivityManager) act.getSystemService(Context.ACTIVITY_SERVICE);
@@ -231,7 +231,7 @@ final class VodTrace {
             sb.append("Audio Route: device=").append(sanitize(ap.deviceName))
               .append(" headphones=").append(ap.isHeadphones)
               .append(" maxCh=").append(ap.maxChannels)
-              .append(" spdif=").append(ap.mpvAudioSpdif.isEmpty() ? "(none)" : ap.mpvAudioSpdif).append("\n");
+              .append(" spdif=").append(ap.audioSpdif.isEmpty() ? "(none)" : ap.audioSpdif).append("\n");
         } catch (Throwable ignored) {}
 
         try {
@@ -271,7 +271,7 @@ final class VodTrace {
         return sb.toString();
     }
 
-    static byte[] buildDiagReport(Activity act, String metaJson, boolean mpvAvailable) {
+    static byte[] buildDiagReport(Activity act, String metaJson) {
         init(act);
         try { IO.submit(() -> {}).get(2, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) {}
         StringBuilder sb = new StringBuilder(32768);
@@ -282,7 +282,7 @@ final class VodTrace {
         sb.append("Generated: ").append(localTs).append(" (UTC ").append(utcFmt.format(new Date())).append(")\n\n");
 
         sb.append("=== DEVICE, DISPLAY, HDR, AUDIO & DECODERS ===\n");
-        sb.append(buildSystemSnapshot(act, mpvAvailable)).append("\n");
+        sb.append(buildSystemSnapshot(act)).append("\n");
 
         JSONObject meta = null;
         try {

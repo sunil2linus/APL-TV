@@ -61,6 +61,42 @@ final class Player {
     private double[] lastRect = {0, 0, 1920, 1080};
     private Object audioListener = null;
     private boolean lastIsHeadphones = false;
+    private volatile java.lang.ref.WeakReference<android.media.AudioTrack> audioTrack =
+            new java.lang.ref.WeakReference<>(null);
+
+    private static String routeType(android.media.AudioDeviceInfo device) {
+        if (device == null) return "unrouted";
+        switch (device.getType()) {
+            case android.media.AudioDeviceInfo.TYPE_HDMI: return "HDMI";
+            case android.media.AudioDeviceInfo.TYPE_HDMI_ARC: return "HDMI_ARC";
+            case android.media.AudioDeviceInfo.TYPE_HDMI_EARC: return "HDMI_eARC";
+            case android.media.AudioDeviceInfo.TYPE_USB_DEVICE:
+            case android.media.AudioDeviceInfo.TYPE_USB_ACCESSORY:
+            case android.media.AudioDeviceInfo.TYPE_USB_HEADSET: return "USB";
+            case android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP: return "Bluetooth";
+            case android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER: return "speaker";
+            default: return "type_" + device.getType();
+        }
+    }
+
+    // Query the live sink, since the diagnostic export's standalone route probe can differ.
+    private void traceAudio(String when) {
+        try {
+            android.media.AudioTrack track = audioTrack.get();
+            android.media.AudioManager manager = act.getSystemService(android.media.AudioManager.class);
+            int music = android.media.AudioManager.STREAM_MUSIC;
+            VodTrace.log("AUDIO", when + (track == null ? " no_track" :
+                    " route=" + routeType(track.getRoutedDevice()) + " playState=" + track.getPlayState()
+                    + " head=" + Integer.toUnsignedLong(track.getPlaybackHeadPosition())
+                    + " ch=" + track.getChannelCount() + " hz=" + track.getSampleRate()
+                    + " encoding=" + track.getAudioFormat())
+                    + " playerVolume=" + (exo == null ? -1 : exo.getVolume())
+                    + " musicMute=" + manager.isStreamMute(music) + " musicVolume="
+                    + manager.getStreamVolume(music) + "/" + manager.getStreamMaxVolume(music));
+        } catch (RuntimeException e) {
+            VodTrace.log("AUDIO", when + " route unavailable " + e.getClass().getSimpleName());
+        }
+    }
     private volatile String afrMode = "off";
     private boolean afrApplied = false;
     private volatile long initialStartMs = 0L;
@@ -70,6 +106,9 @@ final class Player {
     private volatile String lastLoggedDecoderKey = "";
     private volatile boolean forcePcmDecode = false;
     private volatile boolean dvP7Fallback = false;
+    private boolean sdrRequested;
+    private SdrOutput sdrOutput;
+    private boolean sdrFirstFrame;
     private volatile String activeVideoDecoder = "";
     private static final String UA = "APL TV (Android)";
     /* AV Sync (Settings > Playback): the picture follows the sound's clock; that clock is shifted by this much.
@@ -258,6 +297,12 @@ final class Player {
         return f;
     }
 
+    private String sdrStatus() {
+        if (sdrOutput == null || !sdrOutput.configured) return "Native (SDR conversion bypassed)";
+        if (!sdrFirstFrame) return "Starting SDR conversion";
+        return "SDR BT.709 (" + sdrOutput.path() + ", " + sdrOutput.input + ")";
+    }
+
     private long elapsedMs() {
         long t0 = openMonoMs;
         return t0 > 0L ? (android.os.SystemClock.elapsedRealtime() - t0) : 0L;
@@ -327,6 +372,7 @@ final class Player {
     }
 
     private final class DvFallbackVideoRenderer extends androidx.media3.exoplayer.video.MediaCodecVideoRenderer {
+        private final SdrOutput output;
         DvFallbackVideoRenderer(
             android.content.Context context,
             androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory codecAdapterFactory,
@@ -335,20 +381,50 @@ final class Player {
             boolean enableDecoderFallback,
             Handler eventHandler,
             androidx.media3.exoplayer.video.VideoRendererEventListener eventListener,
-            int maxDroppedFramesToNotify) {
+            int maxDroppedFramesToNotify, SdrOutput output) {
             super(context, codecAdapterFactory, mediaCodecSelector, allowedJoiningTimeMs,
-                  enableDecoderFallback, eventHandler, eventListener, maxDroppedFramesToNotify);
+                  enableDecoderFallback, eventHandler, eventListener, maxDroppedFramesToNotify,
+                  30f, output == null ? null : output.sink);
+            this.output = output;
+            if (output != null) output.renderer = this;
+        }
+        private Format routed(Format format) {
+            return output == null ? effectiveVideoFormat(format) : SdrOutput.baseLayer(format);
+        }
+        @Override protected void onReadyToInitializeCodec(Format format) throws androidx.media3.exoplayer.ExoPlaybackException {
+            if (output != null && !SdrOutput.accepts(format)) {
+                throw createRendererException(new IllegalArgumentException("SDR input changed"), format,
+                    PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSOR_INIT_FAILED);
+            }
+            if (output != null) output.selectPath();
+            super.onReadyToInitializeCodec(output == null ? routed(format) : output.graphInput(routed(format)));
+            if (output != null) {
+                output.input = MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType) ? "DV base layer" : "HDR10";
+                output.configured = true;
+                VodTrace.log("SDR", "graph_ready path=" + output.path() + " input=" + formatSummary(format) + " output=BT709 gamma=2.2");
+            }
+        }
+        @Override protected void onOutputFormatChanged(Format format, android.media.MediaFormat mediaFormat) {
+            // The graph registers its input separately from decoder configuration.
+            super.onOutputFormatChanged(output == null ? format : output.graphInput(routed(format)), mediaFormat);
+        }
+        @Override protected void onRelease() {
+            try { super.onRelease(); }
+            finally { if (output != null) output.sink.release(); }
         }
         @Override protected int supportsFormat(
             androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
             Format format) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
-            return super.supportsFormat(mediaCodecSelector, effectiveVideoFormat(format));
+            if (output != null && !SdrOutput.accepts(format)) {
+                return androidx.media3.exoplayer.RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
+            }
+            return super.supportsFormat(mediaCodecSelector, routed(format));
         }
         @Override protected List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> getDecoderInfos(
             androidx.media3.exoplayer.mediacodec.MediaCodecSelector mediaCodecSelector,
             Format format,
             boolean requiresSecureDecoder) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
-            Format eff = effectiveVideoFormat(format);
+            Format eff = routed(format);
             List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list = super.getDecoderInfos(mediaCodecSelector, eff, requiresSecureDecoder);
             String key = (format != null ? (format.sampleMimeType + "|" + format.codecs) : "null") + "|" + dvP7Fallback + "|" + requiresSecureDecoder;
             if (!key.equals(lastLoggedDecoderKey)) {
@@ -374,7 +450,7 @@ final class Player {
             Format format,
             android.media.MediaCrypto crypto,
             float codecOperatingRate) {
-            Format eff = effectiveVideoFormat(format);
+            Format eff = routed(format);
             androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Configuration cfg =
                 super.getMediaCodecConfiguration(codecInfo, eff, crypto, codecOperatingRate);
             VodTrace.log("EXO", "t+" + elapsedMs() + "ms codecCfg codec=" + (codecInfo != null ? codecInfo.name : "null")
@@ -388,7 +464,12 @@ final class Player {
             androidx.media3.exoplayer.mediacodec.MediaCodecInfo codecInfo,
             Format oldFormat,
             Format newFormat) {
-            return super.canReuseCodec(codecInfo, effectiveVideoFormat(oldFormat), effectiveVideoFormat(newFormat));
+            if (output != null && !SdrOutput.accepts(newFormat)) {
+                return new androidx.media3.exoplayer.DecoderReuseEvaluation(codecInfo.name, oldFormat, newFormat,
+                    androidx.media3.exoplayer.DecoderReuseEvaluation.REUSE_RESULT_NO,
+                    androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_VIDEO_COLOR_INFO_CHANGED);
+            }
+            return super.canReuseCodec(codecInfo, routed(oldFormat), routed(newFormat));
         }
     }
 
@@ -412,7 +493,16 @@ final class Player {
                     out.set(i, new DvFallbackVideoRenderer(
                         context, getCodecAdapterFactory(), mediaCodecSelector,
                         allowedVideoJoiningTimeMs, enableDecoderFallback,
-                        eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY));
+                        eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, null));
+                    if (sdrRequested) {
+                        // Media3 maps tracks to the first renderer with full support. All other
+                        // tracks (including SDR and DV P5) go straight to the original renderer.
+                        sdrOutput = new SdrOutput(context, allowedVideoJoiningTimeMs);
+                        out.add(i, new DvFallbackVideoRenderer(
+                            context, getCodecAdapterFactory(), mediaCodecSelector,
+                            allowedVideoJoiningTimeMs, enableDecoderFallback,
+                            eventHandler, eventListener, MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY, sdrOutput));
+                    }
                     break;
                 }
             }
@@ -420,15 +510,20 @@ final class Player {
         @Override protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(android.content.Context c, boolean floatOut, boolean params) {
             final android.content.Context ctx = c.getApplicationContext();
             // fork: zero-arg Builder() avoids registering AudioCapabilitiesReceiver(c), which otherwise overwrites DEFAULT_AUDIO_CAPABILITIES with HDMI surround
-            androidx.media3.exoplayer.audio.AudioSink sink = AudioRouter.getCached(ctx).isHeadphones
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder builder = AudioRouter.getCached(ctx).isHeadphones
                 ? new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder()
                     .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                     .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[] { new SafeStereoDownmixer(ctx) })
-                    .setEnableFloatOutput(floatOut)
-                    .setEnableAudioTrackPlaybackParams(params)
-                    .build()
-                : super.buildAudioSink(c, floatOut, params);
-            if (sink == null) return null;
+                : new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(c);
+            androidx.media3.exoplayer.audio.AudioSink sink = builder
+                .setEnableFloatOutput(floatOut)
+                .setEnableAudioTrackPlaybackParams(params)
+                .setAudioTrackProvider((config, attrs, sessionId) -> {
+                    android.media.AudioTrack track = androidx.media3.exoplayer.audio.DefaultAudioSink
+                            .AudioTrackProvider.DEFAULT.getAudioTrack(config, attrs, sessionId);
+                    audioTrack = new java.lang.ref.WeakReference<>(track);
+                    return track;
+                }).build();
             return new androidx.media3.exoplayer.audio.ForwardingAudioSink(sink) {
                 private int curPcmEnc = C.ENCODING_INVALID;
                 private int curChannels = 2;
@@ -506,6 +601,7 @@ final class Player {
         if (exo != null) return;
         AudioRouter.Profile prof = AudioRouter.refresh(act);
         lastIsHeadphones = prof.isHeadphones;
+        audioTrack.clear();
         if (audioListener == null) {
             audioListener = AudioRouter.registerListener(act, () -> ui.post(this::onAudioRouteChanged));
         }
@@ -542,6 +638,16 @@ final class Player {
             .build();
         applyExoAfrStrategy();
         exo.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+            @Override public void onAudioPositionAdvancing(EventTime time, long startMs) {
+                traceAudio("advancing");
+            }
+            @Override public void onAudioDecoderInitialized(EventTime time, String name, long startMs, long durationMs) {
+                VodTrace.log("AUDIO", "decoder=" + name);
+            }
+            @Override public void onAudioSinkError(EventTime time, Exception error) {
+                VodTrace.log("AUDIO", "sink_error=" + error.getClass().getSimpleName());
+                traceAudio("sink_error");
+            }
             @Override public void onVideoDecoderInitialized(EventTime eventTime, String decoderName, long initializedTimestampMs, long initializationDurationMs) {
                 activeVideoDecoder = decoderName != null ? decoderName : "";
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms vdec=" + activeVideoDecoder + " initMs=" + initializationDurationMs + " dvP7Fallback=" + dvP7Fallback);
@@ -553,7 +659,8 @@ final class Player {
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoSize " + videoSize.width + "x" + videoSize.height + " ratio=" + String.format(java.util.Locale.US, "%.3f", videoSize.pixelWidthHeightRatio));
             }
             @Override public void onRenderedFirstFrame(EventTime eventTime, Object output, long renderTimeMs) {
-                VodTrace.log("EXO", "t+" + elapsedMs() + "ms first_frame vdec=" + activeVideoDecoder + " display=" + displayBrief());
+                sdrFirstFrame = true;
+                VodTrace.log("EXO", "t+" + elapsedMs() + "ms first_frame vdec=" + activeVideoDecoder + (sdrRequested ? " output=" + sdrStatus() : "") + " display=" + displayBrief());
             }
             @Override public void onVideoCodecError(EventTime eventTime, Exception videoCodecError) {
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms videoCodecError "
@@ -588,6 +695,18 @@ final class Player {
                     ? (e.getCause().getClass().getSimpleName() + ": " + VodTrace.sanitize(e.getCause().getMessage()))
                     : "none";
                 VodTrace.log("EXO", "t+" + elapsedMs() + "ms playerError code=" + codeName + " cause=" + causeStr + " forcePcm=" + forcePcmDecode);
+                if (sdrRequested && codeName.contains("VIDEO_FRAME_PROCESS")) {
+                    Throwable cause = e;
+                    for (int i = 0; cause != null && i < 8; i++, cause = cause.getCause()) {
+                        String detail = cause.getMessage();
+                        if (detail != null && detail.contains("EXT_YUV_target")) {
+                            VodTrace.log("SDR", "missing GL_EXT_YUV_target");
+                            event("error", JSONObject.quote("SDR_NO_YUV_TARGET"));
+                            return;
+                        }
+                        if (detail != null) VodTrace.log("SDR", cause.getClass().getSimpleName() + " " + VodTrace.sanitize(detail));
+                    }
+                }
                 if (!forcePcmDecode && url != null && exo != null && codeName.contains("AUDIO_TRACK")) {
                     forcePcmDecode = true;
                     long resumePos = Math.max(0, exo.getCurrentPosition());
@@ -626,7 +745,25 @@ final class Player {
         @Override public void run() {
             if (exo != null) {
                 positionMs = exo.getCurrentPosition();
-                if (exo.isPlaying()) {
+                if (exo.isPlaying() && sdrOutput != null && sdrOutput.configured && !sdrFirstFrame) {
+                    // Do not let audio timestamps mark a black GL output as successful video.
+                    if (lastFrameAt == 0) lastFrameAt = android.os.SystemClock.elapsedRealtime();
+                    else if (!stallSaid && android.os.SystemClock.elapsedRealtime() - lastFrameAt > 6000) {
+                        stallSaid = true;
+                        event("error", JSONObject.quote("SDR_NO_FRAME"));
+                    }
+                } else if (exo.isPlaying()) {
+                    SdrOutput graph = sdrOutput;
+                    if (graph != null && graph.configured && graph.usesRgb() && sdrFirstFrame
+                            && view != null && view.getVideoSurfaceView() instanceof android.view.SurfaceView) {
+                        android.view.SurfaceView surface = (android.view.SurfaceView) view.getVideoSurfaceView();
+                        long sampleAt = (long) positionMs;
+                        graph.check.poll(surface, ui, sampleAt,
+                            () -> graph == sdrOutput && exo != null && prepared && wantPlay && url != null
+                                && exo.isPlaying() && Math.abs(exo.getCurrentPosition() - sampleAt) < 2000
+                                && surface.isShown() && surface.getHolder().getSurface().isValid(),
+                            () -> event("error", JSONObject.quote("SDR_BLANK_OUTPUT")));
+                    }
                     event("time", String.valueOf((long) positionMs));
                     DecoderCounters dc = exo.getVideoFormat() != null ? exo.getVideoDecoderCounters() : null;
                     if (dc != null) {
@@ -639,6 +776,7 @@ final class Player {
                 if (prepared && !loggedPostReadyStats && readyMonoMs > 0L
                         && android.os.SystemClock.elapsedRealtime() - readyMonoMs >= 3000L) {
                     loggedPostReadyStats = true;
+                    traceAudio("stats_3s");
                     readStats();
                     VodTrace.log("EXO", "t+" + elapsedMs() + "ms stats_3s " + statsJson + " display=" + displayBrief());
                 }
@@ -659,6 +797,19 @@ final class Player {
     void page(WebView w) { web = w; }
 
     /* ---------- AVPlay's calls ---------- */
+    // Call only on the UI thread. The experimental renderer owns a GL graph until release.
+    private void discardPlaybackEngine() {
+        ui.removeCallbacks(ticker);
+        sdrOutput = null;
+        sdrFirstFrame = false;
+        lastRendered = -1;
+        lastFrameAt = 0;
+        stallSaid = false;
+        if (view != null) view.setPlayer(null);
+        if (exo != null) { exo.release(); exo = null; }
+        audioTrack.clear();
+    }
+
     private void onAudioRouteChanged() {
         AudioRouter.Profile prof = AudioRouter.getCached(act);
         if (prof.isHeadphones == lastIsHeadphones) return;
@@ -668,10 +819,7 @@ final class Player {
         long resumePos = Math.max(0, exo.getCurrentPosition());
         boolean resumePlay = wantPlay;
         boolean wasPrepared = prepared;
-        ui.removeCallbacks(ticker);
-        exo.release();
-        exo = null;
-        if (view != null) view.setPlayer(null);
+        discardPlaybackEngine();
         if (resumeUrl == null) return;
         ensure();
         url = resumeUrl;
@@ -749,20 +897,21 @@ final class Player {
         } catch (Throwable ignored) {}
     }
 
-    void open(String u) {
+    void open(String u, boolean requestSdr) {
         openMonoMs = android.os.SystemClock.elapsedRealtime();
         readyMonoMs = 0L;
         loggedPostReadyStats = false;
         lastLoggedDecoderKey = "";
-        VodTrace.log("EXO", "t+0ms open dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
+        VodTrace.log("EXO", "t+0ms open sdrRequested=" + requestSdr + " dvP7Fallback=" + dvP7Fallback + " display=" + displayBrief());
         ui.post(() -> {
             AudioRouter.Profile prof = AudioRouter.getCached(act);
-            if (exo != null && prof.isHeadphones != lastIsHeadphones) {
-                ui.removeCallbacks(ticker);
-                exo.release();
-                exo = null;
-                if (view != null) view.setPlayer(null);
+            // A graph retains output and stream state. Never reuse it for another title or Live TV.
+            if (exo != null && (sdrRequested || requestSdr || prof.isHeadphones != lastIsHeadphones)) {
+                discardPlaybackEngine();
             }
+            sdrRequested = requestSdr;
+            sdrFirstFrame = false;
+            sdrOutput = null;
             ensure();
             vadReset();
             forcePcmDecode = false;
@@ -798,7 +947,13 @@ final class Player {
             wantPlay = false; url = null; prepared = false;
             vadReset();
             resetSurfaceAfr();
-            if (exo != null) { exo.stop(); exo.clearMediaItems(); }
+            if (sdrRequested) {
+                discardPlaybackEngine();
+                sdrRequested = false;
+            } else if (exo != null) {
+                exo.stop();
+                exo.clearMediaItems();
+            }
             if (view != null) view.setVisibility(View.GONE);
             tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";
         });
@@ -963,7 +1118,7 @@ final class Player {
                 o.put("vcodec", v.codecs != null ? v.codecs : (v.sampleMimeType != null ? v.sampleMimeType : ""));
                 if (v.bitrate > 0) o.put("vbitrate", v.bitrate);
                 boolean isDv = MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType) || (v.codecs != null && v.codecs.matches("(?i)^dv(h|a)[e1v].*"));
-                boolean usedP7Fallback = isDv && dvP7Fallback && isDvProfile7(v)
+                boolean usedP7Fallback = !(sdrOutput != null && sdrOutput.configured) && isDv && dvP7Fallback && isDvProfile7(v)
                     && activeVideoDecoder != null && !activeVideoDecoder.isEmpty()
                     && !activeVideoDecoder.toLowerCase(java.util.Locale.US).contains("dovi");
                 if (usedP7Fallback) {
@@ -980,6 +1135,7 @@ final class Player {
                     if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084) o.put("hdr", "HDR10");
                     else if (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG) o.put("hdr", "HLG");
                 }
+                if (sdrRequested) o.put("sdrOutput", sdrStatus());
                 if (activeVideoDecoder != null && !activeVideoDecoder.isEmpty()) o.put("vdec", activeVideoDecoder);
             }
             if (a != null) {
@@ -1038,26 +1194,6 @@ final class Player {
     /* The app in the background: the picture waits (a channel starts again live when it comes back) */
     void suspend() { ui.post(() -> { if (exo == null || suspended) return; suspended = true; wasPlaying = exo.getPlayWhenReady(); exo.setPlayWhenReady(false); }); }
     void restore() { ui.post(() -> { if (exo == null || !suspended) return; suspended = false; if (wasPlaying) exo.setPlayWhenReady(true); }); }
-    void releaseInactive() {
-        ui.post(() -> {
-            if (exo == null) return;
-            wantPlay = false; url = null; prepared = false;
-            vadReset();
-            resetSurfaceAfr();
-            ui.removeCallbacks(ticker);
-            if (audioListener != null) {
-                AudioRouter.unregisterListener(act, audioListener);
-                audioListener = null;
-            }
-            exo.release();
-            exo = null;
-            if (view != null) {
-                view.setPlayer(null);
-                view.setVisibility(View.GONE);
-            }
-            tracksJson = "[]"; currentJson = "[]"; audio.clear(); text.clear(); video.clear(); videoJson = "{}"; statsJson = "{}";
-        });
-    }
     void release() {
         ui.removeCallbacks(ticker);
         resetSurfaceAfr();
@@ -1065,6 +1201,6 @@ final class Player {
             AudioRouter.unregisterListener(act, audioListener);
             audioListener = null;
         }
-        if (exo != null) { exo.release(); exo = null; }
+        discardPlaybackEngine();
     }
 }

@@ -265,23 +265,28 @@
         rows.push({ label: T("Picture Size"), value: { fit: T("Fit to Screen"), fill: T("Fill the Screen"), auto: T("Original Shape") }[TV.pref("pictureMode")] || T("Fit to Screen"), acc: "chevron", icon: "aspect",
             desc: T("How movies, series and channels fill the screen. Also in the player, third button at the top right."),
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
-        if (TV.ANDROID) rows.push({
-            label: "VOD Player Engine",
-            value: TV.pref("vodPlayer") === "mpv" ? "libmpv (Experimental SDR / ASS)" : "Media3 ExoPlayer (Recommended)",
-            acc: "chevron",
-            desc: "Media3 ExoPlayer (default) gives native hardware Dolby Vision / HDR10 and TrueHD / DTS-HD passthrough. libmpv is experimental for HDR/DV-to-SDR tone-mapping and styled ASS/SSA anime subtitles.",
-            run: function () {
-                choose("VOD Player Engine", "vodPlayer", [
-                    ["media3", "Media3 ExoPlayer (Recommended)"],
-                    ["mpv", "libmpv (Experimental SDR / ASS)"]
-                ]);
-            }
-        });
+        if (TV.ANDROID) {
+            var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
+            var engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
+            rows.push({
+                label: "VOD Player Engine",
+                value: engine === "exo_sdr" ? "ExoPlayer SDR (Experimental)" : "ExoPlayer (Default)",
+                acc: "chevron",
+                desc: canSdr ? "Default keeps native HDR and Dolby Vision. Experimental maps HDR10 and compatible Dolby Vision to SDR for movies and series. Other formats use normal playback." :
+                    "Experimental SDR requires the updated Android app and Android 10 or newer.",
+                run: function () {
+                    if (TV.pref("vodPlayer") !== engine) TV.setPref("vodPlayer", engine);
+                    var choices = [["media3", "ExoPlayer (Default)"]];
+                    if (canSdr) choices.push(["exo_sdr", "ExoPlayer SDR (Experimental)"]);
+                    choose("VOD Player Engine", "vodPlayer", choices);
+                }
+            });
+        }
         if (TV.ANDROID) rows.push({
             label: "Dolby Vision Profile 7 (ExoPlayer)",
             value: TV.pref("dvP7Mode") === "hdr10" ? "Fallback to HDR10 (Experimental)" : "Native Dolby Vision (Default)",
             acc: "chevron",
-            desc: "Applies only to UHD Blu-ray Dolby Vision Profile 7 streams with an HDR10 base layer (never Profile 5 or Profile 8). Try Fallback to HDR10 on NVIDIA Shield if Profile 7 remuxes look washed out.",
+            desc: "Default ExoPlayer can play Profile 7 in Dolby Vision or use its HDR10 base layer. Experimental SDR uses the base layer for conversion.",
             run: function () {
                 choose("Dolby Vision Profile 7 (ExoPlayer)", "dvP7Mode", [
                     ["native", "Native Dolby Vision (Default)"],
@@ -290,42 +295,6 @@
                     try {
                         if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
                             global.webapis.avplay.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native");
-                        }
-                    } catch (e) {}
-                });
-            }
-        });
-        if (TV.ANDROID) rows.push({
-            label: "libmpv Video Output",
-            value: TV.pref("mpvVo") === "gpu-next" ? "gpu-next (libplacebo · Experimental)" : "gpu (OpenGL ES · Baseline)",
-            acc: "chevron",
-            desc: "Renderer backend for experimental libmpv playback. Compare gpu vs gpu-next separately on Android TV to test hardware decoding and HDR-to-SDR tone mapping.",
-            run: function () {
-                choose("libmpv Video Output", "mpvVo", [
-                    ["gpu", "gpu (OpenGL ES · Baseline)"],
-                    ["gpu-next", "gpu-next (libplacebo · Experimental)"]
-                ], function () {
-                    try {
-                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
-                            global.webapis.avplay.setStreamingProperty("AURA_MPV_VO", TV.pref("mpvVo") || "gpu");
-                        }
-                    } catch (e) {}
-                });
-            }
-        });
-        if (TV.ANDROID) rows.push({
-            label: "HDR to SDR Gamut (libmpv)",
-            value: TV.pref("mpvGamut") === "bt2020" ? "BT.2020 (Experimental Wide-Gamut)" : "Rec.709 (Standard TVs)",
-            acc: "chevron",
-            desc: "Color gamut used when libmpv tone-maps HDR/DV to SDR. Use Rec.709 for standard TVs. BT.2020 is experimental for RGB laser projectors (e.g. Hisense L9G) with Color Space set to BT.2020 or Native.",
-            run: function () {
-                choose("HDR to SDR Gamut (libmpv)", "mpvGamut", [
-                    ["bt709", "Rec.709 (Standard TVs)"],
-                    ["bt2020", "BT.2020 (Experimental Wide-Gamut)"]
-                ], function () {
-                    try {
-                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
-                            global.webapis.avplay.setStreamingProperty("AURA_MPV_GAMUT", TV.pref("mpvGamut") || "bt709");
                         }
                     } catch (e) {}
                 });
@@ -488,7 +457,7 @@
                 label: "Playback Diagnostic Log",
                 acc: "chevron",
                 icon: "info",
-                desc: "Export device HDR capabilities, Aura TV playback settings, and detailed ExoPlayer / libmpv logs (all URLs & API keys redacted) via QR code, LAN browser link, or Shield Downloads folder.",
+                desc: "Export device HDR capabilities, Aura TV playback settings, and detailed ExoPlayer and SDR conversion logs (all URLs & API keys redacted) via QR code, LAN browser link, or Shield Downloads folder.",
                 run: openDiagLogMenu
             });
         }
@@ -1010,10 +979,8 @@
         var settings = {
             jsVersion: runVer,
             apkVersion: apkVersion(),
-            vodPlayer: TV.pref("vodPlayer") || "media3",
+            vodPlayer: TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3",
             dvP7Mode: TV.pref("dvP7Mode") || "native",
-            mpvVo: TV.pref("mpvVo") || "gpu",
-            mpvGamut: TV.pref("mpvGamut") || "bt709",
             matchFrameRate: TV.pref("matchFrameRate") || "off",
             preferredQuality: TV.pref("preferredQuality") || "highest",
             pictureMode: TV.pref("pictureMode") || "fit",
