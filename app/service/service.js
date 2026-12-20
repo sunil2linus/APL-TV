@@ -770,7 +770,7 @@ function phonePage(lang, token, ok) {
         "<div class=card id=fe><label>" + t("Name (optional)", "Nom (facultatif)") + "</label><input id=name placeholder='" + t("My TV", "Ma TV") + "'>" +
         "<div class=row id=fepg><label>" + t("TV guide address, XMLTV (optional)", "Adresse du guide TV, XMLTV (facultatif)") + "</label><input id=epg inputmode=url autocapitalize=off autocorrect=off></div></div>" +
         "</div>" +
-        "<div id=keysWrap>" +
+        "<div id=keysWrap class=hide>" +
         "<div class=card id=debridCard><label>Real-Debrid API key</label><input id=rdKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste Real-Debrid API token'>" +
         "<div class=row><label>TorBox API key</label><input id=tbKey autocapitalize=off autocorrect=off spellcheck=false placeholder='Paste TorBox API key'></div></div>" +
         "<p class=hint id=debridHint>Get your Real-Debrid token at real-debrid.com/apitoken or TorBox key at torbox.app/settings. You can enter one or both.</p>" +
@@ -784,16 +784,19 @@ function phonePage(lang, token, ok) {
         "<p class='hint hide' id=showIptv style='text-align:center;margin-top:18px'><a href=# id=showIptvLink style='color:rgba(255,255,255,0.65)'>Need to add an IPTV playlist instead?</a></p></div>" +
         "<div id=done class='done hide'><div class=big>✓</div><h2>" + t("Sent!", "C'est envoyé !") + "</h2><p id=donep>" + t("Look at your screen: Aura TV is loading your playlist.", "Regarde ton écran : Aura TV charge ta playlist.") + "</p></div>" +
         "<script>var K=" + JSON.stringify(token).replace(/</g, "\\u003c") + ",mode='xtream',pageMode='';function $(i){return document.getElementById(i)}" +
-        "var pm=(location.search.match(/[?&]mode=([a-z]+)/i)||[])[1]||'';pageMode=pm.toLowerCase();" +
+        "var pm=(location.search.match(/[?&]mode=([a-z]+)/i)||[])[1]||'';pageMode=pm.toLowerCase();if(/^(debrid|rd|tb|tmdb|subs)$/.test(pageMode))$('keysWrap').className='';" +
         "var M={xtream:['bx','fx'],m3u:['bm','fm'],stalker:['bs','fs'],jellyfin:['bj','fj'],plex:['bp','fp']};" +
         "function sw(m){mode=m;for(var k in M){$(M[k][0]).className=k==m?'on':'';$(M[k][1]).className=k==m?'':'hide'}$('fe').className=m=='plex'?'card hide':'card';$('fepg').className=m=='jellyfin'?'row hide':'row';" +
         "$('go').textContent=m=='plex'?" + JSON.stringify(t("Show the Plex code on the TV", "Afficher le code Plex sur la TV")) + ":" + JSON.stringify(t("Send to the screen", "Envoyer \u00E0 l'\u00E9cran")) + "}" +
         "if(pageMode=='debrid'||pageMode=='rd'||pageMode=='tb'){$('iptvWrap').className='hide';$('tmdbCard').className='card hide';$('tmdbHint').className='hint hide';$('showIptv').className='hint';$('subtxt').textContent='Paste your Real-Debrid and/or TorBox API key below. It goes straight to Aura TV over your Wi-Fi.';}" +
         "else if(pageMode=='subs'){$('iptvWrap').className='hide';$('debridCard').className='card hide';$('debridHint').className='hint hide';$('tmdbCard').className='card hide';$('tmdbHint').className='hint hide';$('subsCard').className='card';$('subsHint').className='hint';$('subtxt').textContent='Paste your SubDL and/or SubSource API key below. It goes straight to Aura TV over your Wi-Fi.';}" +
         "else if(pageMode=='tmdb'){$('iptvWrap').className='hide';$('debridCard').className='card hide';$('debridHint').className='hint hide';$('showIptv').className='hint';$('subtxt').textContent='Paste your TMDB API key below. It goes straight to Aura TV over your Wi-Fi.';}" +
-        "$('showIptvLink').onclick=function(e){e.preventDefault();pageMode='';$('iptvWrap').className='';$('debridCard').className='card';$('debridHint').className='hint';$('tmdbCard').className='card';$('tmdbHint').className='hint';$('showIptv').className='hint hide';$('subtxt').textContent=" + JSON.stringify(t("Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.", "Envoie ta playlist à l'écran. Elle y va directement par ton Wi-Fi, sans passer par aucun site.")) + ";};" +
+        "$('showIptvLink').onclick=function(e){e.preventDefault();pageMode='';$('iptvWrap').className='';$('keysWrap').className='hide';$('showIptv').className='hint hide';$('subtxt').textContent=" + JSON.stringify(t("Send your playlist to the screen. It goes straight to it on your Wi-Fi, through no other website.", "Envoie ta playlist à l'écran. Elle y va directement par ton Wi-Fi, sans passer par aucun site.")) + ";};" +
         "$('bx').onclick=function(){sw('xtream')};$('bm').onclick=function(){sw('m3u')};$('bs').onclick=function(){sw('stalker')};$('bj').onclick=function(){sw('jellyfin')};$('bp').onclick=function(){sw('plex')};" +
-        "$('go').onclick=function(){var b={k:K,type:mode,name:$('name').value,epg:$('epg').value,tmdb:$('tmdb').value.trim(),rdKey:$('rdKey').value.trim(),tbKey:$('tbKey').value.trim(),subdlKey:$('subdlKey').value.trim(),ssKey:$('ssKey').value.trim()};" +
+        "$('go').onclick=function(){var b={k:K,type:mode,name:$('name').value,epg:$('epg').value};" +
+        "if(pageMode=='tmdb')b.tmdb=$('tmdb').value.trim();" +
+        "if(pageMode=='debrid'||pageMode=='rd'||pageMode=='tb'){b.rdKey=$('rdKey').value.trim();b.tbKey=$('tbKey').value.trim()}" +
+        "if(pageMode=='subs'){b.subdlKey=$('subdlKey').value.trim();b.ssKey=$('ssKey').value.trim()};" +
         "var only=function(m){if(b.tmdb||b.rdKey||b.tbKey||b.subdlKey||b.ssKey){b.type='key';return true}$('msg').textContent=m;return false};" +
         "if(pageMode=='debrid'||pageMode=='rd'||pageMode=='tb'||pageMode=='tmdb'||pageMode=='subs'){if(!only('Paste at least one API key before sending.'))return}" +
         "else if(mode=='xtream'){b.server=$('server').value;b.user=$('user').value;b.pass=$('pass').value;if(!b.server||(!/get\\.php/i.test(b.server)&&(!b.user||!b.pass))){if(!only(" + JSON.stringify(t("Fill in the server, the username and the password.", "Remplis le serveur, l'identifiant et le mot de passe.")) + "))return}}" +

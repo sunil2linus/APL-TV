@@ -4,6 +4,11 @@ async function run(light) {
     const {page,ctx}=await L.open('tv');
     await page.evaluate(light=>{
         TV.SMALL=light;
+        const start=window.setInterval;
+        window.setInterval=(fn,ms,...args)=>{
+            if(String(fn).includes('heroIndex'))window.heroInterval=ms;
+            return start(fn,ms,...args);
+        };
         document.body.classList.toggle('is-light',light);
         TV.meta.lookup=async()=>null;
         TV.meta.similar=async()=>[];
@@ -12,15 +17,22 @@ async function run(light) {
     },light);
     await L.mountHome(page,{extraRows:16,hero:true});
     await page.evaluate(()=>TV.shell.toView());
+    assert.equal(await page.evaluate(()=>window.heroInterval),5000);
     const dot=()=>page.evaluate(()=>[...document.querySelectorAll('#v-home .hero__dots i')].findIndex(x=>x.classList.contains('is-on')));
     assert.equal(await dot(),0);
-    await page.waitForTimeout(4100);
+    await page.waitForTimeout(3300);
     assert.equal(await dot(),0);
     await page.waitForFunction(()=>document.querySelector('#v-home .hero__dots i:nth-child(2).is-on'),null,{timeout:2500});
     const loaded=()=>page.evaluate(()=>Array.from(document.querySelectorAll('#v-home .row .card')).filter(x=>x._loaded).length);
     await page.waitForFunction(()=>document.querySelectorAll('#v-home .row .card__img').length===270,null,{timeout:10000});
     assert.equal(await loaded(),270);
-    for(let i=0;i<3&&!await page.locator('#v-home .row .card.is-focused').count();i++) await L.key(page,'DOWN');
+    for(const button of [0,1]){
+        if(button)await L.key(page,'RIGHT');
+        assert.equal(await page.locator('#v-home .hero__btns .btn').nth(button).evaluate(b=>b.classList.contains('is-focused')),true);
+        await L.key(page,'DOWN');
+        assert.equal(await page.locator('#v-home .row .card.is-focused').count(),1);
+        if(!button)await L.key(page,'UP');
+    }
     const selected=()=>page.evaluate(()=>document.querySelector('#v-home .row .card.is-focused')._vodItem.id);
     const motion=()=>page.evaluate(()=>{
         const card=document.querySelector('#v-home .row .card.is-focused');

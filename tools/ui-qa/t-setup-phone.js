@@ -35,10 +35,17 @@ async function run(manual){
      return r.abort();
    });
    await phone.goto(url);
-   if(mode==='iptv')await phone.locator('#bm').tap();
+   assert.equal(await phone.locator('#iptvWrap').isVisible(),mode==='iptv');
+   assert.equal(await phone.locator('#debridCard').isVisible(),mode==='debrid');
+   assert.equal(await phone.locator('#tmdbCard').isVisible(),mode==='tmdb');
+   if(mode==='iptv'){
+     await phone.evaluate(()=>{for(const k of ['rdKey','tbKey','tmdb'])document.getElementById(k).value='hidden-autofill'});
+     await phone.locator('#bm').tap();
+   }
    for(const [key,val] of Object.entries(fields))await phone.locator('#'+key).fill(val);
    await phone.locator('#go').tap();await phone.waitForSelector('#done');
    assert.equal(payload.k,token);
+   if(mode==='iptv')for(const k of ['rdKey','tbKey','tmdb','subdlKey','ssKey'])assert.ok(!(k in payload));
    assert.equal(payload.type,mode==='iptv'?'m3u':'key');
    await phone.close();
    await p.evaluate(it=>{delete it.k;qa.sent.push({items:[it]})},payload);

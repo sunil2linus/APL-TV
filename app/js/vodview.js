@@ -29,7 +29,7 @@
 
     TV.vodView = function (cfg) {
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
-        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDotsEl = null, heroOnDots = false, heroDay = 0, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
+        var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDay = 0, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
         var info = null, infoOf = null, lastSpot = null;
         function build() {
             root = TV.$("v-" + cfg.id);
@@ -421,24 +421,13 @@
             btns.appendChild(play); btns.appendChild(more);
             heroEl.appendChild(btns);
             var dots = el("div", "hero__dots");
-            featured.forEach(function (f, i) {
-                var dot = el("i", i === heroIndex ? "is-on" : "");
-                dot.style.cursor = "pointer";
-                dot.addEventListener("click", function (ev) {
-                    ev.stopPropagation();
-                    if (i === heroIndex) return;
-                    heroIndex = i;
-                    drawHero(featured[heroIndex]);
-                    rotate();
-                });
-                dots.appendChild(dot);
-            });
-            heroDotsEl = dots;
-            if (heroOnDots && zone === -1 && TV.shell.focusOn() === "view") dots.classList.add("is-focused");
+            // Position indicators only. Down goes directly from either action to the first row.
+            dots.setAttribute("aria-hidden", "true");
+            featured.forEach(function (_, i) { dots.appendChild(el("i", i === heroIndex ? "is-on" : "")); });
             heroEl.appendChild(dots);
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], heroKeep);
-            if (zone !== -1 || heroOnDots || TV.shell.focusOn() !== "view") heroNav.blur();
+            if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
             if (visible && zone === -1) TV.bg(item.backdrop || "");
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
@@ -454,8 +443,8 @@
                 if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
                 heroIndex = (heroIndex + 1) % featured.length;
                 drawHero(featured[heroIndex]);
-                if (!heroOnDots && heroNav) heroNav.refocus();
-            }, cfg.id === "home" ? 6000 : 15000);
+                if (heroNav) heroNav.refocus();
+            }, 5000);
         }
 
         /* ---------- the rows ---------- */
@@ -588,7 +577,6 @@
             if (current) {
                 for (var hi = 0; hi < featured.length; hi++) if (featured[hi].id === current.id) heroIndex = hi;
             }
-            if (featured.length < 2) heroOnDots = false;
             heroIndex = Math.min(heroIndex, Math.max(0, featured.length - 1));
             heroEl.style.display = featured.length ? "" : "none"; rowsEl.style.paddingTop = featured.length ? "0" : "380px";
             var hs = itemsSig(featured);
@@ -792,8 +780,7 @@
             if (!page) return;
             if (active === undefined) active = TV.shell.focusOn() === "view" && visible;
             strips.forEach(function (s, i) { s.setActive(active && i === zone); });
-            if (heroNav) { if (active && zone === -1 && !heroOnDots) heroNav.refocus(); else heroNav.blur(); }
-            if (heroDotsEl) heroDotsEl.classList.toggle("is-focused", !!(active && zone === -1 && heroOnDots && featured.length > 1));
+            if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
             if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
@@ -1334,7 +1321,7 @@
                 if (code === K.UP && g.i < cols) { g.inPills = true; TV.sound.tick(); if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused"); drawPills(g); return; }
                 var n = g.i + d;
                 if (code === K.DOWN && n >= g.items.length && Math.floor(g.i / cols) < Math.floor((g.items.length - 1) / cols)) n = g.items.length - 1;
-                if (n < 0 || n >= g.items.length || (code === K.LEFT && Math.floor(n / cols) !== Math.floor(g.i / cols))) { TV.sound.edge(); return; }
+                if (n < 0 || n >= g.items.length) { TV.sound.edge(); return; }
                 TV.sound.tick();
                 focusGrid(n);
             },
@@ -1591,7 +1578,7 @@
                 var mobile = document.body && document.body.classList.contains("is-mobile");
                 if (already && hadOverlay) { paint(true); return; }        // See All / Diagnostics closed: the tile again
                 if (already) {
-                    zone = featured.length ? -1 : 0; heroOnDots = false;
+                    zone = featured.length ? -1 : 0;
                     page._touchScrollY = 0;
                     if (mobile) document.body.classList.remove("is-scrolled");
                     paint(true);
@@ -1610,7 +1597,7 @@
                 paint(true);
             },
             enter: function () { paint(true); },
-            blur: function () { if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0); if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; heroOnDots = false; } paint(false); if (dirty && visible) settle(); },
+            blur: function () { if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0); if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; } paint(false); if (dirty && visible) settle(); },
             holdHoriz: function (dir) {
                 if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) return strips[zone].holdHoriz(dir);
                 return false;
@@ -1633,27 +1620,16 @@
                 }
                 if (code === K.UP) {
                     if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);
-                    if (zone === -1) {
-                        if (heroOnDots) { heroOnDots = false; TV.sound.tick(); paint(true); return true; }
-                        return false;
-                    }
+                    if (zone === -1) return false;
                     if (zone === 0 && !featured.length) return false;
                     zone--;
-                    if (zone === -1) heroOnDots = false;
                     TV.sound.tick();
                     paint(true);
                     return true;
                 }
                 if (code === K.DOWN) {
                     if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);
-                    if (zone === -1 && !heroOnDots && featured.length > 1) {
-                        heroOnDots = true;
-                        TV.sound.tick();
-                        paint(true);
-                        return true;
-                    }
                     if (zone < strips.length - 1) {
-                        heroOnDots = false;
                         zone++;
                         TV.sound.tick();
                         paint(true);
@@ -1663,13 +1639,6 @@
                 if (code === K.LEFT || code === K.RIGHT) {
                     var d = code === K.LEFT ? -1 : 1;
                     if (zone === -1) {
-                        if (heroOnDots && featured.length > 1) {
-                            heroIndex = (heroIndex + d + featured.length) % featured.length;
-                            TV.sound.tick();
-                            drawHero(featured[heroIndex]);
-                            rotate();
-                            return true;
-                        }
                         if (heroNav) heroNav.move(d < 0 ? "left" : "right");
                         return true;
                     }
@@ -1682,7 +1651,6 @@
             ok: function () {
                 if (!strips.length && !heroNav && emptyNav) { emptyNav.ok(); return; }
                 if (zone === -1) {
-                    if (heroOnDots && featured[heroIndex]) { TV.detail.open(featured[heroIndex]); return; }
                     if (heroNav) heroNav.ok();
                     return;
                 }

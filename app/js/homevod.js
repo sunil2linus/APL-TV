@@ -866,7 +866,7 @@
     }
 
     var pending = 0, feedWave = {}, mineByFeed = {}, feedGen = 0;
-    function queueFeedWave(f, first, mine) {
+    function queueFeedWave(f, first, mine, start) {
         var S2 = TV.stremio;
         if (!f || !S2 || !S2.account() || feedWave[f.key] > 0) return 0;
         var refs = lists[f.key] || [], type = f.kind === "series" ? "series" : "movie", myGen = feedGen;
@@ -875,7 +875,7 @@
         // pages never flood the probe queue after returning to Home; See All (first=true) still probes all refs.
         var maxRefs = first ? refs.length : Math.min(refs.length, pageCount(f) * 20);
         var cap = TV.SMALL ? 12 : 24, added = 0;
-        for (var i = 0; i < maxRefs && added < cap; i++) {
+        for (var i = start || 0; i < maxRefs && added < cap; i++) {
             var r = refs[i];
             if (!r || !r.id || r.localOnly || (curMine && curMine[r.id])) continue;
             var l = r.l || f.lang || "", te = l === "te";
@@ -894,7 +894,12 @@
                     if (!feedWave[f0.key]) {
                         setTimeout(function () {
                             var keepDeep = !!(fst0 && view && view.inGrid && view.inGrid());
-                            if (g0 === feedGen && byKey[f0.key] === f0 && lists[f0.key] && lists[f0.key].length) queueFeedWave(f0, keepDeep, mineByFeed[f0.key]);
+                            if (g0 !== feedGen || !lists[f0.key] || !lists[f0.key].length) return;
+                            // Recommendation feeds are transient, never registered in byKey.
+                            // Advance even after an all-miss wave, without retrying its failures.
+                            if (f0.recommendations) {
+                                if (lists[f0.key] === refs && i < maxRefs) queueFeedWave(f0, false, mineByFeed[f0.key], i);
+                            } else if (byKey[f0.key] === f0) queueFeedWave(f0, keepDeep, mineByFeed[f0.key]);
                         }, 250);
                     }
                 }, !!fst0);
@@ -1164,9 +1169,29 @@
         if (id && s[(kind === "series" || kind === "s" ? "s" : "m") + id]) return true;
         return names.some(function (t) { var b = t && bare(t); return b && s["n:" + b]; });
     }
+    // Include manual ticks and episodes, which recentlyWatched omits or limits.
+    // Keep this transient so unmarking a manual tick takes effect immediately.
+    var recProgress = null;
+    function progressIndex() {
+        var done = Object.create(null), resume = TV.load("resume", {}) || {}, catalog = D.catalog && D.catalog();
+        Object.keys(resume).forEach(function (id) {
+            var r = resume[id];
+            if (!r || !(r.done || r.replayed || r.upNext || r.pos > 0)) return;
+            var parent = r.item || id, match = /\|([ms])t(\d+)$/.exec(parent);
+            done["@" + parent] = true;
+            if (match) done[match[1] + match[2]] = true;
+            if (r.taste && r.taste.k) done[r.taste.k] = true;
+            var group = catalog && (r.series || r.ep ? catalog.series : catalog.movies);
+            var item = group && group.byId && group.byId[parent];
+            if (item) done[TV.taste.key(item)] = true;
+        });
+        return done;
+    }
     function notWatched(x) {
+        if (!recProgress) recProgress = progressIndex();
+        if (recProgress["@" + x.id] || recProgress[TV.taste.key(x)] || (D.watched && D.watched(x))) return false;
         var r = D.resumeOf(x.id);
-        if (r && (r.done || r.pos > 0)) return false;
+        if (r && (r.done || r.pos > 0 || r.upNext || r.replayed)) return false;
         return !watchedBefore(x.kind, (x._ref && x._ref.id) || x.tmdb, [x.name || x.title, x._ref && x._ref.t, x._ref && x._ref.o]);
     }
     function tmdbOf(it) {
@@ -1226,7 +1251,7 @@
         return tasteModel;
     }
     function resetTaste() {
-        recGeneration++; recBusy = false; recRetry = 0; tasteModel = null;
+        recGeneration++; recBusy = false; recRetry = 0; tasteModel = null; recProgress = null;
     }
     TV.homeTasteChanged = function () { resetTaste(); view.tasteChanged(); };
     D.onChange(function (what) {
@@ -1298,8 +1323,9 @@
             return [s.f.k, Math.round(s.weight * 100)];
         }), model.liked.map(function (s) { return s.k; }), (model.disliked || []).map(function (s) { return s.k; })]);
         function show(list) {
-            list = (list || []).filter(function (r) { return r && (+r.y || 0) > 2005; });
-            activeRec = list;
+            // Retain the cache identity across redraws so a running probe wave stays valid.
+            activeRec = list || [];
+            list = activeRec.filter(function (r) { return r && (+r.y || 0) > 2005; });
             lists.recm = list.filter(function (r) { return r.k === "m"; });
             lists.recs = list.filter(function (r) { return r.k === "s"; });
         }
@@ -1336,11 +1362,47 @@
     }
     function recItems(readOnly) {
         var order = {};
-        activeRec.forEach(function (r, i) { order[r.k + r.id] = i; });
-        return Promise.all([itemsOf({ key: "recm", kind: "movies" }, 0, false, !!readOnly), itemsOf({ key: "recs", kind: "series" }, 0, false, !!readOnly)]).then(function (l) {
+        activeRec.forEach(function (r, i) { if (r) order[r.k + r.id] = i; });
+        return Promise.all([itemsOf({ key: "recm", kind: "movies", recommendations: true }, 0, false, !!readOnly), itemsOf({ key: "recs", kind: "series", recommendations: true }, 0, false, !!readOnly)]).then(function (l) {
             function rank(x) { var id = (x._ref && x._ref.id) || x.tmdb, k = (x.kind === "series" ? "s" : "m") + id; return order[k] === undefined ? 999 : order[k]; }
             return l[0].concat(l[1]).filter(notWatched).sort(function (a, b) { return rank(a) - rank(b); }).slice(0, 40);
         });
+    }
+
+    // Prefer direct recommendations. If too few survive availability and profile
+    // filters, rank the titles already resolved for Home. No lookup or probe here.
+    function completeRecommendations(primary, by, cfg, model) {
+        if (!model.seeds.length && !model.likesActive) return [];
+        var used = Object.create(null), local = Object.create(null), T = TV.taste;
+        function exclude(f) {
+            used[f.k] = true;
+            if (f.local != null) local[(f.series ? "s@" : "m@") + f.local] = true;
+        }
+        model.liked.forEach(exclude);
+        model.disliked.forEach(exclude);
+        model.seeds.forEach(function (a) { exclude(a.f); });
+        function accept(x) {
+            var k = T.key(x);
+            if (used[k] || used["@" + x.id] || local[T.key({ kind:x.kind, id:x.id })] ||
+                (D.isHidden && D.isHidden(x)) || !notWatched(x)) return false;
+            used[k] = used["@" + x.id] = true;
+            return true;
+        }
+        var out = primary.filter(accept);
+        if (out.length >= ROW_MAX) return out;
+        var pool = [], today = T.day();
+        Object.keys(by).forEach(function (feed) {
+            by[feed].forEach(function (x) {
+                var r = homeRef(x) || x._ref, kind = x.kind === "series" ? "tv" : "movie";
+                if (!r || !r.id || used[T.key(x)] || !(x.poster || x.backdrop) ||
+                    !recMatch({ original_language:r.l, release_date:r.d, genre_ids:r.g }, kind, cfg) || !accept(x)) return;
+                var score = 18 * model.affinity(T.facts(x, null, r)) + 8 * T.vote(r) + T.novelty(T.key(x), today);
+                pool.push({ x:x, score:score });
+            });
+        });
+        pool.sort(function (a, b) { return b.score - a.score; });
+        for (var i = 0; i < pool.length && out.length < ROW_MAX; i++) out.push(pool[i].x);
+        return out;
     }
 
     /* ---------- New Episodes (5-min poll for top 10 recently watched series) ---------- */
@@ -1472,6 +1534,7 @@
                         rows.push({ myList: true, title: T("My List"), items: ml.slice(0, ROW_MAX), all: ml });
                     }
                     if (cfg.showRecommended) {
+                        rec = completeRecommendations(rec, by, cfg, preferences());
                         rows.push({ title: "Recommended for You", items: rec.slice(0, ROW_MAX), all: rec, sub: "From what you watch" });
                     }
 

@@ -12,7 +12,7 @@ const TV={data:D,debounce:f=>f,lang:'en',locale:'en-US',t:x=>x,log:console.log,p
 const box=vm.createContext({window:{TV,TV_KEYS:{tmdb:'sample'},localStorage:{
     getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}},document:{hidden:false},console,setInterval(){},setTimeout,clearTimeout});
 vm.runInContext(read('taste'),box);
-vm.runInContext(read('homevod').replace('    /* ---------- New Episodes', '    TV.qa={rankRecommendations,loadRec,getCfg,recItems,resetTaste,lists,rowItems,watchedMoviesLast};\n    /* ---------- New Episodes'),box);
+vm.runInContext(read('homevod').replace('    /* ---------- New Episodes', '    TV.qa={completeRecommendations,rankRecommendations,loadRec,getCfg,recItems,resetTaste,lists,rowItems,watchedMoviesLast};\n    /* ---------- New Episodes'),box);
 const T=TV.taste, qa=TV.qa, current=new Date().getFullYear();
 const item=(i,l='en',g=28)=>({id:'test|mt'+i,tmdb:i,title:'Movie '+i,kind:'movie',year:current,
     backdrop:'w1280',_ref:{id:i,g:[g],l,v:8,n:500,pop:60}});
@@ -128,5 +128,39 @@ const flush=()=>new Promise(ok=>setImmediate(ok));
     TV.save('resume',{[mA.id]:{done:true,at:now}});
     const ordered=qa.watchedMoviesLast([mA,mB,mC]);
     assert.deepEqual(Array.from(ordered,x=>x.tmdb),[802,803,801],'Watched movie moved to end of row');
+    // A narrow recommendation page should fill out from the profile's playable Home catalog.
+    profile='dense';
+    const catalog=Array.from({length:36},(_,i)=>{
+        const x=item(1000+i);x._ref.d='2024-08-15';return x;
+    });
+    for(const x of catalog.slice(0,10))T.toggle(x,null,x._ref);
+    T.toggleDislike(catalog[10],null,catalog[10]._ref);
+    TV.save('resume',{'other|mt1011':{done:true,manual:true},'other|st1012|ep1':{item:'other|st1012',done:true,ep:'ep1',manual:true},
+        legacy:{done:true,taste:{k:'m1013'}},'iptv-14':{done:true,manual:true}});
+    D.catalog=()=>({movies:{byId:{'iptv-14':catalog[14]}}});
+    D.watched=x=>!!x.srvDone;
+    D.isHidden=x=>!!x.hidden;
+    catalog[12].kind='series';catalog[12].id='test|st1012';
+    catalog[15].srvDone=true;catalog[16].hidden=true;catalog[17]._ref.l='ko';
+    catalog[18]._ref.d='2004-01-01';
+    qa.resetTaste();
+    const dense=model(), initialRequests=requests;
+    const row=qa.completeRecommendations([catalog[11],catalog[15],catalog[19]],{a:catalog,b:catalog},cfg,dense);
+    assert.equal(row[0].tmdb,1019);
+    assert.equal(row.length,15);assert.equal(new Set(row.map(x=>x.tmdb)).size,15);
+    assert.ok(row.every(x=>x.tmdb>=1019));
+    assert.equal(requests,initialRequests);assert.equal(probes,0);
+    assert.equal(qa.completeRecommendations([],{a:catalog},cfg,empty).length,0);
+    assert.equal(qa.completeRecommendations([],{a:catalog.slice(0,19)},cfg,dense).length,0);
+    TV.save('resume',{});qa.resetTaste();
+    assert.equal(qa.completeRecommendations([],{a:[catalog[11]]},cfg,dense).length,1);
+    // A full wave of misses must still reach later candidates, once only.
+    const calls=[], attempted=new Set();
+    TV.stremio={account:()=>({id:'mock'}),knownHas:(k,id)=>attempted.has(id)?false:null,
+        wantHas:(k,id,cb)=>{calls.push(id);attempted.add(id);setImmediate(()=>cb(false))}};
+    qa.lists.recm=full;qa.lists.recs=[];
+    await qa.recItems(false);await new Promise(resolve=>setTimeout(resolve,620));
+    assert.equal(calls.length,40);assert.equal(attempted.size,40);
+    console.log('One direct match filled to 15 without extra requests. Watched aliases, manual ticks, episodes, hidden/disliked titles, cold start and 40-probe cap passed.');
     console.log('Likes, Dislikes, frequency fallback, watched-last ordering, undo, late metadata, progress, seeds, hero mix, stability, ranking, profile races, cache and zero-probe backfill passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
