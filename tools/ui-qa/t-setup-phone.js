@@ -53,7 +53,9 @@ async function run(manual){
    assert.ok(await p.evaluate(t=>qa.closed.includes(t),token));
  };
  try{
-   await btn('Edit Name');await fill('Test User');await btn('Keep English');
+   await btn('Edit Name');await fill('Test User');await btn('Skip');
+   assert.deepEqual(await p.evaluate(()=>TV.homeConfig.get().categories),[]);
+   assert.equal(await p.evaluate(()=>TV.load('auraFirstRunSteps').home),'skip');
    if(manual){
      await btn('Enter IPTV');
      await row('Type');await row('Playlist Address');await fill('https://example.invalid/test.m3u');
@@ -78,7 +80,7 @@ async function run(manual){
    await btn('Scan');await remote('debrid',{rdKey:'demo1',tbKey:'demo2'});
    await tap('.frun__top','TMDB Key');
    await btn('Scan');await remote('tmdb',{tmdb:'fixtureKey'});
-   assert.deepEqual(await p.evaluate(()=>TV.load('auraFirstRunSteps')),{name:'done',home:'done',iptv:'done',debrid:'done',tmdb:'done'});
+   assert.deepEqual(await p.evaluate(()=>TV.load('auraFirstRunSteps')),{name:'done',home:'skip',iptv:'done',debrid:'done',tmdb:'done'});
    assert.equal(await p.locator('#toast').evaluate(t=>getComputedStyle(t).pointerEvents),'none');
    await btn('Start Watching');
    const st=await p.evaluate(()=>[TV.firstRun.active(),TV.firstRun.needed(),TV.topNav()?.tiles?.map(t=>t.className),qa.errors,document.querySelector('.frun.is-open')?.innerText.slice(-170)]);
@@ -87,7 +89,8 @@ async function run(manual){
    console.log('OK companion form on second page, session expiry, rotation, M3U, both providers and TMDB');
    await p.evaluate(()=>{TV.settings.openProfiles()});
    await row('Add a Profile');await fill('Another');await tap('#menu.is-open .menu__item','Adult');
-   await row('Done');
+   assert.deepEqual(await p.evaluate(()=>TV.homeConfig.get().languages),[]);
+   await row('Skip');
    assert.deepEqual(await p.evaluate(()=>[TV.meta.key(),qa.keys,TV.data.sources()[0].name,TV.firstRun.active()]),['fixtureKey',{rd:true,tb:true},'Fixture',false]);
    assert.deepEqual(await p.evaluate(()=>qa.errors),[]);
    console.log('OK shared playlist, TMDB and provider state after profile creation');

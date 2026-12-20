@@ -532,7 +532,11 @@
             if (TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !touchUi && !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
             if (TV.settings && TV.settings.openDebrid && TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys) actions.push({ label: "Service Provider", primary: false, run: TV.settings.openDebrid });
             if (TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
-            if (TV.settings && TV.settings.openHomeConfig) actions.push({ label: "Customize Home", primary: false, run: TV.settings.openHomeConfig });
+            if (TV.settings && TV.settings.openHomeConfig) {
+                var customize = { label: T("Customize Home"), run: TV.settings.openHomeConfig };
+                if (cfg.id === "home" && TV.homeConfig && !TV.homeConfig.get().languages.length) actions.unshift(customize);
+                else actions.push(customize);
+            }
             if (actions.length) {
                 var row = el("div", "hero__btns empty__btns");
                 row.style.cssText = "justify-content:center;flex-wrap:wrap;margin-top:34px;gap:18px;";

@@ -66,20 +66,8 @@
     var GENRE_MAP = {};
     GENRES.forEach(function (g) { GENRE_MAP[g.id] = g; });
 
-    var DEFAULT = {
-        categories: [
-            { kind: "lang", code: "en", type: "both", genres: [] }
-        ],
-        showMyList: true,
-        showRecommended: true
-    };
-
-    // A new Kids profile (js/profiles.js) starts with English family & animation titles
-    var KIDS_DEFAULT = {
-        categories: [{ kind: "lang", code: "en", type: "both", genres: [] }],
-        showMyList: true,
-        showRecommended: true
-    };
+    // Content languages are opt-in for both adult and Kids profiles.
+    var DEFAULT = { categories: [], showMyList: true, showRecommended: true };
     function kidsOn() { return !!(TV.profiles && TV.profiles.isKids()); }
     function pk(k) { return TV.profileKey ? TV.profileKey(k) : k; }
 
@@ -149,8 +137,8 @@
     var OLD_DEFAULT = { categories: [{ kind: "lang", code: "en", type: "both", genres: [] }, { kind: "lang", code: "te", type: "both", genres: [] },
                                      { kind: "lang", code: "hi", type: "both", genres: [] }], showMyList: true, showRecommended: true };
     function getCfg() {
-        if (!currentCfg && !TV.load("auraHomeConfig", null) && !kidsOn() && TV.load("auraHomeSetupV1", 0) && !TV.load("auraFirstRunV2", 0)) TV.save("auraHomeConfig", normalizeConfig(OLD_DEFAULT));
-        if (!currentCfg) currentCfg = normalizeConfig(TV.load("auraHomeConfig", null) || (kidsOn() ? KIDS_DEFAULT : null));
+        if (!currentCfg && pk("auraHomeConfig") === "auraHomeConfig" && !TV.load("auraHomeConfig", null) && !kidsOn() && TV.load("auraHomeSetupV1", 0) && !TV.load("auraFirstRunV2", 0)) TV.save("auraHomeConfig", normalizeConfig(OLD_DEFAULT));
+        if (!currentCfg) currentCfg = normalizeConfig(TV.load("auraHomeConfig", null));
         return cloneConfig(currentCfg);
     }
     function saveCfg(cfg) {
@@ -181,7 +169,7 @@
         DEFAULT: DEFAULT,
         get: getCfg,
         save: saveCfg,
-        reset: function () { return saveCfg(cloneConfig(kidsOn() ? KIDS_DEFAULT : DEFAULT)); },
+        reset: function () { return saveCfg(cloneConfig(DEFAULT)); },
         move: function (idx, delta) {
             var cfg = getCfg(), list = cfg.categories || [], to = idx + delta;
             if (idx < 0 || idx >= list.length || to < 0 || to >= list.length || to === idx) return cfg;
@@ -258,9 +246,9 @@
             if (TV.load("auraHomeSetupV1", 0)) return;
             TV.alert({
                 title: "Welcome to Aura TV",
-                message: "Your Home screen starts with English. Keep this or customize your languages, genre categories (like Horror, Thriller, Action), and their order now?",
+                message: T("Choose the languages and genres you want on Home. You can change them later in Settings."),
                 buttons: [
-                    { label: "Keep Default", run: function () { TV.save("auraHomeSetupV1", 1); } },
+                    { label: T("Skip"), run: function () { if (!TV.load("auraHomeConfig", null)) saveCfg(DEFAULT); TV.save("auraHomeSetupV1", 1); } },
                     { label: "Customize", run: function () {
                         TV.save("auraHomeSetupV1", 1);
                         if (TV.settings && TV.settings.openHomeConfig) TV.settings.openHomeConfig();
@@ -1317,7 +1305,7 @@
     }
     function loadRec(changed) {
         var cfg = getCfg();
-        if (!cfg.showRecommended) return;
+        if (!cfg.showRecommended || !cfg.languages.length) return;
         var model = preferences(), seeds = model.seeds, c = readRec();
         var sig = JSON.stringify([4, TV.locale, kidsOn(), cfg.categories, !!model.likesActive, seeds.map(function (s) {
             return [s.f.k, Math.round(s.weight * 100)];
@@ -1499,7 +1487,7 @@
                 pending = 0;
                 var cfg = getCfg(), feedsSnap = FEEDS.slice(), rowsSnap = ROWDEFS.slice();
                 var tasks = feedsSnap.map(function (f) { return itemsOf(f, (lists[f.key] || []).length, false, !!readOnly); });
-                var recPromise = cfg.showRecommended ? recItems(!!readOnly) : Promise.resolve([]);
+                var recPromise = cfg.showRecommended && cfg.languages.length ? recItems(!!readOnly) : Promise.resolve([]);
                 return Promise.all(tasks.concat([recPromise])).then(function (l) {
                     var by = {}, rec = l[feedsSnap.length] || [];
                     feedsSnap.forEach(function (f, i) { by[f.key] = l[i]; });
@@ -1533,7 +1521,7 @@
                         var ml = myListItems();
                         rows.push({ myList: true, title: T("My List"), items: ml.slice(0, ROW_MAX), all: ml });
                     }
-                    if (cfg.showRecommended) {
+                    if (cfg.showRecommended && cfg.languages.length) {
                         rec = completeRecommendations(rec, by, cfg, preferences());
                         rows.push({ title: "Recommended for You", items: rec.slice(0, ROW_MAX), all: rec, sub: "From what you watch" });
                     }
@@ -1563,8 +1551,8 @@
 
                     var anyList = feedsSnap.some(function (f) { return (lists[f.key] || []).length; });
                     var emptyMsg;
-                    if (!key()) emptyMsg = "Add your TMDB key in Settings to see movies and series.";
-                    else if (!feedsSnap.length) emptyMsg = "No languages configured. Open Settings \u2192 Home Screen to add languages.";
+                    if (!cfg.languages.length) emptyMsg = T("Choose the languages and genres you want on Home. You can change them later in Settings.");
+                    else if (!key()) emptyMsg = "Add your TMDB key in Settings to see movies and series.";
                     else if (!anyList) emptyMsg = feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.";
                     else if (TV.stremio && TV.stremio.account()) {
                         var st0 = TV.stremio.hasStats ? TV.stremio.hasStats() : null;

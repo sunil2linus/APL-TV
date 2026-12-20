@@ -3,7 +3,7 @@
    Five steps, in order, each one opened once the one before is done or
    skipped:
      1. Your Name        (the profile's name, or "Default" kept)
-     2. Customize Home   (English only by default, or languages & genres)
+     2. Customize Home   (choose languages & genres or skip)
      3. Add IPTV / Media Server (from the phone, with the remote, or a server)
      4. Service Provider (Real-Debrid / TorBox: both keys on one phone page)
      5. TMDB Key         (free; Home's movie and series rows need it)
@@ -67,7 +67,7 @@
     function summary(id) {
         var s = state[id];
         if (id === "name") return profileName();
-        if (id === "home") return homeSummary() || T("English");
+        if (id === "home") return hasLanguages() ? homeSummary() : (s === "skip" ? T("Skipped") : "");
         if (id === "iptv") return sourcesSummary() || (s === "skip" ? T("Skipped") : "");
         if (id === "debrid") return debridSummary() || (s === "skip" ? T("Skipped") : "");
         if (id === "tmdb") return TV.meta && TV.meta.enabled() ? T("Key saved") : (s === "skip" ? T("Skipped") : "");
@@ -90,10 +90,10 @@
                 { label: T("Keep “{name}”", { name: profileName() }), run: function () { resolve("name", "done"); } }
             ] };
         if (id === "home") return {
-            text: T("Home shows English movies and series. Add other languages or genres like Horror or Thriller, and choose their order."),
+            text: T("Choose the languages and genres you want on Home. You can change them later in Settings."),
             buttons: [
-                { label: T("Keep English Only"), primary: true, run: keepEnglish },
-                { label: T("Customize Languages & Genres"), run: function () { goAway("home"); } }
+                { label: T("Customize Languages & Genres"), primary: true, run: function () { goAway("home"); } },
+                { label: hasLanguages() ? T("Continue") : T("Skip"), run: finishHome }
             ] };
         if (id === "iptv") return {
             text: T("Your IPTV playlist (Xtream, M3U, Stalker) or your own media server (Jellyfin, Emby, Plex, Stremio). Home fills in as it loads."),
@@ -151,12 +151,13 @@
             },
             onCancel: function () { draw(); } });
     }
-    function keepEnglish() {
-        var hc = TV.homeConfig;
-        // a Home not customized yet keeps the new default (English) as its own, so it never changes under you
-        if (hc && !TV.load("auraHomeConfig", null) && hc.reset) hc.reset();
+    function hasLanguages() {
+        return !!(TV.homeConfig && TV.homeConfig.get().languages.length);
+    }
+    function finishHome() {
+        if (TV.homeConfig && !TV.load("auraHomeConfig", null)) TV.save("auraHomeConfig", TV.homeConfig.get());
         TV.save("auraHomeSetupV1", 1);
-        resolve("home", "done");
+        resolve("home", hasLanguages() ? "done" : "skip");
     }
     function debridKey(service, name, connected) {
         var k = K();
@@ -455,12 +456,7 @@
                 if (editing === what) editing = "";
                 saveState();
             }
-            if (editing === "home" || current() === "home") {
-                // Customize Home visited: done (the choices are kept as they are)
-                if (TV.homeConfig && !TV.load("auraHomeConfig", null) && TV.homeConfig.reset) TV.homeConfig.reset();
-                TV.save("auraHomeSetupV1", 1);
-                state.home = "done"; if (editing === "home") editing = ""; saveState();
-            }
+            if (editing === "home" || current() === "home") finishHome();
             show();
         }
     };

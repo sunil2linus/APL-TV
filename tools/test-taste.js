@@ -53,7 +53,9 @@ assert.ok(chosen.some(x=>x._ref.l==='te'));
 assert.ok(chosen.every(x=>x.backdrop && x.tmdb!==1010 && x.tmdb!==1020));
 rows[0].items.unshift(item(34567));
 assert.deepEqual(draw(chosen).map(x=>x.id),chosen.map(x=>x.id));
-const cfg=qa.getCfg(), empty=model();
+assert.equal(qa.getCfg().categories.length,0,'No default content languages');
+assert.equal(TV.homeConfig.reset().languages.length,0);
+const cfg=TV.homeConfig.add('en'), empty=model();
 const ranked=qa.rankRecommendations([
     {kind:'movie',id:31,weight:1,list:[result(65),{...result(70),original_language:'ko'},result(31)]},
     {kind:'movie',id:32,weight:2,list:[result(66)]}
@@ -64,7 +66,8 @@ assert.equal(full.filter(x=>!x.localOnly).length,40);
 assert.equal(full.filter(x=>x.localOnly).length,40);
 const flush=()=>new Promise(ok=>setImmediate(ok));
 (async()=>{
-    history=[seed];qa.resetTaste();
+    for(let k=0;k<6;k++) await flush();
+    requests=0;history=[seed];qa.resetTaste();
     qa.loadRec(()=>{});await flush();
     assert.equal(requests,1);
     T.toggle(seed,null,seed._ref); TV.homeTasteChanged();

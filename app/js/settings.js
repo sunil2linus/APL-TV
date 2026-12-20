@@ -70,7 +70,7 @@
             var hcSummary = (hcCfg.categories || hcCfg.languages || []).map(function (c) {
                 return c.kind === "genre" ? hc.genreName(c.id) : hc.langName(c.code);
             }).join(", ");
-            generalRows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary,
+            generalRows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary || T("Not set"),
                 desc: "Add languages and genre categories (like Horror, Thriller, Action), choose Movies or Series, and sort their order.",
                 run: function () { push(homeConfigPage()); } });
         }
@@ -591,7 +591,17 @@
         var page = homeConfigPage();
         page.profileSetup = true;
         page.rebuild = profileHomePage;
-        page.rows.unshift({ label: T("Done"), value: TV.profiles.active().name, run: finishProfile });
+        var configured = TV.homeConfig && TV.homeConfig.get().languages.length;
+        var finish = { label: configured ? T("Done") : T("Skip"), value: TV.profiles.active().name, run: finishProfile };
+        if (configured) page.rows.unshift(finish);
+        else {
+            var addIdx = -1;
+            for (var ri = 0; ri < page.rows.length; ri++) {
+                if (page.rows[ri].label === "+ Add Language") { addIdx = ri; break; }
+            }
+            if (addIdx >= 0) page.rows.splice(addIdx + 1, 0, finish);
+            else page.rows.unshift(finish);
+        }
         return page;
     }
     function finishProfile() {
@@ -649,7 +659,7 @@
                     items.push({ label: "Movies Only", check: c.type === "movies", run: function () { hc.setType(c.code, "movies"); redraw(); } });
                     items.push({ label: "Series Only", check: c.type === "series", run: function () { hc.setType(c.code, "series"); redraw(); } });
                     items.push({ label: "Choose Genres\u2026", run: function () { push(homeGenresPage(c.code)); } });
-                    if (langs.length > 1) items.push({ label: "Remove Language", icon: "trash", danger: true, run: function () { hc.remove(c.code); redraw(); } });
+                    items.push({ label: "Remove Language", icon: "trash", danger: true, run: function () { hc.remove(c.code); redraw(); } });
                     TV.menu(hc.langName(c.code), items);
                 }
             });
@@ -658,7 +668,7 @@
             label: "+ Add Language",
             icon: "plus",
             acc: "chevron",
-            desc: "Add another language category to the Home screen.",
+            desc: langs.length ? "Add another language category to the Home screen." : "Add a language category to the Home screen.",
             run: function () {
                 var used = {};
                 langs.forEach(function (l) { used[l.code] = true; });
@@ -673,7 +683,7 @@
                 }));
             }
         });
-        rows.push({
+        if (langs.length) rows.push({
             label: "+ Add Genre Category",
             icon: "plus",
             acc: "chevron",
@@ -704,8 +714,8 @@
             run: function () { hc.setFlag("showRecommended", !showRecommended); redraw(); }
         });
         rows.push({
-            label: "Reset to Default (English)",
-            desc: "Restore the default Home languages, genres, and rows.",
+            label: "Reset Home",
+            desc: "Clear this profile’s languages and genres and restore the Home row settings.",
             run: function () { hc.reset(); TV.toast("Home reset to default"); redraw(); }
         });
         return {
@@ -2095,6 +2105,7 @@
     TV.settings = TV.settings || {};
     TV.settings.openHomeConfig = function () {
         if (!TV.homeConfig) return;
+        if (TV.profiles && TV.profiles.settingsLocked()) { TV.profiles.unlock(TV.settings.openHomeConfig); return; }
         var cur = pages[pages.length - 1];
         if (cur && cur.onLeave) cur.onLeave();
         pages = [mainPage()];
