@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.68",
+ "version": "1.5.0.69",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Fix BT.2020 SDR tone mapping on Shield TV via 10-bit untagged BT.2020 Gamma 2.2 passthrough and improve Display-P3/BT.2020 SDR guidance",
+ "notes": "Faster tile navigation, sharper posters on supported devices, full Home poster preloading, six-second hero rotation and first-open artwork for More Like This.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
