@@ -265,6 +265,7 @@
         this.onSelect = opts.onSelect || function () {};
         this.onLong = opts.onLong || null;
         this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
+        this.preloadAll = !!opts.preloadAll;      // Home rows (15 tiles): build and load all tile images so scrolling never hits blank placeholders
         this.index = 0; this.scroll = 0; this.active = false;
         this._pos = 0; this._vel = 0; this._spread = 1; this._holdDir = 0; this._raf = 0; this._rafTs = 0;
         this.gap = opts.gap || 36;
@@ -287,7 +288,7 @@
         this.stopGlide(); this.clearWave();
         this.strip.innerHTML = ""; this.cards = []; this._cw = 0; this._lazySlot = -1;
         this._pos = 0; this._vel = 0; this._spread = 1;
-        this.grow(9);
+        this.grow(this.preloadAll ? this.items.length : 9);
         this.lazy();
     };
     /* Cards are made as the row is scrolled: a Home with 15 rows does not make 400 cards at once */
@@ -320,7 +321,18 @@
         if (document.body && document.body.classList.contains("is-mobile-land")) return 48;
         return this.left;
     };
-    Strip.prototype.lazy = function () {
+    Strip.prototype.lazy = function (forceAll) {
+        if (this.preloadAll) {
+            if (this.cards.length < this.items.length) this.grow(this.items.length);
+            for (var a = 0; a < this.cards.length; a++) {
+                var ac = this.cards[a];
+                if (ac && ac._art && !ac._loaded && (forceAll || !this.artGate || this.artGate())) {
+                    ac._loaded = true;
+                    ac._art();
+                }
+            }
+            return;
+        }
         var w = this.step(), vw = this.viewW(), first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(vw / w) + 5;
         var keepLo = first - 10, keepHi = last + 10;
         for (var i = 0; i < this.cards.length; i++) {
@@ -639,7 +651,7 @@
         var idOf = function (x) { return (x && (x.id || (x.item && x.item.id))) || ""; };
         var self = this, cur = this.items[this.index], curId = idOf(cur), old = {};
         this.cards.forEach(function (c, i) { var k = idOf(self.items[i]); if (k && !old[k]) old[k] = c; });
-        var n = Math.min(items.length, Math.max(this.cards.length, 9)), cards = [];
+        var n = this.preloadAll ? items.length : Math.min(items.length, Math.max(this.cards.length, 9)), cards = [];
         for (var i = 0; i < n; i++) {
             var k = idOf(items[i]), c = k && old[k];
             if (c) { delete old[k]; if (reuse && reuse(c, items[i]) === false) { if (c._loaded) TV.card.release(c); c = null; } }

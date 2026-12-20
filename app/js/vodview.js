@@ -467,6 +467,7 @@
             var pos = strips.length;
             var s = new TV.Strip({
                 title: row.title, sub: row.sub, items: items, kind: kind, height: kind === "poster" ? 440 : 300,
+                preloadAll: true,
                 artGate: function () { var i = s ? strips.indexOf(s) : -1; return nearRow(i < 0 ? pos : i); },
                 make: function (it) {
                     var mk = (s && s._row) || row;
@@ -707,8 +708,19 @@
         /* Home's pictures: only the rows near the one in use load theirs (1.5.0.4 loaded every row's covers at once, rows
            far below included); the others load as the focus comes near them */
         function nearRow(i) { var z = Math.max(0, zone); return i < 0 || (i >= z - 1 && i <= z + 3); }
-        var artRowTimer = null, lastVertHold = 0;
-        function artRows() { strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); }); }
+        var artRowTimer = null, artAllTimer = null, lastVertHold = 0;
+        function artRows() {
+            strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
+            clearTimeout(artAllTimer);
+            artAllTimer = setTimeout(function () {
+                if (!visible) return;
+                if (TV.waveMoving || Date.now() - TV.keyAt < 600) {
+                    artAllTimer = setTimeout(artRows, 600);
+                    return;
+                }
+                strips.forEach(function (s) { s.lazy(true); });
+            }, 900);
+        }
         function artRowsSoon() { clearTimeout(artRowTimer); artRowTimer = setTimeout(artRows, 220); }
         function scrollTo() {
             artRowsSoon();

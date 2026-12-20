@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.59",
+ "version": "1.5.0.60",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.59: multiple rapid single taps smoothly enter the same 3.8 cards/sec wave flow as press-and-hold instead of jumping fast.",
+ "notes": "Aura TV 1.5.0.60: preload all 15 tile images in every Home screen row instead of stopping at the first 8-9 titles.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
