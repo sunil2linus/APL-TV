@@ -90,9 +90,10 @@ final class SdrGlObjects implements GlObjectsProvider {
             st = new SurfaceTexture(false);
             st.setDefaultBufferSize(16, 16);
             s = new Surface(st);
-            win = EGL14.eglCreateWindowSurface(d, cfg, s,
-                    new int[] { SdrWindow.EGL_GL_COLORSPACE_KHR, csAttr, EGL14.EGL_NONE },
-                    0);
+            int[] winAttrs = csAttr != 0
+                    ? new int[] { SdrWindow.EGL_GL_COLORSPACE_KHR, csAttr, EGL14.EGL_NONE }
+                    : new int[] { EGL14.EGL_NONE };
+            win = EGL14.eglCreateWindowSurface(d, cfg, s, winAttrs, 0);
             if (win == null || win.equals(EGL14.EGL_NO_SURFACE)) {
                 int err = EGL14.eglGetError();
                 return "win:0x" + Integer.toHexString(err);
@@ -105,16 +106,25 @@ final class SdrGlObjects implements GlObjectsProvider {
             GLES30.glDrawBuffers(1, new int[]{GLES30.GL_BACK}, 0);
             GLES30.glReadBuffer(GLES30.GL_BACK);
             String encLabel = queryBackEncodingLabel();
+            int rBits = state(GLES30.GL_RED_BITS);
             int[] qcs = new int[1];
             int eglCs = EGL14.eglQuerySurface(d, win, SdrWindow.EGL_GL_COLORSPACE_KHR, qcs, 0) ? qcs[0] : -1;
             int ds = SdrWindow.readDataspace(s);
-            if (ds != expectDs) {
+            if (csAttr == 0 || ds != expectDs) {
                 GLES20.glViewport(0, 0, 16, 16);
                 GLES20.glClearColor(0f, 0f, 0f, 1f);
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
                 EGL14.eglSwapBuffers(d, win);
                 int postDs = SdrWindow.readDataspace(s);
-                if (postDs == expectDs) ds = postDs;
+                if (csAttr == 0 || postDs == expectDs) ds = postDs;
+            }
+            if (csAttr == 0) {
+                boolean safeSdr = ds >= 0 && ds != SdrWindow.DS_BT2020_PQ
+                        && !SdrWindow.isLinearDataspace(ds) && !"sRGB".equals(encLabel) && rBits >= 10;
+                if (safeSdr) {
+                    return "ok(" + SdrWindow.dsName(ds) + ",bits=" + rBits + ",enc=" + encLabel + ")";
+                }
+                return "reject(" + SdrWindow.dsName(ds) + ",bits=" + rBits + ",enc=" + encLabel + ")";
             }
             if (ds == expectDs) {
                 return "ok(" + SdrWindow.dsName(ds) + ",cs=0x" + Integer.toHexString(eglCs) + ",enc=" + encLabel + ")";
@@ -146,7 +156,74 @@ final class SdrGlObjects implements GlObjectsProvider {
             String exts = SdrWindow.eglColorExts(d);
             if (signal.requestedGamut == SdrWindow.GAMUT_BT2020) {
                 // Never use EGL_EXT_gl_colorspace_bt2020_linear / FP16: Shield switches HDMI to HDR10.
-                VodTrace.log("SDR", "egl_gamut_probe mode=bt2020_nonlinear skipping_hdr_egl=true exts=" + exts);
+                // Probe a fixed-point 10-bit (1010102) SDR EGLConfig with EGL_NONE so non-linear
+                // BT.2020 Gamma 2.2 output gets 10-bit precision without triggering HDR10.
+                try {
+                    boolean surfaceless = GlUtil.isSurfacelessContextExtensionSupported();
+                    int surfType = surfaceless
+                            ? EGL14.EGL_WINDOW_BIT
+                            : (EGL14.EGL_WINDOW_BIT | EGL14.EGL_PBUFFER_BIT);
+                    int[] attr1010102 = new int[] {
+                        EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                        EGL14.EGL_SURFACE_TYPE, surfType,
+                        EGL14.EGL_RED_SIZE, 10, EGL14.EGL_GREEN_SIZE, 10, EGL14.EGL_BLUE_SIZE, 10, EGL14.EGL_ALPHA_SIZE, 2,
+                        EGL14.EGL_DEPTH_SIZE, 0, EGL14.EGL_STENCIL_SIZE, 0, EGL14.EGL_NONE
+                    };
+                    EGLConfig[] matches = new EGLConfig[8];
+                    int[] num = new int[1];
+                    StringBuilder log = new StringBuilder();
+                    EGLConfig chosenCfg = null;
+                    String chosenLabel = "";
+                    if (EGL14.eglChooseConfig(d, attr1010102, 0, matches, 0, matches.length, num, 0) && num[0] > 0) {
+                        int count = Math.min(num[0], matches.length);
+                        boolean tested = false;
+                        for (int m = 0; m < count; m++) {
+                            EGLConfig cfg = matches[m];
+                            if (cfg == null) continue;
+                            int r = attrib(d, cfg, EGL14.EGL_RED_SIZE, -1);
+                            int g = attrib(d, cfg, EGL14.EGL_GREEN_SIZE, -1);
+                            int b = attrib(d, cfg, EGL14.EGL_BLUE_SIZE, -1);
+                            int compType = attrib(d, cfg, SdrWindow.EGL_COLOR_COMPONENT_TYPE_EXT,
+                                    SdrWindow.EGL_COLOR_COMPONENT_TYPE_FIXED_EXT);
+                            boolean isF = compType == SdrWindow.EGL_COLOR_COMPONENT_TYPE_FLOAT_EXT;
+                            if (r != 10 || g != 10 || b != 10 || isF) continue;
+                            tested = true;
+                            String res = probeConfig(d, cfg, version, surfaceless, 0, SdrWindow.DS_UNKNOWN);
+                            if (log.length() > 0) log.append(",");
+                            log.append("sdr/1010102#").append(m).append(":").append(res);
+                            if (res.startsWith("ok(")) {
+                                chosenCfg = cfg;
+                                chosenLabel = "1010102_sdr";
+                                break;
+                            }
+                        }
+                        if (!tested) log.append("sdr/1010102:exact_none");
+                    } else {
+                        drainEglErrors();
+                        log.append("sdr/1010102:none");
+                    }
+                    if (chosenCfg != null) {
+                        EGLContext created = EGL14.eglCreateContext(d, chosenCfg, EGL14.EGL_NO_CONTEXT,
+                                new int[] { EGL_CONTEXT_CLIENT_VERSION, version, EGL14.EGL_NONE }, 0);
+                        if (created != null && !created.equals(EGL14.EGL_NO_CONTEXT)) {
+                            wideContext = created;
+                            wideConfig = chosenCfg;
+                            wideConfigLabel = chosenLabel;
+                            wideEglCsAttr = 0;
+                        } else {
+                            int err = EGL14.eglGetError();
+                            log.append(",finalCtx:0x").append(Integer.toHexString(err));
+                            chosenLabel = "";
+                        }
+                    }
+                    drainEglErrors();
+                    VodTrace.log("SDR", "egl_gamut_probe mode=bt2020_nonlinear skipping_hdr_egl=true surfaceless="
+                            + surfaceless + " results=[" + log + "] chosen=" + (chosenLabel.isEmpty() ? "default8888" : chosenLabel)
+                            + " exts=" + exts);
+                } catch (Throwable t) {
+                    drainEglErrors();
+                    VodTrace.log("SDR", "egl_gamut_probe_err " + t.getClass().getSimpleName());
+                }
             } else if (signal.requestedGamut == SdrWindow.GAMUT_DISPLAY_P3) {
                 try {
                     boolean hasPass = SdrWindow.hasEglExt(exts, "EGL_EXT_gl_colorspace_display_p3_passthrough");
@@ -389,6 +466,20 @@ final class SdrGlObjects implements GlObjectsProvider {
                     }
                     throw new GlUtil.GlException("SDR_WINDOW_BIND_FAILED");
                 }
+            }
+        } else if (wideConfig != null) {
+            if (signal.requestWide) {
+                signal.preBindProbe(window);
+            }
+            target = EGL14.eglCreateWindowSurface(d, wideConfig, window,
+                    new int[] { EGL14.EGL_NONE }, 0);
+            if (target == null || target.equals(EGL14.EGL_NO_SURFACE)
+                    || (fix && !EGL14.eglMakeCurrent(d, target, target, EGL14.eglGetCurrentContext()))) {
+                drainEglErrors();
+                if (target != null && !target.equals(EGL14.EGL_NO_SURFACE)) {
+                    EGL14.eglDestroySurface(d, target);
+                }
+                throw new GlUtil.GlException("SDR_WINDOW_BIND_FAILED");
             }
         } else {
             if (signal.requestWide) {

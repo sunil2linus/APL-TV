@@ -431,6 +431,28 @@ final class SdrWindow {
             mode = modeForDataspace(want, backSrgb);
             pathKind = preBindTarget != 0 ? "pre_egl" : "tag";
             reason = "tag_verified";
+        } else if (requestedGamut == GAMUT_BT2020) {
+            // Android 11 (e.g. Shield TV) rejects all non-linear BT.2020 BufferQueue dataspaces (-EINVAL),
+            // while FP16 BT.2020 linear triggers HDR10 over HDMI. Fall back to untagged BT.2020 Gamma 2.2
+            // passthrough (with Activity Window ColorMode kept at Default so SurfaceFlinger does not clamp
+            // tag=0 as sRGB), for projectors/displays set to Rec.2020 SDR mode.
+            if (hasPrevious && tag != previous) {
+                access(producer, previous);
+                tag = access(producer, -1);
+            }
+            if (tag >= 0 && tag != DS_BT2020_PQ && !isLinearDataspace(tag)) {
+                wide = true;
+                expectedTag = tag;
+                mode = MODE_BT2020_G22;
+                pathKind = "passthrough";
+                reason = "bt2020_passthrough";
+            } else {
+                wide = false;
+                expectedTag = 0;
+                mode = MODE_BT709_G22;
+                pathKind = "none";
+                reason = "tag_rejected";
+            }
         } else {
             wide = false;
             expectedTag = 0;
@@ -469,8 +491,11 @@ final class SdrWindow {
                     return false;
                 }
                 tag = access(s, -1);
-                if (tag != expectedTag) {
-                    VodTrace.log("SDR", "dataspace_lost read=" + tag + " want=" + expectedTag + " reverting_to=709");
+                boolean tagOk = "passthrough".equals(pathKind)
+                        ? (tag >= 0 && tag != DS_BT2020_PQ && !isLinearDataspace(tag))
+                        : (tag == expectedTag);
+                if (!tagOk) {
+                    VodTrace.log("SDR", "dataspace_lost read=" + tag + " want=" + expectedTag + " path=" + pathKind + " reverting_to=709");
                     reason = "tag_lost";
                     restore();
                 } else if (!postSwapLogged && checks >= 3) {

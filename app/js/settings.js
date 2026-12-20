@@ -340,14 +340,14 @@
                 });
                 playbackRows.push({
                     label: "SDR Output Color Gamut (Experimental)",
-                    value: sdrColor === "p3" ? "Display-P3 Wide SDR" : (sdrColor === "bt2020" ? "BT.2020 Non-Linear SDR" : "Rec.709 (Default)"),
+                    value: sdrColor === "p3" ? "Display-P3 Wide SDR (Recommended Wide)" : (sdrColor === "bt2020" ? "BT.2020 SDR (Manual Projector)" : "Rec.709 (Default)"),
                     acc: "chevron",
-                    desc: "Tests non-HDR wide-gamut SDR output: Display-P3 via EGL/Surface dataspace, or BT.2020 non-linear (170M/Gamma 2.2 without linear FP16 so TVs/projectors stay in SDR instead of switching to HDR10). Falls back to Rec.709 if rejected.",
+                    desc: "Rec.709 works on all SDR TVs. Display-P3 Wide SDR is the best automatic wide-gamut option on Shield TV (covers ~99% of HDR movies with no projector change). BT.2020 SDR outputs BT.2020 Gamma 2.2 directly (tagged where supported, or 10-bit untagged passthrough on Shield TV \u2014 set your Shield/projector to Rec.2020).",
                     run: function () {
                         choose("SDR Output Color Gamut", "sdrColorMode", [
                             ["bt709", "Rec.709 (Default)"],
-                            ["p3", "Display-P3 Wide SDR (Experimental)"],
-                            ["bt2020", "BT.2020 Non-Linear SDR (Experimental)"]
+                            ["p3", "Display-P3 Wide SDR (Recommended Wide)"],
+                            ["bt2020", "BT.2020 SDR (Manual Projector)"]
                         ]);
                     }
                 });
@@ -355,7 +355,7 @@
                     label: "SDR Window Color Mode (Experimental)",
                     value: sdrWin === "wide" ? "Wide Color Gamut" : "Default (sRGB UI)",
                     acc: "chevron",
-                    desc: "Only applies when Display-P3 or BT.2020 SDR is selected on a wide-gamut display. Requests COLOR_MODE_WIDE_COLOR_GAMUT on the Activity Window to test whether SurfaceFlinger passes wide gamut through without clamping.",
+                    desc: "Applies to Display-P3 Wide SDR on wide-gamut displays so SurfaceFlinger passes Display-P3 through without clamping. BT.2020 SDR automatically keeps the window at Default so SurfaceFlinger passes raw BT.2020 pixels 1:1 untouched.",
                     run: function () {
                         choose("SDR Window Color Mode", "sdrWinColorMode", [
                             ["default", "Default (sRGB UI)"],

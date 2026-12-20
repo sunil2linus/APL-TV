@@ -324,8 +324,9 @@ final class Player {
         if (!sdrFirstFrame) return "Starting SDR conversion";
         SdrWindow w = sdrOutput.window;
         String bitTag = w.shortBitTag();
+        String passTag = "passthrough".equals(w.pathKind) ? " passthrough" : "";
         String color = w.wide
-            ? SdrWindow.modeLabel(w.mode) + (bitTag.isEmpty() ? "" : " " + bitTag)
+            ? SdrWindow.modeLabel(w.mode) + (bitTag.isEmpty() ? "" : " " + bitTag) + passTag
             : "BT.709 " + (bitTag.isEmpty() ? "8b" : bitTag);
         return "SDR " + color + " (" + sdrOutput.path() + ", " + sdrOutput.input + ")";
     }
@@ -357,7 +358,14 @@ final class Player {
     }
 
     private void applyWindowColorMode(boolean eligible) {
-        if (!sdrRequested || !requestWide || !requestWcgWin || !eligible) {
+        // Only apply COLOR_MODE_WIDE_COLOR_GAMUT for Display-P3 Wide SDR.
+        // Untagged BT.2020 SDR passthrough must keep Window ColorMode at Default so SurfaceFlinger
+        // passes raw BT.2020 pixels 1:1 untouched instead of treating tag=0 as sRGB and clamping.
+        boolean wcgAllowed = requestGamut == SdrWindow.GAMUT_DISPLAY_P3;
+        if (!sdrRequested || !requestWide || !requestWcgWin || !eligible || !wcgAllowed) {
+            if (sdrRequested && requestWide && requestWcgWin && eligible && !wcgAllowed) {
+                VodTrace.log("SDR", "win_color_skip bt2020_keeps_default_window");
+            }
             resetWindowColorMode();
             return;
         }
