@@ -333,7 +333,7 @@
             }
         }
     };
-    var WAVE_OMEGA = 6.75, WAVE_HOLD_SPEED = 3.8, WAVE_HOLD_RIPPLE = 1.05;
+    var WAVE_OMEGA = 6.75, WAVE_HOLD_SPEED = 3.8, WAVE_HOLD_RIPPLE = 1.05, RAPID_TAP_MS = 450;
     function waveAllowed() {
         var b = document.body;
         return !!(b && !b.classList.contains("reduce-motion"));
@@ -364,7 +364,7 @@
     };
     Strip.prototype.stopGlide = function () {
         if (this._raf && global.cancelAnimationFrame) global.cancelAnimationFrame(this._raf);
-        this._raf = 0; this._rafTs = 0; this._holdDir = 0; this._vel = 0; this._spread = 1;
+        this._raf = 0; this._rafTs = 0; this._holdDir = 0; this._vel = 0; this._spread = 1; this._rapidWave = false;
         if (this._waveActive) { this._waveActive = false; TV.waveMoving = false; }
         if (this.strip && this.strip.classList) this.strip.classList.remove("is-wave-run");
         if (this.root && this.root.classList) this.root.classList.remove("is-wave-row");
@@ -425,6 +425,8 @@
             var dt = Math.min(0.05, Math.max(0.001, (ts - self._rafTs) / 1000));
             self._rafTs = ts;
             var maxIdx = Math.max(0, self.items.length - 1);
+            var rem = self.index - self._pos;
+            var cruising = self._holdDir !== 0 || (self._rapidWave && Math.abs(rem) > 0.62);
             if (self._holdDir !== 0) {
                 TV.keyAt = Date.now();
                 var targetVel = self._holdDir * WAVE_HOLD_SPEED;
@@ -434,7 +436,16 @@
                 if (self._pos > maxIdx) { self._pos = maxIdx; self._vel = 0; }
                 // Track logical index silently while sweeping (no mid-wave DOM/shadow/synopsis stalls!)
                 self.index = TV.clamp(Math.round(self._pos), 0, Math.max(0, self.cards.length - 1));
+            } else if (self._rapidWave && Math.abs(rem) > 0.62) {
+                // Rapid single taps cruise at the exact same 3.8 cards/sec speed & wave ripple as press-and-hold
+                TV.keyAt = Date.now();
+                var rVel = (rem > 0 ? 1 : -1) * WAVE_HOLD_SPEED;
+                self._vel += (rVel - self._vel) * (1 - Math.exp(-7.5 * dt));
+                self._pos += self._vel * dt;
+                if (self._pos < 0) { self._pos = 0; self._vel = 0; }
+                if (self._pos > maxIdx) { self._pos = maxIdx; self._vel = 0; }
             } else {
+                self._rapidWave = false;
                 var x = self._pos - self.index;
                 var ex = Math.exp(-WAVE_OMEGA * dt);
                 var newPos = self.index + (x + (self._vel + WAVE_OMEGA * x) * dt) * ex;
@@ -445,18 +456,18 @@
                     self._pos = self.index; self._vel = 0;
                 }
             }
-            var targetSpread = self._holdDir !== 0 ? WAVE_HOLD_RIPPLE : 1.00;
+            var targetSpread = cruising ? WAVE_HOLD_RIPPLE : 1.00;
             self._spread += (targetSpread - self._spread) * (1 - Math.exp(-10 * dt));
             if (Math.abs(self._spread - targetSpread) < 0.002) self._spread = targetSpread;
             var wantScroll = self.desiredScroll(self._pos);
-            var scrollRate = self._holdDir !== 0 ? 9.5 : 5.25;
+            var scrollRate = cruising ? 9.5 : 5.25;
             self.scroll += (wantScroll - self.scroll) * (1 - Math.exp(-scrollRate * dt));
             if (Math.abs(self.scroll - wantScroll) < 0.25) self.scroll = wantScroll;
             var w = self.step();
             self.dragPos = self.walkEnd && self.scroll >= self.maxScroll() - 1 ? Math.max(self.scroll, self.index * w) : self.scroll;
             self.strip.style.transform = "translate3d(" + (-self.scroll).toFixed(2) + "px, 0, 0)";
             self._paintWave();
-            if (self._holdDir === 0 && self._pos === self.index && self._vel === 0 && self.scroll === wantScroll && self._spread === 1) {
+            if (self._holdDir === 0 && !self._rapidWave && self._pos === self.index && self._vel === 0 && self.scroll === wantScroll && self._spread === 1) {
                 self._waveActive = false;
                 TV.waveMoving = false;
                 self.strip.classList.remove("is-wave-run");
@@ -471,26 +482,35 @@
         }
         this._raf = global.requestAnimationFrame(step);
     };
+    Strip.prototype._enterWave = function (dir) {
+        if (this.cards.length < this.items.length) this.grow(this.items.length);
+        var curX = readTranslateX(this.strip);
+        if (curX !== null) this.scroll = Math.max(0, -curX);
+        if (!this._waveActive) {
+            if (this._tapAt && this._tapFrom !== undefined && (Date.now() - this._tapAt) < 840) {
+                var tSec = Math.max(0, (Date.now() - this._tapAt) / 1000);
+                var p = Math.min(1, 1 - (1 + WAVE_OMEGA * tSec) * Math.exp(-WAVE_OMEGA * tSec));
+                this._pos = this._tapFrom + (this.index - this._tapFrom) * p;
+            } else {
+                this._pos = this.index;
+            }
+            this._vel = (dir > 0 ? 1 : -1) * 1.4;
+            if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
+        }
+    };
     Strip.prototype.holdHoriz = function (dir) {
         if (dir !== 0) {
             if (!this.active || !this.cards.length || !waveAllowed() || !global.requestAnimationFrame) return false;
             if ((dir < 0 && this.index <= 0) || (dir > 0 && this.index >= this.items.length - 1)) return false;
-            // Pre-build cards ahead BEFORE entering the 60fps wave so zero DOM creation happens mid-sweep
-            if (this.cards.length < this.items.length) this.grow(this.items.length);
-            // Sync to live compositor position once at hold start so handoff has zero jump
-            var curX = readTranslateX(this.strip);
-            if (curX !== null) this.scroll = Math.max(0, -curX);
-            if (!this._waveActive) {
-                this._pos = this.index;
-                this._vel = dir * 1.4;
-                if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
-            }
+            this._enterWave(dir);
+            this._rapidWave = false;
             this._holdDir = dir;
             this.startGlide();
             return true;
         }
         if (this._holdDir !== 0) {
             this._holdDir = 0;
+            this._rapidWave = false;
             var target = TV.clamp(Math.round(this._pos + this._vel * 0.12), 0, Math.max(0, this.items.length - 1));
             this.index = target;
             this.startGlide();
@@ -532,10 +552,25 @@
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);
     };
-    // Single taps run 100% on Chromium's GPU compositor thread via CSS transition: transform 720ms / 600ms (zero JS rAF jitter!)
+    // Single taps run on Chromium's GPU compositor thread (840ms / 760ms); multiple rapid taps seamlessly enter
+    // the exact same speed-capped 3.8 cards/sec smooth wave as press-and-hold, landing on the exact tapped card.
     Strip.prototype.move = function (d) {
         var i = this.index + d;
         if (i < 0 || i >= this.items.length) return false;
+        var now = Date.now();
+        if (waveAllowed() && this.active && global.requestAnimationFrame) {
+            if (this._waveActive || (this._tapAt && (now - this._tapAt) < RAPID_TAP_MS)) {
+                this._enterWave(d);
+                this.index = TV.clamp(i, 0, this.items.length - 1);
+                this._rapidWave = true;
+                this._tapAt = now;
+                TV.sound.tick();
+                this.startGlide();
+                return true;
+            }
+        }
+        this._tapFrom = this.index;
+        this._tapAt = now;
         this.focus(i); TV.sound.tick();
         return true;
     };
