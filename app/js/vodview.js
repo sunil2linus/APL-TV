@@ -707,9 +707,11 @@
         /* Home's pictures: only the rows near the one in use load theirs (1.5.0.4 loaded every row's covers at once, rows
            far below included); the others load as the focus comes near them */
         function nearRow(i) { var z = Math.max(0, zone); return i < 0 || (i >= z - 1 && i <= z + 3); }
+        var artRowTimer = null, lastVertHold = 0;
         function artRows() { strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); }); }
+        function artRowsSoon() { clearTimeout(artRowTimer); artRowTimer = setTimeout(artRows, 220); }
         function scrollTo() {
-            artRows();
+            artRowsSoon();
             var isTouch = document.body && document.body.classList.contains("is-touch");
             var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
             var inRows = zone >= 0 && !!strips[zone];
@@ -1569,6 +1571,13 @@
                     if (code === K.UP) return false;
                     if (code === K.LEFT || code === K.RIGHT) { emptyNav.move(code === K.LEFT ? "left" : "right"); return true; }
                     return false;
+                }
+                if ((code === K.UP || code === K.DOWN) && TV.isHeld && TV.isHeld()) {
+                    var nowV = Date.now();
+                    if (nowV - lastVertHold < 230) return true;
+                    lastVertHold = nowV;
+                } else if (code === K.UP || code === K.DOWN) {
+                    lastVertHold = Date.now();
                 }
                 if (code === K.UP) {
                     if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);

@@ -523,9 +523,11 @@
         if (!silent) this.onFocus(i, this.items[i], c);
     };
     Strip.prototype.setActive = function (on) {
+        on = !!on;
+        if (!on && !this.active) return;
         this.active = on;
         if (!on) { this.stopGlide(); this.clearWave(); this._pos = this.index; }
-        if (this.root && this.root.classList) this.root.classList.toggle("is-active", !!on);
+        if (this.root && this.root.classList) this.root.classList.toggle("is-active", on);
         var c = this.cards[this.index];
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);

@@ -1438,7 +1438,9 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 .wfocus__slot { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .wfocus__slot.is-cur { opacity: 1; }
 body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1); }
-/* Smooth 2x slower carousel & navigation glide in BOTH Light Mode and Normal Mode (disabled only when reduce-motion is on) */
+/* Smooth 2x slower carousel & vertical glide in BOTH Light Mode and Normal Mode (disabled only when reduce-motion is on).
+   cubic-bezier(0.25, 0.10, 0.25, 1) matches the critically-damped spring curve (gentle launch, ~27% at 150ms, ~54% at 250ms, silky settle)
+   entirely on Chromium's GPU compositor thread — no 100ms initial whip like (0.16, 1, 0.3, 1). */
 body:not(.reduce-motion) .row__strip,
 body:not(.reduce-motion) .home,
 body:not(.reduce-motion) .vod__gridin,
@@ -1448,20 +1450,22 @@ body:not(.reduce-motion) .person__in,
 body:not(.reduce-motion) .search__in,
 body:not(.reduce-motion) .vod__chipstrip,
 body:not(.reduce-motion) .lv__cardin,
-body:not(.reduce-motion) .lv__chipstrip { transition: transform 720ms cubic-bezier(0.16, 1, 0.3, 1); }
+body:not(.reduce-motion) .lv__chipstrip { transition: transform 840ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.reduce-motion) .card,
 body:not(.reduce-motion) .lcard,
 body:not(.reduce-motion) .ep,
-body:not(.reduce-motion) .pcard { transition: transform 600ms cubic-bezier(0.16, 1, 0.3, 1); }
+body:not(.reduce-motion) .pcard { transition: transform 760ms cubic-bezier(0.25, 0.10, 0.25, 1); }
+body:not(.reduce-motion) .top { transition: opacity 520ms cubic-bezier(0.25, 0.10, 0.25, 1), transform 520ms cubic-bezier(0.25, 0.10, 0.25, 1); }
+body:not(.reduce-motion) .hero { transition: opacity 520ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.is-light):not(.reduce-motion) .card--poster::before,
-body:not(.is-light):not(.reduce-motion) .card--wide::before { transition: opacity 520ms cubic-bezier(0.16, 1, 0.3, 1); }
-body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.is-light):not(.reduce-motion) .card--wide::before { transition: opacity 640ms cubic-bezier(0.25, 0.10, 0.25, 1); }
+body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 420ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.reduce-motion) .tab,
 body:not(.reduce-motion) .btn,
 body:not(.reduce-motion) .chip,
 body:not(.reduce-motion) .srow,
 body:not(.reduce-motion) .menu__item,
-body:not(.reduce-motion) .alert__btn { transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1); }
+body:not(.reduce-motion) .alert__btn { transition: transform 420ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body.is-mobile.is-touch-moving:not(.reduce-motion) .card { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 body.is-mobile.is-touch-moving .card__art { transition: none !important; }
 
