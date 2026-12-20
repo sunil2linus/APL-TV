@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.63",
+ "version": "1.5.0.64",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Polished Update popup & standalone green Update pill, removed Light Mode white fade, and eliminated Normal Mode glow/blur micro-stutters",
+ "notes": "Eliminated Normal Mode GPU texture thrashing (w185 thumbnails on Android TV) and paused EPG/debrid/localStorage background stalls while scrolling",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

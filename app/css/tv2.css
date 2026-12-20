@@ -1129,10 +1129,11 @@ body.is-mobile-land .ppad__dots { margin-bottom: 18px; }
 /* ---------- 12. Clean borderless focus (fast 60fps GPU compositing in BOTH Light Mode ON and OFF) ----------
    Removed the 26px Gaussian blur ::before self-glow, huge 60px multi-shadows, and white poster washout (::after)
    so Shield TV and Android TV projectors glide at a locked 60fps with vivid, unwashed poster artwork. */
-body:not(.is-light) .card.is-focused { transform: translate3d(0, -8px, 0) scale(1.11); z-index: 4; }
+body:not(.is-light) .card.is-focused { transform: translate3d(0, -8px, 0) scale(1.1); z-index: 4; }
 body:not(.is-light) .ep.is-focused { transform: translate3d(0, -4px, 0) scale(1.08); z-index: 4; }
 body:not(.is-light) .card.is-focused .card__art, body:not(.is-light) .ep.is-focused .ep__art {
-    box-shadow: 0 18px 28px -8px rgba(0,0,0,0.82), 0 0 0 1.5px rgba(255,255,255,0.22); }
+    box-shadow: 0 12px 20px -6px rgba(0,0,0,0.72), 0 0 0 1px rgba(255,255,255,0.16); }
+.row { contain: layout style; }
 /* No white gradient fade across poster artwork in either Normal or Light Mode */
 .card__art::after, .ep__art::after,
 .card.is-focused .card__art::after, .ep.is-focused .ep__art::after,

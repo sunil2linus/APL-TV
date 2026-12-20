@@ -463,6 +463,8 @@
     }
     function jitterNow(ttl) { return Date.now() - Math.round(Math.random() * ttl * 0.2); }   // fork: spread cache expiry so titles do not all expire in one burst
     var keepSoon = (TV.vodTimer || TV.debounce)(function () {
+        // Never block the UI thread with synchronous JSON.stringify + localStorage disk flush while scrolling
+        if (TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 3000)) { keepSoon(); return; }
         var k = Object.keys(has);
         if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
         var i = Object.keys(imdbs);
@@ -1093,14 +1095,15 @@
         }
         var isMob = typeof document !== "undefined" && !!(document.body && document.body.classList.contains("is-mobile"));
         var pState = (TV.player && TV.player.state) ? TV.player.state() : "";
+        var browsing = !!(TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 2000));
         var busy = (TV.player && TV.player.isBuffering && TV.player.isBuffering())
             || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
             || interactiveStreams > 0
             || pState === "OPENING" || pState === "BUFFERING";
-        if (busy) {
-            traceSkip("busy", "pState=" + pState + " detail=" + !!(TV.detail && TV.detail.isOpen && TV.detail.isOpen()) + " iSt=" + interactiveStreams);
+        if (busy || browsing) {
+            traceSkip(browsing ? "browsing" : "busy", "pState=" + pState + " detail=" + !!(TV.detail && TV.detail.isOpen && TV.detail.isOpen()) + " iSt=" + interactiveStreams);
             if (!hasPlayTimer) {
-                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 3000);
+                hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, browsing ? 1500 : 3000);
             }
             return;
         }

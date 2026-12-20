@@ -276,7 +276,11 @@
        on top of the video they were in most of the Samsung crash reports */
     function pace() {
         var c = TV.player && TV.player.current && TV.player.current();
-        return c ? new Promise(function (r) { setTimeout(r, 10000); }) : Promise.resolve();
+        if (c) return new Promise(function (r) { setTimeout(r, 10000); });
+        if (TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 4000)) {
+            return new Promise(function (r) { setTimeout(r, 1500); }).then(pace);
+        }
+        return Promise.resolve();
     }
     function loadExtra() {
         extraBusy = true;

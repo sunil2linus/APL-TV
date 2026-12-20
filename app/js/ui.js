@@ -932,7 +932,7 @@
        starts, and one already on its way is stopped (TV.card.release). Only pictures: streams and providers don't
        come here. */
     var gate = { q: [], busy: 0, paused: 0, stats: { start: 0, done: 0, late: 0, cancel: 0, drop: 0, peak: 0 } };
-    function gateMax() { return TV.SMALL ? 4 : 6; }
+    function gateMax() { return (TV.SMALL || TV.ANDROID) ? 4 : 6; }
     function gateRun() {
         if (gate.paused) return;
         for (;;) {
@@ -962,8 +962,9 @@
         if (want.started) { gate.stats.cancel++; try { im.src = ""; } catch (e) {} }
         want.free();
     }
+    function posterSize() { return (TV.SMALL || TV.ANDROID) ? "w185" : "w342"; }
     function artLoader(node, url, size, onFail, live, onShown) {
-        url = TV.sized(url, size || "w342");
+        url = TV.sized(url, size || posterSize());
         return function () {
             if (live && !live()) return;
             if (!url) { if (onFail) onFail(); return; }
@@ -1154,7 +1155,7 @@
                 function restore() {
                     if (!live()) return;
                     failed = true;
-                    if (!previous || previous.url === TV.sized(requested, "w342")) { fromTmdb(); return; }
+                    if (!previous || previous.url === TV.sized(requested, posterSize())) { fromTmdb(); return; }
                     if (previous.bad !== requested || !(previous.until > Date.now())) {
                         previous = { url: previous.url, bad: requested, until: Date.now() + 60000 };
                         rememberCover(key, previous);
