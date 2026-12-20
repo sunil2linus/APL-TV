@@ -267,7 +267,7 @@
         this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
         this.preloadAll = !!opts.preloadAll;      // Home rows (15 tiles): build and load all tile images so scrolling never hits blank placeholders
         this.index = 0; this.scroll = 0; this.active = false;
-        this._pos = 0; this._vel = 0; this._spread = 1; this._holdDir = 0; this._raf = 0; this._rafTs = 0;
+        this._pos = 0; this._vel = 0; this._spread = 1; this._holdDir = 0; this._raf = 0; this._rafTs = 0; this._shownIdx = -1;
         this.gap = opts.gap || 36;
         this.left = opts.left === undefined ? 96 : opts.left;
         this.customLeft = opts.left !== undefined;
@@ -377,7 +377,7 @@
     Strip.prototype.stopGlide = function () {
         if (this._raf && global.cancelAnimationFrame) global.cancelAnimationFrame(this._raf);
         this._raf = 0; this._rafTs = 0; this._holdDir = 0; this._vel = 0; this._spread = 1; this._rapidWave = false;
-        if (this._waveActive) { this._waveActive = false; TV.waveMoving = false; }
+        if (this._waveActive) { this._waveActive = false; TV.waveMoving = false; TV.waveCruising = false; }
         if (this.strip && this.strip.classList) this.strip.classList.remove("is-wave-run");
         if (this.root && this.root.classList) this.root.classList.remove("is-wave-row");
     };
@@ -439,6 +439,7 @@
             var maxIdx = Math.max(0, self.items.length - 1);
             var rem = self.index - self._pos;
             var cruising = self._holdDir !== 0 || (self._rapidWave && Math.abs(rem) > 0.62);
+            TV.waveCruising = cruising;
             if (self._holdDir !== 0) {
                 TV.keyAt = Date.now();
                 var targetVel = self._holdDir * WAVE_HOLD_SPEED;
@@ -446,7 +447,6 @@
                 self._pos += self._vel * dt;
                 if (self._pos < 0) { self._pos = 0; self._vel = 0; }
                 if (self._pos > maxIdx) { self._pos = maxIdx; self._vel = 0; }
-                // Track logical index silently while sweeping (no mid-wave DOM/shadow/synopsis stalls!)
                 self.index = TV.clamp(Math.round(self._pos), 0, Math.max(0, self.cards.length - 1));
             } else if (self._rapidWave && Math.abs(rem) > 0.62) {
                 // Rapid single taps cruise at the exact same 3.8 cards/sec speed & wave ripple as press-and-hold
@@ -468,6 +468,12 @@
                     self._pos = self.index; self._vel = 0;
                 }
             }
+            // Update synopsis seamlessly while gliding (never waiting for the tile to come to a dead stop)
+            var wantShown = cruising ? TV.clamp(Math.round(self._pos), 0, Math.max(0, self.cards.length - 1)) : self.index;
+            if (wantShown !== self._shownIdx && self.items[wantShown]) {
+                self._shownIdx = wantShown;
+                self.onFocus(wantShown, self.items[wantShown], self.cards[wantShown]);
+            }
             var targetSpread = cruising ? WAVE_HOLD_RIPPLE : 1.00;
             self._spread += (targetSpread - self._spread) * (1 - Math.exp(-10 * dt));
             if (Math.abs(self._spread - targetSpread) < 0.002) self._spread = targetSpread;
@@ -482,12 +488,16 @@
             if (self._holdDir === 0 && !self._rapidWave && self._pos === self.index && self._vel === 0 && self.scroll === wantScroll && self._spread === 1) {
                 self._waveActive = false;
                 TV.waveMoving = false;
+                TV.waveCruising = false;
                 self.strip.classList.remove("is-wave-run");
                 self.clearWave();
                 var settled = self.cards[self.index];
                 if (settled && self.active) settled.classList.add("is-focused");
                 self.lazy();
-                self.onFocus(self.index, self.items[self.index], settled);
+                if (self._shownIdx !== self.index) {
+                    self._shownIdx = self.index;
+                    self.onFocus(self.index, self.items[self.index], settled);
+                }
                 return;
             }
             self._raf = global.requestAnimationFrame(step);
@@ -538,7 +548,7 @@
         if (!this.cards.length) return;
         this.stopGlide();
         this.clearWave();
-        if (this._refit && this.strip.offsetParent) { this.index = TV.clamp(i, 0, this.cards.length - 1); this._pos = this.index; this.relayout(); if (!silent) this.onFocus(this.index, this.items[this.index], this.cards[this.index]); return; }
+        if (this._refit && this.strip.offsetParent) { this.index = TV.clamp(i, 0, this.cards.length - 1); this._pos = this.index; this.relayout(); if (!silent) { this._shownIdx = this.index; this.onFocus(this.index, this.items[this.index], this.cards[this.index]); } return; }
         if (i >= this.cards.length - 4) this.grow(i + 9);
         i = TV.clamp(i, 0, this.cards.length - 1);
         var c = this.cards[i];
@@ -552,7 +562,7 @@
         this.dragPos = this.walkEnd && this.scroll >= this.maxScroll() - 1 ? Math.max(this.scroll, x) : this.scroll;
         this.strip.style.transform = "translate3d(" + (-this.scroll) + "px, 0, 0)";
         this.lazy();
-        if (!silent) this.onFocus(i, this.items[i], c);
+        if (!silent) { this._shownIdx = i; this.onFocus(i, this.items[i], c); }
     };
     Strip.prototype.setActive = function (on) {
         on = !!on;

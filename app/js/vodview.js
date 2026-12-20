@@ -219,7 +219,8 @@
         function startPlotScroll(box, still, slot) {
             stopPlotScroll(box);
             var scope = slot || box;
-            var outer = scope.querySelector(".wfocus__plot"), inner = scope.querySelector(".wfocus__plotin");
+            var outer = (slot && slot._pOuter) || scope.querySelector(".wfocus__plot");
+            var inner = (slot && slot._pEl) || scope.querySelector(".wfocus__plotin");
             if (!outer || !inner) return;
             inner.style.transform = "translate3d(0, 0, 0)";
             function cycle() {
@@ -271,6 +272,7 @@
                 "<div class='wfocus__plot' style='font-size:26px;line-height:1.36;color:rgba(255,255,255,0.88);height:142px;overflow:hidden;position:relative'><div class='wfocus__plotin' style='will-change:transform'></div></div>";
             s._tEl = s.querySelector(".wfocus__title");
             s._mEl = s.querySelector(".wfocus__meta");
+            s._pOuter = s.querySelector(".wfocus__plot");
             s._pEl = s.querySelector(".wfocus__plotin");
             return s;
         }
@@ -323,8 +325,10 @@
             function runMeta() {
                 box._mTimer = null;
                 if (!still()) return;
-                if (TV.waveMoving || Date.now() - TV.keyAt < 380) {
-                    box._mTimer = setTimeout(runMeta, 220);
+                // Only defer network metadata lookups while actively cruising past intermediate cards at hold speed;
+                // on single taps or once a target is picked, fetch immediately in parallel with the tile glide.
+                if (TV.waveCruising) {
+                    box._mTimer = setTimeout(runMeta, 120);
                     return;
                 }
                 var tid = (it._ref && it._ref.id) || it.tmdb || 0;
@@ -332,14 +336,13 @@
                 probeQuality(it, tid, paintMeta, function (text) { if (!initPlot && !(lastM && lastM.overview)) setPlot(text); });
                 function missingPlot() {
                     if (!still() || initPlot || slot._pEl.textContent || !it.virtual || !TV.stremio || !TV.stremio.synopsis) return;
-                    // Don't send metadata requests for tiles crossed during a swipe.
                     box._mTimer = setTimeout(function () {
                         box._mTimer = null;
-                        if (!still()) return;
+                        if (!still() || TV.waveCruising) return;
                         TV.stremio.synopsis(it).then(function (text) {
                             if (text && still()) { it._plot = text; setPlot(text); }
                         }, function () {});
-                    }, 450);
+                    }, 80);
                 }
                 if (TV.meta && TV.meta.enabled()) {
                     TV.meta.lookup(it, tid || undefined).then(function (m) {
@@ -365,7 +368,7 @@
                     }, missingPlot);
                 } else missingPlot();
             }
-            box._mTimer = setTimeout(runMeta, cached ? 280 : 520);
+            box._mTimer = setTimeout(runMeta, TV.waveCruising ? 140 : 60);
         }
 
         /* ---------- the hero ---------- */
@@ -485,15 +488,15 @@
                         if (here && TV.shell.focusOn() === "view") info.style.display = "";
                         showInfo(it.item || it);
                         if (TV.meta && TV.meta.enabled && TV.meta.enabled()) {
-                            [1, 2].forEach(function (off) {
+                            [1, -1, 2].forEach(function (off, idx) {
                                 var nx = s.items[i + off];
                                 nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
                                 if (nx && !(TV.meta.known && TV.meta.known(nx))) {
                                     setTimeout(function () {
-                                        if (visible && strips[zone] === s && !TV.waveMoving && Date.now() - TV.keyAt >= 600) {
+                                        if (visible && strips[zone] === s && !TV.waveCruising) {
                                             TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
                                         }
-                                    }, 760 + off * 260);
+                                    }, 220 + idx * 140);
                                 }
                             });
                         }

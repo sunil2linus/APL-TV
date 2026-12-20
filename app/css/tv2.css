@@ -1437,7 +1437,7 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 .wfocus__stage { position: relative; width: 100%; height: 100%; }
 .wfocus__slot { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .wfocus__slot.is-cur { opacity: 1; }
-body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.reduce-motion) .wfocus__slot { transition: opacity 280ms cubic-bezier(0.25, 0.10, 0.25, 1); will-change: opacity; }
 /* Smooth 2x slower carousel & vertical glide in BOTH Light Mode and Normal Mode (disabled only when reduce-motion is on).
    cubic-bezier(0.25, 0.10, 0.25, 1) matches the critically-damped spring curve (gentle launch, ~27% at 150ms, ~54% at 250ms, silky settle)
    entirely on Chromium's GPU compositor thread — no 100ms initial whip like (0.16, 1, 0.3, 1). */
@@ -1459,7 +1459,7 @@ body:not(.reduce-motion) .top { transition: opacity 520ms cubic-bezier(0.25, 0.1
 body:not(.reduce-motion) .hero { transition: opacity 520ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.is-light):not(.reduce-motion) .card--poster::before,
 body:not(.is-light):not(.reduce-motion) .card--wide::before { transition: opacity 640ms cubic-bezier(0.25, 0.10, 0.25, 1); }
-body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 420ms cubic-bezier(0.25, 0.10, 0.25, 1); }
+body:not(.reduce-motion) .wfocus__slot { transition: opacity 280ms cubic-bezier(0.25, 0.10, 0.25, 1); will-change: opacity; }
 body:not(.reduce-motion) .tab,
 body:not(.reduce-motion) .btn,
 body:not(.reduce-motion) .chip,

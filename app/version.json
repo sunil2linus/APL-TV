@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.61",
+ "version": "1.5.0.62",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "2-pane Settings layout, removed Support APL TV, and SmartTube-style direct in-app APK & OTA updater with green Update button",
+ "notes": "Seamless synopsis crossfade and immediate metadata loading while tiles glide",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
