@@ -36,7 +36,7 @@ REINSTALL = "1.0.1"  # minimum installed version: raise it when config.xml or se
 # Android "package": the last version whose android/ part changed (the .apk). Older packages still take the update
 # (the web part works there) but are told, once and in Settings › Updates, to install the new .apk for its own
 # changes (js/updater.js packageNeed). Raise it with every APK change.
-ANDROID_PACKAGE = "1.5.0.68"
+ANDROID_PACKAGE = "1.5.0.71"
 ANDROID_APK_URL = "https://github.com/sunil2linus/APL-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
 PLATFORMS = {
     "tizen":   {"reinstall": REINSTALL},

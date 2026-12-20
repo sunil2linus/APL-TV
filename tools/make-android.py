@@ -10,6 +10,8 @@ Needs a JDK 17+, the Android SDK (platforms/android-36, build-tools/35.0.0, NDK 
 
 The app is the same code as on Samsung and LG (app/), copied into the Android app's assets: it finds
 out it runs on Android (js/android.js) and uses the app's player (ExoPlayer) and helper (Helper.java).
+When publishing a new APK (e.g. to refresh bundled web assets or native code), bump ANDROID_PACKAGE in
+tools/make-build.py to match app/fork-version.txt.
 
 Signing: an Android app must always be signed with the SAME key, or it cannot be updated (the old one
 has to be uninstalled first, which loses the playlists). The key is kept outside the repository, as

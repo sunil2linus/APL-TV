@@ -179,9 +179,9 @@
             var playing = !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen());
             var alertOpen = !!(TV.$("alert") && TV.$("alert").classList.contains("is-open"));
             var menuOpen = !!(TV.$("menu") && TV.$("menu").classList.contains("is-open"));
-            var setupOpen = !!(TV.firstRun && TV.firstRun.away && TV.firstRun.away());
+            var setupOpen = !!(TV.firstRun && ((TV.firstRun.active && TV.firstRun.active()) || (TV.firstRun.needed && TV.firstRun.needed())));
             if (playing || alertOpen || menuOpen || setupOpen) {
-                if (++tries < 30) promptTimer = setTimeout(wait, 2500);
+                if (setupOpen || ++tries < 30) promptTimer = setTimeout(wait, 2500);
                 return;
             }
             promptUpdate(false);
