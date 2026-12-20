@@ -1383,7 +1383,7 @@
         buttons.push({ label: T("Cancel"), run: cancel });
         close = TV.alert({ title: o.title, message: o.message, node: wrap, buttons: buttons, onCancel: cancel });
         global.addEventListener("keydown", onBackKey, true);
-        inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); if (close) close(); save(); } });
+        inp.addEventListener("keydown", function (e) { if (e.keyCode === 13) { e.preventDefault(); e.stopPropagation(); if (TV.swallowEnter) TV.swallowEnter(); if (close) close(); save(); } });
         setTimeout(function () {
             if (ended) return;
             try { inp.focus(); if (inp.setSelectionRange && inp.type !== "url") inp.setSelectionRange(inp.value.length, inp.value.length); } catch (e) {}

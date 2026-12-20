@@ -1303,6 +1303,7 @@ body:not(.is-light) .frun__panel { -webkit-backdrop-filter: blur(40px) saturate(
 .frun__title { margin: 6px 0 8px; font-size: 48px; font-weight: 800; letter-spacing: -1px; }
 .frun__sub { margin: 0; font-size: 24px; line-height: 1.4; color: rgba(255,255,255,0.68); max-width: 1000px; }
 body.is-setup #v-home .empty { opacity: 0; }
+body.is-setup.is-mobile .toast { top: 18px; bottom: auto; max-width: 72%; }
 .frun__dots { position: absolute; right: 0; top: 6px; display: flex; gap: 10px; }
 .frun__dots i { width: 34px; height: 8px; border-radius: 4px; background: rgba(255,255,255,0.16); transition: background 300ms ease; }
 .frun__dots i.is-on { background: rgba(255,255,255,0.85); }

@@ -44,6 +44,7 @@ async function run(dev) {
         TV.shell.go('settings',true);
     });
     await page.waitForTimeout(400);
+    await page.locator('#v-settings .set2__cat').filter({hasText:'Playback & Video'}).evaluate(el=>el._catRun());
     const labels = () => page.locator('#v-settings .srow__label').allTextContents();
     assert.ok(!(await labels()).includes('SDR paper white'));
     const pick = async index => page.evaluate(index => {

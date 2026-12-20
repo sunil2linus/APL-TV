@@ -538,7 +538,7 @@ body.is-preview { cursor: default; }
 .alert__btn.is-focused { background: #fff; color: #1d1d1f; transform: scale(1.06); }
 .alert__btn.is-focused.is-danger { color: #ff3b30; }
 
-.toast { position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); padding: 18px 34px; border-radius: 22px; background: var(--glass), rgba(30, 30, 36, 0.96); box-shadow: var(--glass-shadow);
+.toast { pointer-events: none; position: fixed; left: 50%; bottom: 90px; transform: translate(-50%, 20px); padding: 18px 34px; border-radius: 22px; background: var(--glass), rgba(30, 30, 36, 0.96); box-shadow: var(--glass-shadow);
     font-size: 25px; font-weight: 500; opacity: 0; transition: opacity 200ms ease, transform 300ms var(--ease); z-index: 50; max-width: 1400px; text-align: center; }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 

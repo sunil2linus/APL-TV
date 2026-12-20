@@ -297,10 +297,13 @@
                 { label: "Kids (family & animation only)", run: function () { made(true); } }
             ]);
             function made(kids) {
-                var p = create({ name: name, kids: kids });
-                if (done) done(p);
-                TV.alert({ title: p.name + " created", message: kids && !parentPin(null) ? "Tip: set a PIN on your own profile so Kids mode cannot be left without it." : "",
-                    buttons: [{ label: "Switch Now", run: function () { switchTo(p.id, function () { if (done) done(p); }); } }, { label: "Later" }] });
+                // Authorize leaving Kids before persisting anything. Cancel leaves no orphan profile.
+                askPin(pinsToEnter({ kids: kids }), "Enter PIN", "A parent PIN is needed to leave " + active().name + ".", function () {
+                    var p = create({ name: name, kids: kids });
+                    apply(p.id);
+                    if (done) done(p);
+                    if (kids && !parentPin(null)) TV.toast("Tip: set a PIN on your own profile so Kids mode cannot be left without it.");
+                });
             }
         } });
     }

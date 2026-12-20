@@ -19,11 +19,20 @@ async function run(dev, light) {
     if(dev==='tv') {
         await page.evaluate(()=>__aplKey('keydown',TV.KEY.RIGHT,false));
         await page.waitForFunction(()=>TV.waveMoving && qa.release,null,{timeout:2000});
+        const held=await page.evaluate(()=>{
+            const card=document.querySelector('#v-home .row .card.is-focused');
+            return [getComputedStyle(card.closest('.row__strip')).transitionDuration,getComputedStyle(card).transitionDuration];
+        });
+        assert.deepEqual(held,['0.26s','0.24s']);
         await page.evaluate(()=>qa.release());
         await page.waitForFunction(()=>!!document.querySelector('#v-home .row .card__img[src$="?a4"]'),null,{timeout:1200});
         assert.ok(await page.evaluate(()=>TV.waveMoving));
         await page.evaluate(()=>__aplKey('keyup',TV.KEY.RIGHT,false));
         assert.equal(await page.evaluate(()=>TV.waveMoving),false);
+        const selection=()=>page.evaluate(()=>document.querySelector('#v-home .row .card.is-focused')._vodItem.id);
+        const released=await selection();
+        await page.waitForTimeout(320);
+        assert.equal(await selection(),released,'release stops hold');
     } else {
         const point=await page.evaluate(()=>{
             const s=document.querySelector('#v-home .row .card.is-focused').closest('.row')._strip;

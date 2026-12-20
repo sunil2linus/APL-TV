@@ -22,23 +22,39 @@ async function run(light) {
     assert.equal(await loaded(),270);
     for(let i=0;i<3&&!await page.locator('#v-home .row .card.is-focused').count();i++) await L.key(page,'DOWN');
     const selected=()=>page.evaluate(()=>document.querySelector('#v-home .row .card.is-focused')._vodItem.id);
-    await L.key(page,'RIGHT',3,85);
-    assert.equal(await selected(),'a3');
+    const motion=()=>page.evaluate(()=>{
+        const card=document.querySelector('#v-home .row .card.is-focused');
+        const s=card.closest('.row')._strip;
+        return [s.index,s._tapQueue,getComputedStyle(s.strip).transitionDuration,
+            getComputedStyle(card).transitionDuration,getComputedStyle(s.strip).transitionTimingFunction];
+    });
+    await L.key(page,'RIGHT',1,60);
+    assert.deepEqual((await motion()).slice(0,4),[1,0,'0.756s','0.684s']);
+    await L.key(page,'RIGHT',2,30);
+    assert.deepEqual((await motion()).slice(0,2),[1,2],'rapid taps wait for the next step');
     await L.key(page,'ENTER',1,550);
     assert.equal(await page.locator('.detail__title').first().textContent(),'a 3');
     await L.key(page,'BACKSPACE',1,600);
     assert.equal(await selected(),'a3');
-    await L.key(page,'LEFT',2,80);
+    await L.key(page,'RIGHT',3,50);
+    await page.waitForFunction(()=>TV.waveCruising,null,{timeout:1200});
+    assert.deepEqual(await motion(),[5,1,'0.26s','0.24s','linear']);
+    await page.waitForFunction(()=>!TV.waveCruising,null,{timeout:1200});
+    assert.deepEqual((await motion()).slice(0,4),[6,0,'0.756s','0.684s']);
+    await page.waitForTimeout(500);
+    await L.key(page,'LEFT',2,55);
     await L.key(page,'RIGHT',1,60);
-    assert.equal(await selected(),'a2');
+    await page.waitForFunction(()=>document.querySelector('#v-home .row .card.is-focused')._vodItem.id==='a6',null,{timeout:1000});
     await L.key(page,'DOWN',10,235);
+    assert.equal(await page.locator('#v-home .home').evaluate(el=>getComputedStyle(el).transitionDuration),'0.756s');
+    await page.waitForTimeout(850);
     const box=await page.locator('#v-home .row .card.is-focused').boundingBox();
     assert.ok(box.y>=0&&box.y+box.height<=1080,JSON.stringify(box));
     assert.equal(await loaded(),270);
     assert.equal(await page.locator('#v-home .row:first-child .card__img').count(),15);
     await L.key(page,'UP',10,235);
     await page.waitForSelector('#v-home .row:first-child .card.is-focused .card__img');
-    assert.equal(await selected(),'a2');
+    assert.equal(await selected(),'a6');
     assert.equal(await dot(),1,'hero paused during row browsing');
     const posters=await page.evaluate(()=>{
         function source(ram,low,url) {

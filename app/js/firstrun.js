@@ -78,6 +78,9 @@
     }
     function link(label, url) { return { label: label, url: url }; }
 
+    function scanButton(which) {
+        return { label: T("Scan with another phone"), icon: "phone", run: function () { goAway(which); } };
+    }
     function stepBody(id) {
         var tv = !touch();
         if (id === "name") return {
@@ -98,7 +101,8 @@
                 { label: T("Set Up IPTV from Phone"), primary: true, icon: "phone", run: function () { goAway("phone"); } },
                 { label: T("Set Up IPTV with Remote"), icon: "keyboard", run: function () { goAway("remote"); } }
             ] : [
-                { label: T("Enter IPTV Details"), primary: true, icon: "keyboard", run: function () { goAway("remote"); } }
+                { label: T("Enter IPTV Details"), primary: true, icon: "keyboard", run: function () { goAway("remote"); } },
+                scanButton("phone")
             ]).concat([
                 { label: T("Media Server"), icon: "film", run: function () { goAway("media"); } },
                 { label: state.iptv === "done" ? T("Continue") : T("Skip"), run: function () { resolve("iptv", state.iptv === "done" ? "done" : "skip"); } }
@@ -290,9 +294,11 @@
         var cur = current(), tv = !touch();
         panel.innerHTML = "";
         var head = el("div", "frun__head");
+        var intro = T("Five quick steps. Skip any to keep its default, and change anything later in Settings.");
+        if (!tv) intro += " " + T("Enter details here or scan a QR code with another phone on the same Wi-Fi.");
         head.innerHTML = "<div class='frun__kicker'>" + esc(T("Set Up Aura TV")) + "</div>" +
             "<h1 class='frun__title'>" + esc(T("Welcome to Aura TV")) + "</h1>" +
-            "<p class='frun__sub'>" + esc(T("Five quick steps. Skip any to keep its default, and change anything later in Settings.")) + "</p>";
+            "<p class='frun__sub'>" + esc(intro) + "</p>";
         var dots = el("div", "frun__dots");
         STEPS.forEach(function (id) { dots.appendChild(el("i", state[id] === "skip" ? "is-skip" : state[id] ? "is-done" : id === cur ? "is-on" : "")); });
         head.appendChild(dots);
@@ -319,6 +325,10 @@
             }
             if (isCur) {
                 var b = stepBody(id), body = el("div", "frun__body"), main = el("div", "frun__main");
+                // Start a QR session on touch devices only when the user requests one.
+                if (!tv && b.buttons.length > 1 && (id === "debrid" || id === "tmdb")) {
+                    b.buttons.splice(b.buttons.length - 1, 0, scanButton(id));
+                }
                 main.appendChild(el("p", "frun__text", esc(b.text)));
                 var btns = el("div", "frun__btns");
                 b.buttons.forEach(function (bt, bi) {
@@ -439,7 +449,12 @@
         resume: function (what) {
             away = false;
             if (TV.shell) TV.shell.go("home");
-            if (what === "iptv") { state.iptv = "done"; if (editing === "iptv") editing = ""; saveState(); }
+            // A successful QR submission can also complete a previously skipped step.
+            if (what === "iptv" || (what === "debrid" && debridSummary()) || (what === "tmdb" && TV.meta && TV.meta.enabled())) {
+                state[what] = "done";
+                if (editing === what) editing = "";
+                saveState();
+            }
             if (editing === "home" || current() === "home") {
                 // Customize Home visited: done (the choices are kept as they are)
                 if (TV.homeConfig && !TV.load("auraHomeConfig", null) && TV.homeConfig.reset) TV.homeConfig.reset();

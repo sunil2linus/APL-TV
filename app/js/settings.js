@@ -579,8 +579,24 @@
                 run: function () { P.editMenu(p, function () { redraw(); }); } });
         });
         rows.push({ label: "Add a Profile", icon: "plus", acc: "chevron", desc: "An adult profile, or a Kids profile limited to family & animation titles.",
-            run: function () { P.createFlow(function () { redraw(); }); } });
+            run: function () { P.createFlow(function () {
+                if (TV.homeConfig) TV.save("auraHomeConfig", TV.homeConfig.get());
+                pages = [mainPage(), profileHomePage()];
+                redraw(0);
+            }); } });
         return { title: "Profiles", icon: "star", rows: rows, rebuild: profilesPage };
+    }
+    // Only the active profile's Home preferences. No device setup or shared credentials.
+    function profileHomePage() {
+        var page = homeConfigPage();
+        page.profileSetup = true;
+        page.rebuild = profileHomePage;
+        page.rows.unshift({ label: T("Done"), value: TV.profiles.active().name, run: finishProfile });
+        return page;
+    }
+    function finishProfile() {
+        pages = [mainPage()];
+        TV.shell.go("home", true);
     }
     function homeConfigPage() {
         var hc = TV.homeConfig;
@@ -1650,7 +1666,7 @@
                 }
             });
         }
-        var back = el("div", "btn", esc((addonFor || keyMode) ? T("Back") : T("Use the Remote Instead")));
+        var back = el("div", "btn", esc((addonFor || keyMode) ? T("Back") : onTouch() ? T("Enter IPTV Details") : T("Use the Remote Instead")));
         btnRow.appendChild(back);
         tiles.push(back);
         handlers.push(function () { stopPhone(); if (addonFor || keyMode) pop(); else replaceTop(formPage({ type: "xtream" })); });
@@ -1696,7 +1712,9 @@
                     if (it.type === "key") {
                         state.innerHTML = "<i></i>" + esc(T("Received! Loading…"));
                         Promise.all(keyJobs).then(function () {
-                            if (gotGen === phoneGen && visible) { pop(); redraw(); }
+                            if (gotGen !== phoneGen || !visible) return;
+                            if (setupFrom && keyMode) backToSetup(keyMode);
+                            else pop();
                         });
                         return;
                     }
@@ -1715,7 +1733,7 @@
             }, 1500);
         }).catch(function (e) {
             box.innerHTML = "<div style='width:400px;height:400px;display:flex;align-items:center;justify-content:center;text-align:center;color:#555;font-size:24px;padding:20px'>" +
-                esc(T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";
+                esc(onTouch() ? T("Could not start QR setup. Enter details on this device.") : T("The phone page could not start ({e}). Use the remote instead.", { e: e.message })) + "</div>";
         });
     }
     var phoneToken = "";
@@ -1765,6 +1783,7 @@
     }
     function push(p) { var cur = pages[pages.length - 1]; if (cur && cur.onLeave) cur.onLeave(); pages.push(p); redraw(0); }
     function pop() {
+        if (pages.length === 2 && pages[1].profileSetup) { finishProfile(); return; }
         if (setupFrom && pages.length <= setupFrom + 1) { backToSetup(); return; }
         var cur = pages.pop(); if (cur && cur.onLeave) cur.onLeave();
         if (!pages.length) pages = [mainPage()];
@@ -1952,7 +1971,7 @@
             }
             redraw();
         },
-        hide: function () { visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
+        hide: function () { visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); if (pages[1] && pages[1].profileSetup) pages = []; TV.$("bg").classList.remove("is-dark"); },
         enter: function () {
             var p = pages[pages.length - 1];
             if (p && p.twoPane) { paintTwoPaneFocus(); return; }
@@ -2120,7 +2139,9 @@
     TV.settings.openForSetup = function (which) {
         var cur = pages[pages.length - 1];
         if (cur && cur.onLeave) cur.onLeave();
-        var p = which === "home" ? homeConfigPage() : which === "phone" ? phonePage() : which === "remote" ? formPage({ type: "xtream" }) : mediaPage();
+        var p = which === "home" ? homeConfigPage() : which === "phone" ? phonePage()
+            : which === "debrid" || which === "tmdb" ? phonePage(null, which)
+            : which === "remote" ? formPage({ type: "xtream" }) : mediaPage();
         pages = [mainPage(), p];
         setupFrom = 1;
         if (TV.shell.current() === "settings") { TV.shell.go("settings", true); redraw(0); }

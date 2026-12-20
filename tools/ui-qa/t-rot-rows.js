@@ -7,7 +7,8 @@ for(const [a,b] of [['land','port'],['port','land']]){
  const {page,ctx}=await L.open(a);await L.mountHome(page,{first:40});
  await page.evaluate(()=>TV.shell.toView&&TV.shell.toView());
  for(let i=0;i<3;i++){ if(await page.evaluate(()=>!!document.querySelector('.rows .row .card.is-focused')))break; await L.key(page,'DOWN'); }
- await L.key(page,'RIGHT',14,80);await page.waitForTimeout(500);
+ await L.key(page,'RIGHT',14,80);
+ await page.waitForFunction(()=>document.querySelector('.rows .row .card.is-focused')?._idx===14,null,{timeout:5000});
  const before=await page.evaluate(where,'.rows .row .card.is-focused');
  await L.setPhone(page,...S[b]);await page.waitForTimeout(700);
  const after=await page.evaluate(where,'.rows .row .card.is-focused');
@@ -25,11 +26,12 @@ for(const [a,b] of [['land','port'],['port','land']]){
  const has=await page.evaluate(()=>!!document.querySelector('#detail .detail__row'));
  if(!has){console.log('skip detail strip (no More Like This in the fixture)');}
  else{
-  await L.key(page,'DOWN',1,200);await L.key(page,'RIGHT',9,100);await page.waitForTimeout(400);
+  await L.key(page,'DOWN',1,200);await L.key(page,'RIGHT',9,100);
+  await page.waitForFunction(()=>document.querySelector('#detail .detail__row .card.is-focused')?._idx===9,null,{timeout:4000});
   const before=await page.evaluate(where,'#detail .detail__row .card.is-focused');
   await L.setPhone(page,...S.port);await page.waitForTimeout(800);
   const after=await page.evaluate(where,'#detail .detail__row .card.is-focused');
-  ck('land->port More Like This: focused card on screen',after&&inView(after)&&after.t>=-2&&after.b<=after.vh+2,{before,after});
+  ck('land->port More Like This: focused card on screen',after&&after.name===before.name&&inView(after)&&after.t>=-2&&after.b<=after.vh+2,{before,after});
  }
  await ctx.close();}
 await L.close();process.exit(fails?1:0)})();

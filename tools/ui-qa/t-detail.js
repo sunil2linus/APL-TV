@@ -25,6 +25,6 @@ await L.key(page,'BACKSPACE',1,300);
 await page.evaluate(()=>TV.detail.open(mv)); await page.waitForTimeout(300);
 await page.evaluate(()=>dl.streams.r({playable:[{url:'a',name:'1080p'},{url:'b',name:'720p'}],others:[]}));
 await page.waitForTimeout(400);
-b=await btns(); ck(dev+' reopened page shows Versions (2)',b.b.some(t=>/Versions \(\d+\)/.test(t)),b);
+b=await btns(); ck(dev+' reopened page shows the playlist and both streams',b.b.some(t=>/^Versions\s*\(3\)$/.test(t)),b);
 await ctx.close();}
 await L.close();process.exit(fails?1:0)})();
