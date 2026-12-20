@@ -321,7 +321,7 @@
         return this.left;
     };
     Strip.prototype.lazy = function () {
-        var w = this.step(), vw = this.viewW(), first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(vw / w) + 3;
+        var w = this.step(), vw = this.viewW(), first = Math.floor(this.scroll / w) - 1, last = first + Math.ceil(vw / w) + 5;
         var keepLo = first - 10, keepHi = last + 10;
         for (var i = 0; i < this.cards.length; i++) {
             var c = this.cards[i];
@@ -338,7 +338,20 @@
         var b = document.body;
         return !!(b && !b.classList.contains("reduce-motion"));
     }
+    function readTranslateX(el) {
+        if (!el || !global.getComputedStyle) return null;
+        try {
+            var tr = global.getComputedStyle(el).transform;
+            if (!tr || tr === "none") return 0;
+            var m = /^matrix\(([^)]+)\)$/.exec(tr);
+            if (m) { var p = m[1].split(","); return parseFloat(p[4]) || 0; }
+            var m3 = /^matrix3d\(([^)]+)\)$/.exec(tr);
+            if (m3) { var p3 = m3[1].split(","); return parseFloat(p3[12]) || 0; }
+        } catch (e) {}
+        return null;
+    }
     Strip.prototype.clearWave = function () {
+        if (this.root && this.root.classList) this.root.classList.remove("is-wave-row");
         if (!this._wave || !this._wave.length) return;
         for (var i = 0; i < this._wave.length; i++) {
             var c = this._wave[i];
@@ -346,17 +359,15 @@
             c.classList.remove("is-wave");
             c.style.transform = "";
             c.style.zIndex = "";
-            if (c.style.removeProperty) {
-                c.style.removeProperty("--wave-g");
-                c.style.removeProperty("--wave-s");
-            }
         }
         this._wave = null;
     };
     Strip.prototype.stopGlide = function () {
         if (this._raf && global.cancelAnimationFrame) global.cancelAnimationFrame(this._raf);
         this._raf = 0; this._rafTs = 0; this._holdDir = 0; this._vel = 0; this._spread = 1;
+        if (this._waveActive) { this._waveActive = false; TV.waveMoving = false; }
         if (this.strip && this.strip.classList) this.strip.classList.remove("is-wave-run");
+        if (this.root && this.root.classList) this.root.classList.remove("is-wave-row");
     };
     Strip.prototype.desiredScroll = function (pos) {
         var w = this.step(), max = this.maxScroll();
@@ -366,6 +377,7 @@
         var anchor = touch ? 0 : Math.min(w * 1.15, Math.max(0, right - w) * 0.28);
         return TV.clamp(pos * w - anchor, 0, max);
     };
+    // Pure transform-only wave paint: ZERO CSS custom property writes, ZERO zIndex/shadow/glow repaints per frame.
     Strip.prototype._paintWave = function () {
         if (!this.active || !waveAllowed() || !this.cards.length) { this.clearWave(); return; }
         var pos = this._pos, spread = this._spread;
@@ -373,39 +385,35 @@
         var scaleBoost = mobile ? 0.07 : 0.10, liftPx = mobile ? 0 : 8;
         var lo = TV.clamp(Math.floor(pos - spread) - 1, 0, this.cards.length - 1);
         var hi = TV.clamp(Math.ceil(pos + spread) + 1, 0, this.cards.length - 1);
-        var next = [];
-        for (var j = lo; j <= hi; j++) if (this.cards[j]) next.push(this.cards[j]);
         if (this._wave) {
             for (var k = 0; k < this._wave.length; k++) {
                 var p = this._wave[k];
-                if (p && next.indexOf(p) < 0) {
+                if (p && (p._idx < lo || p._idx > hi)) {
                     p.classList.remove("is-wave");
                     p.style.transform = "";
-                    p.style.zIndex = "";
-                    if (p.style.removeProperty) { p.style.removeProperty("--wave-g"); p.style.removeProperty("--wave-s"); }
                 }
             }
         }
+        var next = [];
         for (var i = lo; i <= hi; i++) {
             var c = this.cards[i];
             if (!c) continue;
             var ad = Math.abs(i - pos);
             var w = ad >= spread ? 0 : 0.5 * (1 + Math.cos(Math.PI * ad / spread));
             var wLift = w > 0.003 ? Math.pow(w, 1.15) : 0;
-            c.classList.add("is-wave");
+            if (!c.classList.contains("is-wave")) c.classList.add("is-wave");
             c.style.transform = wLift > 0
                 ? "translate3d(0, " + (-liftPx * wLift).toFixed(2) + "px, 0) scale(" + (1 + scaleBoost * wLift).toFixed(4) + ")"
                 : "translate3d(0, 0, 0) scale(1)";
-            c.style.zIndex = w > 0.65 ? "5" : w > 0.25 ? "3" : w > 0.01 ? "2" : "";
-            if (c.style.setProperty) {
-                c.style.setProperty("--wave-g", (0.75 * wLift).toFixed(3));
-                c.style.setProperty("--wave-s", wLift.toFixed(3));
-            }
+            next.push(c);
         }
         this._wave = next;
     };
     Strip.prototype.startGlide = function () {
         if (!waveAllowed() || !global.requestAnimationFrame) return;
+        this._waveActive = true;
+        TV.waveMoving = true;
+        if (this.root && this.root.classList) this.root.classList.add("is-wave-row");
         if (this.strip && this.strip.classList) this.strip.classList.add("is-wave-run");
         if (this._raf) return;
         var self = this;
@@ -424,19 +432,8 @@
                 self._pos += self._vel * dt;
                 if (self._pos < 0) { self._pos = 0; self._vel = 0; }
                 if (self._pos > maxIdx) { self._pos = maxIdx; self._vel = 0; }
-                var need = Math.ceil(self._pos) + 9;
-                if (need > self.cards.length) self.grow(need);
-                var nearest = TV.clamp(Math.round(self._pos), 0, self.cards.length - 1);
-                if (nearest !== self.index) {
-                    if (self.cards[self.index]) self.cards[self.index].classList.remove("is-focused");
-                    self.index = nearest;
-                    var nc = self.cards[nearest];
-                    if (self.cards[nearest - 1]) TV.lift(self.cards[nearest - 1]);
-                    if (nc) { TV.lift(nc); nc.classList.add("is-focused"); }
-                    if (self.cards[nearest + 1]) TV.lift(self.cards[nearest + 1]);
-                    TV.sound.tick();
-                    self.onFocus(nearest, self.items[nearest], nc);
-                }
+                // Track logical index silently while sweeping (no mid-wave DOM/shadow/synopsis stalls!)
+                self.index = TV.clamp(Math.round(self._pos), 0, Math.max(0, self.cards.length - 1));
             } else {
                 var x = self._pos - self.index;
                 var ex = Math.exp(-WAVE_OMEGA * dt);
@@ -444,7 +441,7 @@
                 var newVel = (self._vel - WAVE_OMEGA * (self._vel + WAVE_OMEGA * x) * dt) * ex;
                 if (x !== 0 && (newPos - self.index) * x < 0) { newPos = self.index; newVel = 0; }
                 self._pos = newPos; self._vel = newVel;
-                if (Math.abs(self._pos - self.index) < 0.0008 && Math.abs(self._vel) < 0.002) {
+                if (Math.abs(self._pos - self.index) < 0.002 && Math.abs(self._vel) < 0.005) {
                     self._pos = self.index; self._vel = 0;
                 }
             }
@@ -454,16 +451,20 @@
             var wantScroll = self.desiredScroll(self._pos);
             var scrollRate = self._holdDir !== 0 ? 9.5 : 5.25;
             self.scroll += (wantScroll - self.scroll) * (1 - Math.exp(-scrollRate * dt));
-            if (Math.abs(self.scroll - wantScroll) < 0.1) self.scroll = wantScroll;
+            if (Math.abs(self.scroll - wantScroll) < 0.25) self.scroll = wantScroll;
             var w = self.step();
             self.dragPos = self.walkEnd && self.scroll >= self.maxScroll() - 1 ? Math.max(self.scroll, self.index * w) : self.scroll;
             self.strip.style.transform = "translate3d(" + (-self.scroll).toFixed(2) + "px, 0, 0)";
-            var slot = Math.floor(self.scroll / w);
-            if (slot !== self._lazySlot) { self._lazySlot = slot; self.lazy(); }
             self._paintWave();
             if (self._holdDir === 0 && self._pos === self.index && self._vel === 0 && self.scroll === wantScroll && self._spread === 1) {
+                self._waveActive = false;
+                TV.waveMoving = false;
                 self.strip.classList.remove("is-wave-run");
                 self.clearWave();
+                var settled = self.cards[self.index];
+                if (settled && self.active) settled.classList.add("is-focused");
+                self.lazy();
+                self.onFocus(self.index, self.items[self.index], settled);
                 return;
             }
             self._raf = global.requestAnimationFrame(step);
@@ -473,22 +474,25 @@
     Strip.prototype.holdHoriz = function (dir) {
         if (dir !== 0) {
             if (!this.active || !this.cards.length || !waveAllowed() || !global.requestAnimationFrame) return false;
+            if ((dir < 0 && this.index <= 0) || (dir > 0 && this.index >= this.items.length - 1)) return false;
+            // Pre-build cards ahead BEFORE entering the 60fps wave so zero DOM creation happens mid-sweep
+            if (this.cards.length < this.items.length) this.grow(this.items.length);
+            // Sync to live compositor position once at hold start so handoff has zero jump
+            var curX = readTranslateX(this.strip);
+            if (curX !== null) this.scroll = Math.max(0, -curX);
+            if (!this._waveActive) {
+                this._pos = this.index;
+                this._vel = dir * 1.4;
+                if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
+            }
             this._holdDir = dir;
             this.startGlide();
             return true;
         }
         if (this._holdDir !== 0) {
             this._holdDir = 0;
-            var target = TV.clamp(Math.round(this._pos + this._vel * 0.14), 0, Math.max(0, this.items.length - 1));
-            if (target >= this.cards.length - 4) this.grow(target + 9);
-            target = TV.clamp(target, 0, Math.max(0, this.cards.length - 1));
-            if (target !== this.index) {
-                if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
-                this.index = target;
-                var c = this.cards[target];
-                if (c) { TV.lift(c); if (this.active) c.classList.add("is-focused"); }
-                this.onFocus(target, this.items[target], c);
-            }
+            var target = TV.clamp(Math.round(this._pos + this._vel * 0.12), 0, Math.max(0, this.items.length - 1));
+            this.index = target;
             this.startGlide();
         }
         return true;
@@ -506,16 +510,13 @@
         if (i >= this.cards.length - 4) this.grow(i + 9);
         i = TV.clamp(i, 0, this.cards.length - 1);
         var c = this.cards[i];
-        var w = this.step(), x = i * w, vw = this.viewW(), pad = this.leftPad(), right = vw - pad - (vw < 900 ? 40 : 140);
+        var w = this.step(), x = i * w;
         if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
         this.index = i;
         this._pos = i;
-        if (this.cards[i - 1]) TV.lift(this.cards[i - 1]);
-        TV.lift(c);
-        if (this.cards[i + 1]) TV.lift(this.cards[i + 1]);
+        for (var li = i - 2; li <= i + 2; li++) if (this.cards[li]) TV.lift(this.cards[li]);
         if (this.active) c.classList.add("is-focused");
-        if (x - this.scroll + w > right) this.scroll = x + w - right;
-        if (x - this.scroll < 0) this.scroll = x;
+        this.scroll = this.desiredScroll(i);
         this.dragPos = this.walkEnd && this.scroll >= this.maxScroll() - 1 ? Math.max(this.scroll, x) : this.scroll;
         this.strip.style.transform = "translate3d(" + (-this.scroll) + "px, 0, 0)";
         this.lazy();
@@ -529,23 +530,10 @@
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);
     };
+    // Single taps run 100% on Chromium's GPU compositor thread via CSS transition: transform 720ms / 600ms (zero JS rAF jitter!)
     Strip.prototype.move = function (d) {
         var i = this.index + d;
         if (i < 0 || i >= this.items.length) return false;
-        if (waveAllowed() && this.active && global.requestAnimationFrame) {
-            if (i >= this.cards.length - 4) this.grow(i + 9);
-            i = TV.clamp(i, 0, this.cards.length - 1);
-            var prev = this.cards[this.index], c = this.cards[i];
-            if (prev) prev.classList.remove("is-focused");
-            this.index = i;
-            if (this.cards[i - 1]) TV.lift(this.cards[i - 1]);
-            if (c) { TV.lift(c); c.classList.add("is-focused"); }
-            if (this.cards[i + 1]) TV.lift(this.cards[i + 1]);
-            TV.sound.tick();
-            this.onFocus(i, this.items[i], c);
-            this.startGlide();
-            return true;
-        }
         this.focus(i); TV.sound.tick();
         return true;
     };

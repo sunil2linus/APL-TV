@@ -247,8 +247,8 @@
                     box._pRaf = global.requestAnimationFrame(step);
                 }, 9850);
             }
-            // Defer scrollHeight measurement out of the keydown/touch frame to avoid synchronous forced reflow
-            box._pTimer = setTimeout(function () { box._pTimer = null; cycle(); }, 150);
+            // Defer scrollHeight measurement past the 720ms carousel glide so forced reflow never stutters motion
+            box._pTimer = setTimeout(function () { box._pTimer = null; if (still()) cycle(); }, 780);
         }
         /* box: the name, year, rating, IMDb, genres, quality and plot of it (enriched from TMDB when focused) */
         function metaHtml(it, m) {
@@ -320,9 +320,13 @@
                     startPlotScroll(box, still, slot);
                 }
             }
-            box._mTimer = setTimeout(function () {
+            function runMeta() {
                 box._mTimer = null;
                 if (!still()) return;
+                if (TV.waveMoving || Date.now() - TV.keyAt < 380) {
+                    box._mTimer = setTimeout(runMeta, 220);
+                    return;
+                }
                 var tid = (it._ref && it._ref.id) || it.tmdb || 0;
                 // The provider response already used for the quality badge also carries Detail's plot.
                 probeQuality(it, tid, paintMeta, function (text) { if (!initPlot && !(lastM && lastM.overview)) setPlot(text); });
@@ -360,7 +364,8 @@
                         missingPlot();
                     }, missingPlot);
                 } else missingPlot();
-            }, cached ? 40 : 80);
+            }
+            box._mTimer = setTimeout(runMeta, cached ? 280 : 520);
         }
 
         /* ---------- the hero ---------- */
@@ -484,8 +489,10 @@
                                 nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
                                 if (nx && !(TV.meta.known && TV.meta.known(nx))) {
                                     setTimeout(function () {
-                                        if (visible && strips[zone] === s) TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
-                                    }, off * 250);
+                                        if (visible && strips[zone] === s && !TV.waveMoving && Date.now() - TV.keyAt >= 600) {
+                                            TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
+                                        }
+                                    }, 760 + off * 260);
                                 }
                             });
                         }

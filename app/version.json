@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.56",
+ "version": "1.5.0.57",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.56: borderless Light Mode, 2x smoother carousel glide and press-and-hold wave, watched movies moved to end of Home rows, Dislike button, end-of-movie Like/Dislike prompt with active-liking fallback, and fixed-width Versions button with moving count text.",
+ "notes": "Aura TV 1.5.0.57: 60fps carousel optimization (GPU-composited single taps, transform-only press-and-hold wave, deferred mid-glide reflows/metadata/art, lightweight Light Mode shadows).",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

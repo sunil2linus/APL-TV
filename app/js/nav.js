@@ -126,8 +126,14 @@
     function artRun() {
         artWait = false;
         if (!artQ.length) return;
-        var moving = TV.touchMoving || Date.now() - TV.keyAt < 220, budget = moving ? 2 : 8, t0 = Date.now(), n = 0;
-        while (artQ.length && n < budget && Date.now() - t0 < (moving ? 2 : 6)) {
+        // Never insert images or trigger GPU texture uploads during an active press-and-hold wave
+        if (TV.waveMoving) {
+            artWait = true;
+            setTimeout(function () { requestAnimationFrame(artRun); }, 80);
+            return;
+        }
+        var moving = TV.touchMoving || Date.now() - TV.keyAt < 320, budget = moving ? 1 : 8, t0 = Date.now(), n = 0;
+        while (artQ.length && n < budget && Date.now() - t0 < (moving ? 1.5 : 6)) {
             var k = -1;
             for (var i = artQ.length - 1; i >= 0; i--) {
                 if (artStale(artQ[i])) { artQ.splice(i, 1); continue; }
