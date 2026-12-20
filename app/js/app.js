@@ -45,12 +45,29 @@
         var after = base.map(function (t) { return t.id; }).indexOf("series") + 1;
         TABS = base.slice(0, after).concat(media, base.slice(after));
         var nav = TV.$("tabs");
+        var topEl = TV.$("top");
+        var center = topEl && topEl.querySelector(".top__center");
+        if (topEl && nav && !center) {
+            center = el("div", "top__center");
+            topEl.insertBefore(center, nav);
+            center.appendChild(nav);
+        }
+        var oldUpd = topEl && TV.$("topUpdate");
+        if (oldUpd && oldUpd.parentNode) oldUpd.parentNode.removeChild(oldUpd);
         nav.innerHTML = "";
         tabEls = TABS.map(function (t) {
             if (t.id === "profile") t.label = TV.profiles.active().name;
-            var cls = "tab" + (t.id === "profile" ? " tab--profile" : t.id === "update" ? " tab--update" : "");
+            if (t.id === "update") {
+                var u = el("div", "top__update", TV.icon("download", 22) + "<span>" + esc(t.label) + "</span>");
+                u.id = "topUpdate";
+                u.setAttribute("data-tab-id", "update");
+                u.setAttribute("role", "button");
+                u.setAttribute("aria-label", t.label || "Update");
+                (center || topEl || nav).appendChild(u);
+                return u;
+            }
+            var cls = "tab" + (t.id === "profile" ? " tab--profile" : "");
             var body = t.id === "profile" ? TV.profiles.avatar(null, 44)
-                     : t.id === "update" ? (TV.icon("download", 22) + "<span>" + esc(t.label) + "</span>")
                      : t.icon ? TV.icon(t.icon, 30) : esc(t.label);
             var e = el("div", cls, body);
             e.setAttribute("data-tab-id", t.id);

@@ -922,12 +922,11 @@
             return;
         }
 
-        // 3. Top bar tabs: direct tap switches tab immediately, also from a page's own overlay (See All, VOD
-        // Diagnostics: the tab closes it as it goes), never from a menu, dialog or the title page over it
-        var tab = closest(target, ".tab");
+        // 3. Top bar tabs & standalone Update pill: direct tap switches tab immediately
+        var tab = closest(target, ".tab, .top__update");
         if (tab && TV.shell && (topScreen === TV.shell.screen || pageOverlay())) {
-            var tabsEl = TV.$("tabs");
-            if (tabsEl && tabsEl.contains(tab)) {
+            var topEl = TV.$("top");
+            if (topEl && topEl.contains(tab)) {
                 var tabId = tab.getAttribute("data-tab-id");
                 if (tabId && TV.shell.go) {
                     if (TV.sound && TV.sound.select) TV.sound.select();

@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.62",
+ "version": "1.5.0.63",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Seamless synopsis crossfade and immediate metadata loading while tiles glide",
+ "notes": "Polished Update popup & standalone green Update pill, removed Light Mode white fade, and eliminated Normal Mode glow/blur micro-stutters",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

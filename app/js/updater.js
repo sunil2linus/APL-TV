@@ -321,6 +321,8 @@
         state.nav = nav;
         state.btns = btns;
         state.tiles = [btnUpdate, btnSkip];
+        btnUpdate._menuNav = nav; btnUpdate._menuIdx = 0;
+        btnSkip._menuNav = nav; btnSkip._menuIdx = 1;
         TV.pushNav(nav);
         nav.setTiles(state.tiles, 0);
     }
@@ -405,6 +407,7 @@
             modal.setProgress(0, T("Update failed: {error}. Try again later.", { error: st.error || T("no network") }), "", true);
             if (modal.tiles.length === 2 && modal.btns && modal.nav) {
                 var btnLink = el("div", "alert__btn", esc(T("Download Link")));
+                btnLink._menuNav = modal.nav; btnLink._menuIdx = 2;
                 modal.btns.appendChild(btnLink);
                 modal.tiles.push(btnLink);
                 modal.nav.setTiles(modal.tiles, 0);
