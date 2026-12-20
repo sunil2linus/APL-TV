@@ -7,6 +7,11 @@
 window.TV_LANG_ES = {
     "Like": "Me gusta",
     "Liked": "Me gusta",
+    "Dislike": "No me gusta",
+    "Disliked": "No me gusta",
+    "Dislike removed": "Se quitó No me gusta",
+    "Finished watching": "Reproducción finalizada",
+    "Did you enjoy this movie?": "¿Te gustó esta película?",
     "Couldn’t save your preference": "No se pudo guardar tu preferencia",
     "Liked \u00b7 More like this on Home": "Me gusta · Más títulos similares en Inicio",
     "Like removed": "Se quitó Me gusta",

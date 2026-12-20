@@ -12,7 +12,7 @@ const TV={data:D,debounce:f=>f,lang:'en',locale:'en-US',t:x=>x,log:console.log,p
 const box=vm.createContext({window:{TV,TV_KEYS:{tmdb:'sample'},localStorage:{
     getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)}},document:{hidden:false},console,setInterval(){},setTimeout,clearTimeout});
 vm.runInContext(read('taste'),box);
-vm.runInContext(read('homevod').replace('    /* ---------- New Episodes', '    TV.qa={rankRecommendations,loadRec,getCfg,recItems,resetTaste,lists};\n    /* ---------- New Episodes'),box);
+vm.runInContext(read('homevod').replace('    /* ---------- New Episodes', '    TV.qa={rankRecommendations,loadRec,getCfg,recItems,resetTaste,lists,rowItems,watchedMoviesLast};\n    /* ---------- New Episodes'),box);
 const T=TV.taste, qa=TV.qa, current=new Date().getFullYear();
 const item=(i,l='en',g=28)=>({id:'test|mt'+i,tmdb:i,title:'Movie '+i,kind:'movie',year:current,
     backdrop:'w1280',_ref:{id:i,g:[g],l,v:8,n:500,pop:60}});
@@ -82,5 +82,44 @@ const flush=()=>new Promise(ok=>setImmediate(ok));
     qa.lists.recm=full.slice(40);
     const local=await qa.recItems(false);
     assert.equal(local.length,40);assert.equal(probes,0);
-    console.log('Likes, undo, late metadata, progress, seeds, hero mix, stability, ranking, profile races, cache and zero-probe backfill passed.');
+    // Dislike: mutually exclusive with Like, blocks Hero & Recommendations, lowers affinity
+    profile='three';
+    const hate=item(501,'en',27), love=item(502,'en',35);
+    assert.ok(T.toggle(hate,null,hate._ref));
+    assert.ok(T.liked(hate));
+    assert.ok(T.toggleDislike(hate,null,hate._ref));
+    assert.ok(T.disliked(hate) && !T.liked(hate));
+    assert.ok(T.toggle(love,null,love._ref));
+    const m3=model();
+    assert.ok(m3.affinity({g:[27],l:'en',series:false,p:[]}) < m3.affinity({g:[35],l:'en',series:false,p:[]}));
+    const recWithHate=qa.rankRecommendations([{kind:'movie',id:31,weight:1,list:[result(501),result(503)]}],cfg,m3);
+    assert.ok(recWithHate.every(x=>x.id!==501),'Disliked movie excluded from recommendations');
+    const heroRows=[{hero:1,items:[hate,...Array.from({length:10},(_,j)=>item(600+j,'en',35))]}];
+    assert.ok(T.hero(heroRows,m3,x=>x._ref,[]).every(x=>x.tmdb!==501),'Disliked movie excluded from Hero');
+    // Like frequency & recency gate: stale likes (>21 days) or stopped liking (>=4 watches since) fall back
+    profile='four';
+    const now=Date.now(), DAY=86400000;
+    const oldLiked=item(701,'ko',18);
+    T.toggle(oldLiked,null,oldLiked._ref);
+    const storedLikes=TV.load('auraLikes',[]);
+    storedLikes[0].at=now-35*DAY; TV.save('auraLikes',storedLikes);
+    const recentW=[item(702),item(703)];
+    recentW.forEach((x,i)=>{progress[x.id]={done:true,at:now-(i+1)*DAY};});
+    const staleM=T.model(recentW,[],x=>x._ref,now);
+    assert.equal(staleM.likesActive,false,'Likes older than 21 days fall back to watch history');
+    assert.ok(staleM.seeds.every(s=>s.f.id!==701));
+    // Liked 2 days ago, then watched 4 movies since without liking -> falls back
+    storedLikes[0].at=now-2*DAY; TV.save('auraLikes',storedLikes);
+    const fourSince=[item(704),item(705),item(706),item(707)];
+    fourSince.forEach((x,i)=>{progress[x.id]={done:true,at:now-(i+1)*3600000};});
+    assert.equal(T.model(fourSince,[],x=>x._ref,now).likesActive,false,'4+ watches after last like falls back');
+    // Active liker (2 recent likes across 4 recent watches, recent like newer than last watch) -> active
+    T.toggle(item(708,'en',28),null,item(708,'en',28)._ref);
+    assert.equal(T.model(fourSince,[],x=>x._ref,now).likesActive,true,'Frequent recent liker stays active');
+    // Watched movies move to the end of Home rows immediately
+    const mA=item(801), mB=item(802), mC=item(803);
+    TV.save('resume',{[mA.id]:{done:true,at:now}});
+    const ordered=qa.watchedMoviesLast([mA,mB,mC]);
+    assert.deepEqual(Array.from(ordered,x=>x.tmdb),[802,803,801],'Watched movie moved to end of row');
+    console.log('Likes, Dislikes, frequency fallback, watched-last ordering, undo, late metadata, progress, seeds, hero mix, stability, ranking, profile races, cache and zero-probe backfill passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

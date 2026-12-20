@@ -29,8 +29,28 @@
 
     /* ---------- one press = one action ---------- */
     var ARROW_HOLD_MS = 450, ARROW_EVERY_MS = 95, REPRESS_GAP_MS = 20, HOLD_MIN_MS = 250;
+    var HORIZ_WAVE_MS = 210;
     var lastKey = 0, pressedAt = 0, actedAt = 0, releasedAt = 0;
     var downAt = 0, keyDown = false, upAt = 0;          // wall clock (Date.now) for "is the key held"
+    var horizDir = 0, horizActive = false, horizTimer = null, horizScr = null;
+    function stopHorizHold() {
+        if (horizTimer) { clearTimeout(horizTimer); horizTimer = null; }
+        var was = horizActive, scr = horizScr;
+        horizDir = 0; horizActive = false; horizScr = null;
+        if (was && scr && scr.holdHoriz) { try { scr.holdHoriz(0); } catch (e) {} }
+    }
+    function startHorizWatch(dir, scr) {
+        stopHorizHold();
+        if (!scr || !scr.holdHoriz) return;
+        horizDir = dir;
+        horizScr = scr;
+        horizTimer = setTimeout(function () {
+            horizTimer = null;
+            if (!keyDown || horizDir !== dir || top() !== scr) { horizDir = 0; horizScr = null; return; }
+            if (scr.holdHoriz(dir)) horizActive = true;
+            else { horizDir = 0; horizScr = null; }
+        }, HORIZ_WAVE_MS);
+    }
     function isArrow(c) { return c >= KEY.LEFT && c <= KEY.DOWN; }
     function counts(e) {
         var code = e.keyCode, now = e.timeStamp || Date.now();
@@ -38,6 +58,7 @@
         if (repeat && !e.repeat && now - pressedAt < HOLD_MIN_MS) repeat = false;
         keyDown = true;
         if (!repeat) { lastKey = code; pressedAt = actedAt = now; downAt = Date.now(); return true; }
+        if (horizActive && (code === KEY.LEFT || code === KEY.RIGHT)) return false;
         if (!isArrow(code) || now - pressedAt < ARROW_HOLD_MS || now - actedAt < ARROW_EVERY_MS) return false;
         actedAt = now;
         return true;
@@ -210,8 +231,8 @@
     /* ---------- screen stack ---------- */
     var stack = [], hotkeys = [];
     function top() { return stack[stack.length - 1] || null; }
-    TV.pushNav = function (s) { var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); stack.push(s); };
-    TV.popNav = function (s) { var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); };
+    TV.pushNav = function (s) { stopHorizHold(); var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); stack.push(s); };
+    TV.popNav = function (s) { stopHorizHold(); var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); };
     TV.topNav = top;
     TV.addHotkey = function (fn) { hotkeys.push(fn); };
     TV.onAnyKey = null;
@@ -239,6 +260,12 @@
         if (TV.isBack(code)) TV.sound.back();
         var t0 = TV.DEV ? Date.now() : 0;
         if (TV.mark) TV.mark("key");
+        if (code === KEY.LEFT || code === KEY.RIGHT) {
+            var hDir = code === KEY.LEFT ? -1 : 1;
+            if (!e.repeat && horizDir !== hDir) startHorizWatch(hDir, s);
+        } else {
+            stopHorizHold();
+        }
         if (s.key) s.key(code, e);
         // Development builds: how long a press takes to show on screen (two frames later = painted)
         if (TV.DEV && TV.perf) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.perf.key(Date.now() - t0); }); });
@@ -246,6 +273,7 @@
 
     global.addEventListener("keyup", function (e) {
         if (e.keyCode === lastKey) { releasedAt = e.timeStamp || Date.now(); keyDown = false; upAt = Date.now(); }
+        if ((e.keyCode === KEY.LEFT && horizDir === -1) || (e.keyCode === KEY.RIGHT && horizDir === 1)) stopHorizHold();
         if (e.keyCode !== KEY.ENTER) return;
         seenKeyUp = true;
         if (swallowEnter && Date.now() - swallowEnter < 450) { swallowEnter = Date.now(); return; }
@@ -256,6 +284,7 @@
             h.release = setTimeout(function () { if (hold === h) holdEnd(); }, GAP_MS);
         }
     }, false);
+    global.addEventListener("blur", stopHorizHold, false);
 
     /* ---------- geometric focus (small sets) ---------- */
     function Nav(opts) {
@@ -345,4 +374,5 @@
             if (i !== -1) { s.focus(i); s.ok(); return; }
         }
     }, false);
+    global.addEventListener("blur", stopHorizHold, false);
 })(window);

@@ -374,7 +374,7 @@
                 add("play", "btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
                 // fork: show a visible Versions button on Series detail pages (same as Movies) for the current/next episode
                 var epSUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(first) : "";
-                if (epSUrl) add("versions", "", TV.icon("quality", 28) + esc(T("Versions")), function () {
+                if (epSUrl) add("versions", "btn--versions", TV.icon("quality", 28) + "<span class='btn__vwin'><span class='btn__vtxt'>" + esc(T("Versions")) + "</span></span>", function () {
                     TV.toast(T("Loading…"));
                     TV.stremio.versions(epSUrl).then(function (r) { epVersions(first, epSUrl, r.playable, r.others || []); }, function (e) { TV.toast(e.message); });
                 });
@@ -383,12 +383,43 @@
         var plVers = playlistVersions(it), stVers = it.kind === "movie" ? it._streams || [] : [], stOthers = it.kind === "movie" ? it._others || [] : [];
         // fork: a Stremio movie always shows Versions (while its addons answer, and with a single stream), so a stream can be chosen
         var stWait = it.kind === "movie" && !!it._sUrl && !it._streams;
+        var stUpdating = it.kind === "movie" && !!it._sUrl && (stWait || !!it._sPending);
         if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl)) {
-            add("versions", "", TV.icon("quality", 28) + esc(stWait ? T("Versions") : T("Versions ({n})", { n: plVers.length + stVers.length + stOthers.length })), function () {
-                if (stWait) { TV.toast(T("Loading…")); return; }
-                if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
-                versionsMenu(it, plVers, stVers, stOthers);
-            });
+            var vCount = plVers.length + stVers.length + stOthers.length;
+            var vLabel = stWait ? T("Versions") : T("Versions ({n})", { n: vCount });
+            var vCls = "btn--versions" + (stUpdating ? " is-updating" : "");
+            var existingV = pg.btnEls.versions;
+            if (existingV && existingV.querySelector && existingV.querySelector(".btn__vtxt")) {
+                var fullCls = "btn " + vCls + (existingV.classList.contains("is-focused") ? " is-focused" : "");
+                if (existingV._cls !== "btn " + vCls) { existingV._cls = "btn " + vCls; existingV.className = fullCls; }
+                var vtxt = existingV.querySelector(".btn__vtxt");
+                if (existingV._vLabel !== vLabel) {
+                    var changedCount = existingV._vLabel !== undefined && existingV._vItem === it.id;
+                    existingV._vLabel = vLabel;
+                    existingV._vItem = it.id;
+                    vtxt.textContent = vLabel;
+                    if (changedCount) {
+                        vtxt.classList.remove("is-tick");
+                        void vtxt.offsetWidth;
+                        vtxt.classList.add("is-tick");
+                    }
+                }
+                pg.acts.versions = function () {
+                    if (stWait) { TV.toast(T("Loading…")); return; }
+                    if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
+                    versionsMenu(it, plVers, stVers, stOthers);
+                };
+                seenBtn.versions = 1;
+                btns.push(existingV); ids.push("versions");
+            } else {
+                add("versions", vCls, TV.icon("quality", 28) + "<span class='btn__vwin'><span class='btn__vtxt'>" + esc(vLabel) + "</span></span>", function () {
+                    if (stWait) { TV.toast(T("Loading…")); return; }
+                    if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
+                    versionsMenu(it, plVers, stVers, stOthers);
+                });
+                pg.btnEls.versions._vLabel = vLabel;
+                pg.btnEls.versions._vItem = it.id;
+            }
         }
         // its trailer, from TMDB, played inside the app (#39)
         if (m.trailer && TV.video) add("trailer", "", TV.icon("film", 28) + esc(T("Trailer")), function () {
@@ -412,6 +443,17 @@
         pg.btnEls.like.setAttribute("role", "button");
         pg.btnEls.like.setAttribute("aria-label", T("Like"));
         pg.btnEls.like.setAttribute("aria-pressed", liked ? "true" : "false");
+        var disliked = TV.taste.disliked && TV.taste.disliked(it, m);
+        add("dislike", "btn--dislike", TV.icon("thumbDown", 27) + esc(disliked ? T("Disliked") : T("Dislike")), function () {
+            var on = TV.taste.toggleDislike && TV.taste.toggleDislike(it, meta, TV.homeRef && TV.homeRef(it, meta));
+            if (on === null) { TV.toast(T("Couldn’t save your preference")); return; }
+            if (TV.homeTasteChanged) TV.homeTasteChanged();
+            TV.toast(on ? T("Disliked") : T("Dislike removed"));
+            draw();
+        });
+        pg.btnEls.dislike.setAttribute("role", "button");
+        pg.btnEls.dislike.setAttribute("aria-label", T("Dislike"));
+        pg.btnEls.dislike.setAttribute("aria-pressed", disliked ? "true" : "false");
         Object.keys(pg.btnEls).forEach(function (id) { if (!seenBtn[id]) { delete pg.btnEls[id]; delete pg.acts[id]; } });
         order(pg.btns, btns);
         var people = [];
@@ -1044,8 +1086,8 @@
         key: function (code) {
             var K = TV.KEY, zi = zones.indexOf(zone);
             if (TV.isBack(code)) { if (zone !== "btns") { zone = "btns"; paint(); return; } close(); return; }
-            if (code === K.DOWN) { if (zi < zones.length - 1) { zone = zones[zi + 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
-            if (code === K.UP) { if (zi > 0) { zone = zones[zi - 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
+            if (code === K.DOWN) { var sd = stripOf(zone); if (sd && sd.holdHoriz) sd.holdHoriz(0); if (zi < zones.length - 1) { zone = zones[zi + 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
+            if (code === K.UP) { var su = stripOf(zone); if (su && su.holdHoriz) su.holdHoriz(0); if (zi > 0) { zone = zones[zi - 1]; TV.sound.tick(); paint(); } else TV.sound.edge(); return; }
             if (zone === "btns") { btnMoved = true; btnNav.key(code); return; }
             if (zone === "seasons") {
                 if (code === K.LEFT || code === K.RIGHT) {
@@ -1071,6 +1113,7 @@
             if (t) open(t, { push: true });
         },
         canHold: function () { return zone === "btns" || zone === "eps" || !!extraOf(zone); },
+        holdHoriz: function (dir) { var s = stripOf(zone); return !!(s && s.holdHoriz && s.holdHoriz(dir)); },
         longOk: function () {
             if (zone === "eps") { epMenu(epStrip && epStrip.current()); return; }
             var x = extraOf(zone);

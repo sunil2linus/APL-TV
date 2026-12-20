@@ -1105,10 +1105,37 @@
         }
         return out;
     }
+    function watchedMovieSet() {
+        var done = Object.create(null), res = TV.load("resume", {}) || {};
+        Object.keys(res).forEach(function (id) {
+            var r = res[id];
+            if (!r || !r.done || r.series || r.ep) return;
+            done["@" + id] = 1;
+            if (r.taste && r.taste.id) done["m" + r.taste.id] = 1;
+            var m = /\|mt(\d+)$/.exec(id);
+            if (m) done["m" + m[1]] = 1;
+        });
+        return done;
+    }
+    function watchedMoviesLast(items) {
+        if (!items || items.length < 2) return items || [];
+        var done = watchedMovieSet(), fresh = [], seen = [];
+        for (var i = 0; i < items.length; i++) {
+            var x = items[i];
+            var isWatched = false;
+            if (x && x.kind === "movie") {
+                var tid = (x._ref && x._ref.id) || x.tmdb;
+                isWatched = !!(D.watched && D.watched(x)) || !!done["@" + x.id] || !!(tid && done["m" + tid]);
+            }
+            if (isWatched) seen.push(x); else fresh.push(x);
+        }
+        return seen.length ? fresh.concat(seen) : items;
+    }
     function rowItems(def, by) {
         var items = blend(def.feeds.map(function (k) { return by[k] || []; }), 2000);
         if (def.byDate) items = byDateDesc(items);
         if (def.iptv) items = mergeLatest(iptvRow("movies", def.lang), items, 2000);
+        if (def.kind !== "series") items = watchedMoviesLast(items);
         return items;
     }
 
@@ -1220,6 +1247,7 @@
     function rankRecommendations(all, cfg, model) {
         var used = {}, candidates = {}, T = TV.taste, today = T.day();
         model.liked.forEach(function (f) { used[f.k] = true; });
+        (model.disliked || []).forEach(function (f) { used[f.k] = true; });
         all.forEach(function (a) { if (a.id) used[(a.kind === "tv" ? "s" : "m") + a.id] = true; });
         all.forEach(function (a) {
             a.list.forEach(function (r, i) {
@@ -1263,9 +1291,9 @@
         var cfg = getCfg();
         if (!cfg.showRecommended) return;
         var model = preferences(), seeds = model.seeds, c = readRec();
-        var sig = JSON.stringify([2, TV.locale, kidsOn(), cfg.categories, seeds.map(function (s) {
+        var sig = JSON.stringify([3, TV.locale, kidsOn(), cfg.categories, !!model.likesActive, seeds.map(function (s) {
             return [s.f.k, Math.round(s.weight * 100)];
-        }), model.liked.map(function (s) { return s.k; })]);
+        }), model.liked.map(function (s) { return s.k; }), (model.disliked || []).map(function (s) { return s.k; })]);
         function show(list) {
             activeRec = list;
             lists.recm = list.filter(function (r) { return r.k === "m"; });
@@ -1376,7 +1404,7 @@
         D.itemsIn("movies", "mylist").concat(D.itemsIn("series", "mylist")).forEach(function (x) {
             if (x && x.id) byId[x.id] = x;
         });
-        return ids.map(function (id) { return byId[id]; }).filter(Boolean);
+        return watchedMoviesLast(ids.map(function (id) { return byId[id]; }).filter(Boolean));
     }
 
     /* ---------- Unified Home View (TV.views.home) ---------- */

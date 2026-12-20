@@ -17,8 +17,8 @@ async function run(dev) {
     await page.waitForTimeout(400);
     const sel='.detail__btns .btn--like';
     const count=await page.locator('.detail__btns .btn').count();
-    assert.ok(count>=5,'stress fixture buttons '+count);
-    if(dev==='tv') await L.key(page,'RIGHT',count-1,105);
+    assert.ok(count>=6,'stress fixture buttons '+count);
+    if(dev==='tv') await L.key(page,'RIGHT',count-2,105);
     const press=async()=>{
         if (dev==='tv') await L.key(page,'ENTER',1,300);
         else { await page.locator(sel).tap(); await page.waitForTimeout(350); }

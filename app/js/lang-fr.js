@@ -6,6 +6,11 @@
 window.TV_LANG_FR = {
     "Like": "J’aime",
     "Liked": "J’aime",
+    "Dislike": "Je n’aime pas",
+    "Disliked": "Pas aimé",
+    "Dislike removed": "Avis retiré",
+    "Finished watching": "Visionnage terminé",
+    "Did you enjoy this movie?": "Avez-vous aimé ce film ?",
     "Couldn’t save your preference": "Impossible d’enregistrer votre préférence",
     "Liked \u00b7 More like this on Home": "J’aime · Plus de titres similaires sur l’accueil",
     "Like removed": "Mention retirée",

@@ -18,16 +18,17 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, K = TV.KEY;
-    var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, errBox, subsBox, popEl, nextEl;
+    var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, errBox, subsBox, popEl, nextEl, rateEl;
     var stepDownAction = null, bufTimer = null, lastSeekAt = 0;
     var mode = null, open = false, hideTimer = null, clockTimer = null;
     var ch = null, ctx = [], prevCh = null, onClose = null, onZap = null, vlist = null, zapTimer = null;
     var vod = null;            // { item, ep, prev, next, title, sub, resumeKey, art }
     var scrub = null, seekTimer = null, saveTimer = null, subTimer = null, tracksDone = false, holdFrom = 0;
-    var zone = "track";        // track | icons | tabs | next   (live: live | icons)
+    var zone = "track";        // track | icons | tabs | next | rate   (live: live | icons)
     var iconIndex = 0, tabIndex = 0, pop = null, subsOn = false;
     var ext = null, extTimer = null, delayMs = 0, os = { state: "idle", list: [] };
     var seen = { ms: 0, at: 0 }, nextShown = false, nextTimer = null, nextLeft = 0;
+    var rateOpen = false, rateIndex = 0, rateTimer = null, rateDoneTimer = null;
     var streamQ = null, qFor = null, qAsked = false;   // the stream's own qualities (Quality button), read once it plays
     var tsh = null, tsTarget = null, tsJumpTimer = null, tsPoll = 0;   // timeshift (below)
 
@@ -50,7 +51,8 @@
         errBox = el("div", "osd__err glass");
         popEl = el("div", "osd__pop");
         nextEl = el("div", "osd__nextcard");
-        [shade, subsBox, bar, list, clock, numBox, stateBox, bufPill, errBox, popEl, nextEl].forEach(function (n) { root.appendChild(n); });
+        rateEl = el("div", "osd__rate");
+        [shade, subsBox, bar, list, clock, numBox, stateBox, bufPill, errBox, popEl, nextEl, rateEl].forEach(function (n) { root.appendChild(n); });
         list.appendChild(el("div", "osd__listhead"));
         listClip = el("div", "osd__listclip");
         list.appendChild(listClip);
@@ -108,6 +110,8 @@
         errBox.classList.remove("is-on");
         subsBox.innerHTML = "";
         nextEl.classList.remove("is-on");
+        if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
+        rateOpen = false; rateIndex = 0; clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
         tickClock(); clearInterval(clockTimer);
         var ticks = 0;
         clockTimer = setInterval(function () {
@@ -125,7 +129,9 @@
     function closeOsd() {
         open = false;
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
-        stopExt(); clearInterval(nextTimer);
+        stopExt(); clearInterval(nextTimer); clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
+        rateOpen = false;
+        if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
         scrub = null; closePop(true);
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
@@ -1229,6 +1235,7 @@
         if (pop) { closePop(); return true; }
         if (root.classList.contains("has-list")) { closeList(); return true; }
         if (zone === "icons" || zone === "tabs") { zone = mode === "live" ? "live" : "track"; drawBar(); show(); return true; }
+        if (rateOpen) return true;
         return zone === "next";
     }
     function refreshPop() {
@@ -1759,7 +1766,19 @@
                 }
             },
             onSubtitle: function (s) { if (s && s.text && !ext && ownLines.length < 200 && ownLines[ownLines.length - 1] !== s.text) ownLines.push(s.text); if (subsOn && !ext) showSub(s); },
-            onEnded: function () { o.ended = true; save(true); if (o.next && o.onEpisode && TV.pref("autoNext")) { var n = o.next.ep, cb = o.onEpisode; finish(true); cb(n); } else finish(); },
+            onEnded: function () {
+                o.ended = true;
+                save(true);
+                if (o.next && o.onEpisode && TV.pref("autoNext")) {
+                    var n = o.next.ep, cb = o.onEpisode;
+                    finish(true);
+                    cb(n);
+                } else if (!o.ep && o.item && !o.noResume && TV.taste) {
+                    openRatePrompt(o);
+                } else {
+                    finish();
+                }
+            },
             onError: function (e) {
                 stateBox.classList.remove("is-on"); clearBufPill();
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
@@ -2063,6 +2082,77 @@
     }
     function dismissNext() { clearInterval(nextTimer); nextEl.classList.remove("is-on"); if (zone === "next") zone = "track"; drawVod(); show(); }
 
+    /* ---------- End-of-movie front-and-center Like / Dislike prompt ---------- */
+    function drawRatePrompt() {
+        if (!rateOpen || !rateEl) return;
+        var btns = rateEl.querySelectorAll(".osd__ratebtn");
+        for (var i = 0; i < btns.length; i++) btns[i].classList.toggle("is-focused", i === rateIndex);
+    }
+    function actRate(idx) {
+        if (!rateOpen || !vod || !vod.item) { finish(true); return; }
+        clearTimeout(rateTimer);
+        var it = vod.item, m = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
+        var ref = TV.homeRef ? TV.homeRef(it, m) : null;
+        if (idx === 0) {
+            var alreadyLiked = TV.taste.liked(it, m);
+            var on = alreadyLiked ? true : TV.taste.toggle(it, m, ref);
+            if (on === null) { TV.toast(T("Couldn’t save your preference")); finish(true); return; }
+            if (TV.homeTasteChanged) TV.homeTasteChanged();
+            TV.toast(T("Liked"));
+            var b0 = rateEl.querySelector(".osd__ratebtn--like");
+            if (b0) b0.setAttribute("aria-pressed", "true");
+            rateDoneTimer = setTimeout(function () { if (open) finish(true); }, 360);
+            return;
+        }
+        if (idx === 1) {
+            var alreadyDis = TV.taste.disliked && TV.taste.disliked(it, m);
+            var off = alreadyDis ? true : (TV.taste.toggleDislike && TV.taste.toggleDislike(it, m, ref));
+            if (off === null) { TV.toast(T("Couldn’t save your preference")); finish(true); return; }
+            if (TV.homeTasteChanged) TV.homeTasteChanged();
+            TV.toast(T("Disliked"));
+            var b1 = rateEl.querySelector(".osd__ratebtn--dislike");
+            if (b1) b1.setAttribute("aria-pressed", "true");
+            rateDoneTimer = setTimeout(function () { if (open) finish(true); }, 360);
+            return;
+        }
+        finish(true);
+    }
+    function openRatePrompt(o) {
+        if (!rateEl) { finish(); return; }
+        tell("stop");
+        TV.player.stop();
+        D.resumeChanged();
+        clearInterval(saveTimer); clearInterval(nextTimer);
+        hideBar(); closePop(true); nextEl.classList.remove("is-on");
+        stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
+        var m = TV.meta && TV.meta.known ? TV.meta.known(o.item) : null;
+        var liked = TV.taste.liked(o.item, m), disliked = TV.taste.disliked && TV.taste.disliked(o.item, m);
+        rateOpen = true;
+        rateIndex = disliked ? 1 : 0;
+        zone = "rate";
+        rateEl.innerHTML = "<div class='osd__ratebox'>" +
+            (o.art ? "<div class='osd__rateart' style=\"background-image:url('" + o.art.replace(/'/g, "%27") + "')\"></div>" : "") +
+            "<div class='osd__ratebody'>" +
+            "<div class='osd__ratekicker'>" + esc(T("Finished watching")) + "</div>" +
+            "<div class='osd__ratetitle'>" + esc(o.title || "") + "</div>" +
+            "<div class='osd__ratesub'>" + esc(T("Did you enjoy this movie?")) + "</div>" +
+            "<div class='osd__ratebtns'>" +
+            "<div class='btn osd__ratebtn osd__ratebtn--like' role='button' aria-pressed='" + (liked ? "true" : "false") + "'>" + TV.icon("heart", 28) + "<span>" + esc(liked ? T("Liked") : T("Like")) + "</span></div>" +
+            "<div class='btn osd__ratebtn osd__ratebtn--dislike' role='button' aria-pressed='" + (disliked ? "true" : "false") + "'>" + TV.icon("thumbDown", 28) + "<span>" + esc(disliked ? T("Disliked") : T("Dislike")) + "</span></div>" +
+            "<div class='btn osd__ratebtn osd__ratebtn--skip' role='button'><span>" + esc(T("Skip")) + "</span></div>" +
+            "</div></div></div>";
+        var btns = rateEl.querySelectorAll(".osd__ratebtn");
+        for (var i = 0; i < btns.length; i++) {
+            (function (idx, btn) {
+                btn.addEventListener("click", function (ev) { ev.stopPropagation(); rateIndex = idx; drawRatePrompt(); actRate(idx); });
+            })(i, btns[i]);
+        }
+        rateEl.classList.add("is-on");
+        drawRatePrompt();
+        clearTimeout(rateTimer);
+        rateTimer = setTimeout(function () { if (rateOpen && open) finish(true); }, 25000);
+    }
+
     function vodMenu() {
         var items = [{ label: T("Start Over"), icon: "restart", run: function () { scrub = null; TV.player.seekTo(0); show(); } },
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
@@ -2174,6 +2264,12 @@
         }
     }
     function vodKey(code) {
+        if (rateOpen) {
+            if (code === K.LEFT) { if (rateIndex > 0) { rateIndex--; TV.sound.tick(); drawRatePrompt(); } else TV.sound.edge(); return; }
+            if (code === K.RIGHT) { if (rateIndex < 2) { rateIndex++; TV.sound.tick(); drawRatePrompt(); } else TV.sound.edge(); return; }
+            if (TV.isBack(code) || code === K.STOP) { finish(true); return; }
+            return;
+        }
         var d = TV.digit(code), shown = root.classList.contains("is-shown");
         if (zone === "next") {
             if (code === K.UP || code === K.LEFT || code === K.RIGHT) { /* the card keeps the focus */ return; }
@@ -2250,6 +2346,7 @@
                 openList();
                 return;
             }
+            if (rateOpen) { actRate(rateIndex); return; }
             if (mode === "vod" && stepDownAction && bufPill && bufPill.classList.contains("is-on")) { stepDownAction(); return; }
             if (zone === "next") { goEpisode(vod.next); return; }
             if (zone === "icons") { openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }

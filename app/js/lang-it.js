@@ -4,6 +4,15 @@
    {name} placeholders stay as they are.
    ============================================================ */
 window.TV_LANG_IT = {
+    "Like": "Mi piace",
+    "Liked": "Piaciuto",
+    "Dislike": "Non mi piace",
+    "Disliked": "Non piaciuto",
+    "Dislike removed": "Valutazione rimossa",
+    "Finished watching": "Visione completata",
+    "Did you enjoy this movie?": "Ti è piaciuto questo film?",
+    "Couldn’t save your preference": "Impossibile salvare la preferenza",
+    "Like removed": "Mi piace rimosso",
     "Press OK for the sound": "Premi OK per l'audio",
     "Paused · OK to play": "In pausa · OK per riprodurre",
     "OK pause · ◀ ▶ 10 s · Back to the match": "OK pausa · ◀ ▶ 10 s · Indietro alla partita",

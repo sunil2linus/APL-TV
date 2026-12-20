@@ -34,7 +34,7 @@ const L=require('./lib'),assert=require('node:assert/strict');
     assert.equal(await page.evaluate(()=>qa.recCalls),0);
     await page.evaluate(()=>TV.detail.open(homeSeed)); await page.waitForTimeout(400);
     const n=await page.locator('.detail__btns .btn').count();
-    await L.key(page,'RIGHT',n-1);await L.key(page,'ENTER');await L.key(page,'BACKSPACE',1,500);
+    await L.key(page,'RIGHT',n-2);await L.key(page,'ENTER');await L.key(page,'BACKSPACE',1,500);
     await page.waitForFunction(()=>document.querySelector('#v-home').textContent.includes('Recommended for You'),null,{timeout:6000});
     assert.equal(await page.evaluate(()=>qa.recCalls),1);
     assert.deepEqual(await page.evaluate(()=>qa.errors),[]);

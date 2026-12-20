@@ -1549,7 +1549,11 @@
                 paint(true);
             },
             enter: function () { paint(true); },
-            blur: function () { if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; heroOnDots = false; } paint(false); if (dirty && visible) settle(); },
+            blur: function () { if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0); if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; heroOnDots = false; } paint(false); if (dirty && visible) settle(); },
+            holdHoriz: function (dir) {
+                if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) return strips[zone].holdHoriz(dir);
+                return false;
+            },
             key: function (code) {
                 var K = TV.KEY;
                 lastKey = Date.now();
@@ -1560,6 +1564,7 @@
                     return false;
                 }
                 if (code === K.UP) {
+                    if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);
                     if (zone === -1) {
                         if (heroOnDots) { heroOnDots = false; TV.sound.tick(); paint(true); return true; }
                         return false;
@@ -1572,6 +1577,7 @@
                     return true;
                 }
                 if (code === K.DOWN) {
+                    if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);
                     if (zone === -1 && !heroOnDots && featured.length > 1) {
                         heroOnDots = true;
                         TV.sound.tick();

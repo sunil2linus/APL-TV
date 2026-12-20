@@ -178,10 +178,25 @@
 .detail__desc { -webkit-line-clamp: 4; margin-bottom: 28px; }
 .detail__progress { margin: -10px 0 24px; }
 .detail__btns { margin-bottom: 24px; flex-wrap: nowrap; max-width: 100%; }
-.detail__btns .btn--like { min-width: 6.1em; box-sizing: border-box; }
+.detail__btns .btn--like { min-width: 5.8em; box-sizing: border-box; }
 .detail__btns .btn--like[aria-pressed="true"] svg { fill: currentColor; }
 .detail__btns .btn--like[aria-pressed="true"]:not(.is-focused) svg { color: #ff8099; }
-.detail__btns .btn:first-child:nth-last-child(n+6), .detail__btns .btn:first-child:nth-last-child(n+6) ~ .btn { padding-left: 24px; padding-right: 24px; }
+.detail__btns .btn--dislike { min-width: 6.4em; box-sizing: border-box; }
+.detail__btns .btn--dislike[aria-pressed="true"] svg { fill: currentColor; }
+.detail__btns .btn--dislike[aria-pressed="true"]:not(.is-focused) svg { color: #ff9f0a; }
+/* Fixed-width Versions button: never expands or shifts sibling buttons while link counts stream in */
+.detail__btns .btn--versions { width: 274px; min-width: 274px; max-width: 274px; flex: none; padding-left: 22px; padding-right: 22px; overflow: hidden; box-sizing: border-box; }
+.detail__btns .btn--versions svg { flex: none; }
+.btn__vwin { position: relative; flex: 1 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; height: 1.4em; }
+.btn__vtxt { display: inline-block; white-space: nowrap; will-change: transform; }
+.btn--versions.is-updating .btn__vtxt { animation: verGlide 2.2s ease-in-out infinite; }
+.btn__vtxt.is-tick { animation: verTick 320ms cubic-bezier(0.16, 1, 0.3, 1); }
+@keyframes verGlide { 0% { transform: translateX(0); } 25% { transform: translateX(-14px); } 50% { transform: translateX(0); } 75% { transform: translateX(14px); } 100% { transform: translateX(0); } }
+@keyframes verTick { 0% { transform: translateY(85%); opacity: 0.25; } 100% { transform: translateY(0); opacity: 1; } }
+.reduce-motion .btn--versions.is-updating .btn__vtxt, .reduce-motion .btn__vtxt.is-tick { animation: none !important; }
+.detail__btns .btn:first-child:nth-last-child(n+6), .detail__btns .btn:first-child:nth-last-child(n+6) ~ .btn { padding-left: 20px; padding-right: 20px; }
+.detail__btns .btn:first-child:nth-last-child(n+7), .detail__btns .btn:first-child:nth-last-child(n+7) ~ .btn { padding-left: 16px; padding-right: 16px; font-size: 25px; }
+body.is-mobile .detail__btns .btn--versions { width: 244px; min-width: 244px; max-width: 244px; }
 .detail__people { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 1400px; width: auto; }
 .detail__section { margin-top: 0; padding: 10px 96px 380px; }
 .detail__seasons { margin-bottom: 18px; }
@@ -331,6 +346,30 @@
 .osd__nexttxt b { display: block; font-size: 27px; margin: 4px 0 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .osd__nextbtn { display: inline-flex; align-items: center; gap: 10px; height: 56px; padding: 0 28px; border-radius: 28px; background: #f5f5f7; color: #1c1c1e; font-size: 24px; font-weight: 600; }
 .osd__nextbtn i { font-style: normal; color: #6e6e73; font-weight: 500; }
+/* End-of-movie front-and-center Like / Dislike prompt */
+.osd__rate { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 30; display: none; align-items: center; justify-content: center;
+    background: radial-gradient(85% 80% at 50% 45%, rgba(6,8,14,0.68) 0%, rgba(4,5,10,0.88) 100%); pointer-events: auto; }
+.osd__rate.is-on { display: flex; }
+.osd__ratebox { width: 820px; max-width: 90%; border-radius: 34px; overflow: hidden; background: rgba(28,31,42,0.96);
+    box-shadow: 0 40px 90px rgba(0,0,0,0.7), inset 0 0 0 1.5px rgba(255,255,255,0.12); text-align: center; }
+body:not(.is-light) .osd__ratebox { background: rgba(32,35,48,0.86); -webkit-backdrop-filter: blur(36px) saturate(1.5); backdrop-filter: blur(36px) saturate(1.5); }
+.osd__rateart { height: 220px; background: #181c28 center / cover no-repeat; position: relative; }
+.osd__rateart::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 110px;
+    background: linear-gradient(180deg, rgba(28,31,42,0) 0%, rgba(28,31,42,0.96) 100%); }
+.osd__ratebody { padding: 26px 46px 42px; }
+.osd__ratekicker { font-size: 20px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; color: rgba(255,255,255,0.58); margin-bottom: 8px; }
+.osd__ratetitle { font-size: 44px; font-weight: 800; letter-spacing: -0.6px; line-height: 1.12; margin-bottom: 10px; }
+.osd__ratesub { font-size: 26px; color: rgba(255,255,255,0.78); margin-bottom: 32px; }
+.osd__ratebtns { display: flex; align-items: center; justify-content: center; gap: 20px; flex-wrap: nowrap; }
+.osd__ratebtn { min-width: 196px; height: 76px; padding: 0 32px; border-radius: 38px; font-size: 27px; font-weight: 700; }
+.osd__ratebtn--like[aria-pressed="true"]:not(.is-focused) svg { color: #ff8099; fill: currentColor; }
+.osd__ratebtn--dislike[aria-pressed="true"]:not(.is-focused) svg { color: #ff9f0a; fill: currentColor; }
+.osd__ratebtn--like[aria-pressed="true"] svg, .osd__ratebtn--dislike[aria-pressed="true"] svg { fill: currentColor; }
+body.is-portrait .osd__ratebox { width: 92%; }
+body.is-portrait .osd__ratetitle { font-size: 32px; }
+body.is-portrait .osd__ratesub { font-size: 22px; margin-bottom: 24px; }
+body.is-portrait .osd__ratebtns { flex-wrap: wrap; gap: 14px; }
+body.is-portrait .osd__ratebtn { min-width: 150px; height: 64px; font-size: 23px; padding: 0 22px; }
 
 /* ---------- 9. Age ratings ---------- */
 .age { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.75);
@@ -1115,9 +1154,14 @@ body:not(.is-light) .card--poster.is-focused::before, body:not(.is-light) .card-
 body:not(.is-light) .card--poster.is-wave::before, body:not(.is-light) .card--wide.is-wave::before { opacity: var(--wave-g, 0); transition: none; will-change: opacity; }
 body:not(.is-light) .card.has-glow.is-focused .card__art { box-shadow: 0 34px 50px -18px rgba(0,0,0,0.85); }
 .reduce-motion .card::before { display: none !important; }
-/* Light Mode: the white ring that shows which cover has the focus */
-body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 0 0 5px #fff, 0 16px 30px rgba(0,0,0,0.5) !important; }
-/* Animations off: no lift, no sheen; the white ring tells the focus */
+/* Light Mode: borderless poster focus (no white ring), crisp elevation shadow + top sheen */
+body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 28px 46px -14px rgba(0,0,0,0.82), 0 0 0 1px rgba(255,255,255,0.12) !important; }
+body.is-light .card.is-wave .card__art::after { opacity: var(--wave-s, 0); }
+body:not(.is-light) .card.is-wave .card__art::after { opacity: var(--wave-s, 0); }
+.card.is-wave, .ep.is-wave, .pcard.is-wave { transition: none !important; will-change: transform; }
+.row__strip.is-wave-run { transition: none !important; will-change: transform; }
+body:not(.is-mobile):not(.reduce-motion) .card.is-focused { transform: translate3d(0, -8px, 0) scale(1.1); }
+/* Animations off: no lift, no sheen; clean soft shadow */
 .reduce-motion .card.is-focused, .reduce-motion .ep.is-focused { transform: none !important; }
 .reduce-motion .card.is-focused .card__art, .reduce-motion .ep.is-focused .ep__art { box-shadow: 0 0 0 5px #fff, 0 20px 40px rgba(0,0,0,0.55) !important; }
 
@@ -1319,12 +1363,11 @@ body.is-portrait .wfocus .wfocus__title { font-size: 42px !important; white-spac
 body.is-portrait .wfocus .wfocus__meta { font-size: 24px !important; margin-bottom: 10px !important; }
 body.is-portrait .wfocus .wfocus__plot { font-size: 25px !important; line-height: 1.42 !important; height: 107px !important; }
 /* the cover in focus grows from its top edge: down and out, never up over the row's title.
-   Unified mobile selection style across Home and See All (capable devices: smooth 1.07x scale + transitional
-   ambient glow with no hard white border; Light Mode: cheap white ring only, no scaling or glow). */
+   Unified borderless mobile selection style across Home and See All (both Normal and Light Mode: smooth 1.07x scale
+   and deep shadow with no hard white border; Normal Mode adds blurred ambient glow). */
 body.is-mobile .card { transform-origin: 50% 0; }
-body.is-mobile:not(.is-light) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; z-index: 4; }
-body.is-mobile.is-light .card.is-focused { transform: none !important; }
-body.is-mobile.is-light .card.is-focused .card__art { box-shadow: 0 0 0 4px #fff, 0 14px 26px rgba(0,0,0,0.5) !important; }
+body.is-mobile:not(.reduce-motion) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; z-index: 4; }
+body.is-mobile.is-light .card.is-focused .card__art { box-shadow: 0 22px 38px -12px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.12) !important; }
 body.is-mobile .card.is-wave { transition: none !important; will-change: transform; }
 
 /* See All on a phone held sideways: its name, filters and the title's plot below the top bar (still there to go to
@@ -1394,39 +1437,32 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 .wfocus__slot { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .wfocus__slot.is-cur { opacity: 1; }
 body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 320ms cubic-bezier(0.22, 1, 0.36, 1); }
-/* Apple-style slower, silkier motion on capable devices (Light Mode keeps crisp 220ms) */
-body:not(.is-light):not(.reduce-motion) .row__strip,
-body:not(.is-light):not(.reduce-motion) .home,
-body:not(.is-light):not(.reduce-motion) .vod__gridin,
-body:not(.is-light):not(.reduce-motion) .detail__in,
-body:not(.is-light):not(.reduce-motion) .person__in { transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
-body:not(.is-light):not(.reduce-motion) .card { transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1); }
-/* Capable TVs: signature unhurried tvOS / Apple TV glide, lift, glow and crossfade */
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .row__strip,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .home,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .vod__gridin,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .detail__in,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .detail__epstrip,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .person__in,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .search__in,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .vod__chipstrip,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .lv__cardin,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .lv__chipstrip { transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1); }
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .card,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .lcard,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .ep,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .pcard { transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1); }
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .card--poster::before,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .card--wide::before { transition: opacity 420ms cubic-bezier(0.22, 1, 0.36, 1); }
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1); }
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .tab,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .btn,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .chip,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .srow,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .menu__item,
-body:not(.is-mobile):not(.is-light):not(.reduce-motion) .alert__btn { transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1); }
-body.is-mobile.is-touch-moving:not(.is-light):not(.reduce-motion) .card { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
-body.is-mobile.is-touch-moving.is-light .card, body.is-mobile.is-touch-moving .card__art { transition: none !important; }
+/* Smooth 2x slower carousel & navigation glide in BOTH Light Mode and Normal Mode (disabled only when reduce-motion is on) */
+body:not(.reduce-motion) .row__strip,
+body:not(.reduce-motion) .home,
+body:not(.reduce-motion) .vod__gridin,
+body:not(.reduce-motion) .detail__in,
+body:not(.reduce-motion) .detail__epstrip,
+body:not(.reduce-motion) .person__in,
+body:not(.reduce-motion) .search__in,
+body:not(.reduce-motion) .vod__chipstrip,
+body:not(.reduce-motion) .lv__cardin,
+body:not(.reduce-motion) .lv__chipstrip { transition: transform 720ms cubic-bezier(0.16, 1, 0.3, 1); }
+body:not(.reduce-motion) .card,
+body:not(.reduce-motion) .lcard,
+body:not(.reduce-motion) .ep,
+body:not(.reduce-motion) .pcard { transition: transform 600ms cubic-bezier(0.16, 1, 0.3, 1); }
+body:not(.is-light):not(.reduce-motion) .card--poster::before,
+body:not(.is-light):not(.reduce-motion) .card--wide::before { transition: opacity 520ms cubic-bezier(0.16, 1, 0.3, 1); }
+body:not(.is-light):not(.reduce-motion) .wfocus__slot { transition: opacity 380ms cubic-bezier(0.22, 1, 0.36, 1); }
+body:not(.reduce-motion) .tab,
+body:not(.reduce-motion) .btn,
+body:not(.reduce-motion) .chip,
+body:not(.reduce-motion) .srow,
+body:not(.reduce-motion) .menu__item,
+body:not(.reduce-motion) .alert__btn { transition: transform 360ms cubic-bezier(0.16, 1, 0.3, 1); }
+body.is-mobile.is-touch-moving:not(.reduce-motion) .card { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
+body.is-mobile.is-touch-moving .card__art { transition: none !important; }
 
 /* ---------- 21. See All on phones: a second line of filters pushes the plot and the grid down ----------
    (js/vodview.js measures the pills and sets --wgp: with Movies and Series both there, the pills took two lines and
@@ -1656,6 +1692,8 @@ body.is-touch .osd__pop.is-tone .tone-step { width: 64px; line-height: 62px; }
 .no-gap .osd__line > .dot { margin-left: calc(14px + 24px); }
 .no-gap .osd__nextbtn > * + * { margin-left: 10px; }
 .no-gap .osd__nextbtn > .dot { margin-left: calc(14px + 10px); }
+.no-gap .osd__ratebtns > * + * { margin-left: 20px; }
+.no-gap .osd__ratebtns > .dot { margin-left: calc(14px + 20px); }
 .no-gap .age > * + * { margin-left: 6px; }
 .no-gap .age > .dot { margin-left: calc(14px + 6px); }
 .no-gap .pv__subline > * + * { margin-left: 14px; }

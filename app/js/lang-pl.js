@@ -8,6 +8,11 @@
 window.TV_LANG_PL = {
     "Like": "Lubię to",
     "Liked": "Polubiono",
+    "Dislike": "Nie lubię",
+    "Disliked": "Nie polubiono",
+    "Dislike removed": "Usunięto ocenę",
+    "Finished watching": "Obejrzano do końca",
+    "Did you enjoy this movie?": "Czy podobał Ci się ten film?",
     "Couldn’t save your preference": "Nie udało się zapisać preferencji",
     "Liked \u00b7 More like this on Home": "Polubiono · Więcej podobnych na stronie głównej",
     "Like removed": "Usunięto polubienie",

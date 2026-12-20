@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.55",
+ "version": "1.5.0.56",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.55 adds optional Likes on title pages and personalizes Home per profile. Daily highlights and recommendations use viewing progress and My List. Includes the .54 API improvements.",
+ "notes": "Aura TV 1.5.0.56: borderless Light Mode, 2x smoother carousel glide and press-and-hold wave, watched movies moved to end of Home rows, Dislike button, end-of-movie Like/Dislike prompt with active-liking fallback, and fixed-width Versions button with moving count text.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
