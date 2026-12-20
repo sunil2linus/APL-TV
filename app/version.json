@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.64",
+ "version": "1.5.0.65",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Eliminated Normal Mode GPU texture thrashing (w185 thumbnails on Android TV) and paused EPG/debrid/localStorage background stalls while scrolling",
+ "notes": "Restored a subtler, GPU-friendly ambient background glow for Light Mode OFF",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
