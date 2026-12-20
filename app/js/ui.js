@@ -267,7 +267,7 @@
         this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
         this.preloadAll = !!opts.preloadAll;      // Home rows (15 tiles): build and load all tile images so scrolling never hits blank placeholders
         this.index = 0; this.scroll = 0; this.active = false;
-        this._pos = 0; this._vel = 0; this._spread = 1; this._holdDir = 0; this._raf = 0; this._rafTs = 0; this._shownIdx = -1;
+        this._holdDir = 0; this._cruiseTimer = null; this._tapQueue = 0; this._tapAt = 0; this._lastStepAt = 0; this._cruising = false; this._shownIdx = -1;
         this.gap = opts.gap || 36;
         this.left = opts.left === undefined ? 96 : opts.left;
         this.customLeft = opts.left !== undefined;
@@ -287,7 +287,6 @@
     Strip.prototype.build = function () {
         this.stopGlide(); this.clearWave();
         this.strip.innerHTML = ""; this.cards = []; this._cw = 0; this._lazySlot = -1;
-        this._pos = 0; this._vel = 0; this._spread = 1;
         this.grow(this.preloadAll ? this.items.length : 9);
         this.lazy();
     };
@@ -345,25 +344,12 @@
             }
         }
     };
-    var WAVE_OMEGA = 6.75, WAVE_HOLD_SPEED = 3.8, WAVE_HOLD_RIPPLE = 1.05, RAPID_TAP_MS = 450;
+    var STEP_MS = 245, RAPID_TAP_MS = 420;
     function waveAllowed() {
         var b = document.body;
         return !!(b && !b.classList.contains("reduce-motion"));
     }
-    function readTranslateX(el) {
-        if (!el || !global.getComputedStyle) return null;
-        try {
-            var tr = global.getComputedStyle(el).transform;
-            if (!tr || tr === "none") return 0;
-            var m = /^matrix\(([^)]+)\)$/.exec(tr);
-            if (m) { var p = m[1].split(","); return parseFloat(p[4]) || 0; }
-            var m3 = /^matrix3d\(([^)]+)\)$/.exec(tr);
-            if (m3) { var p3 = m3[1].split(","); return parseFloat(p3[12]) || 0; }
-        } catch (e) {}
-        return null;
-    }
     Strip.prototype.clearWave = function () {
-        if (this.root && this.root.classList) this.root.classList.remove("is-wave-row");
         if (!this._wave || !this._wave.length) return;
         for (var i = 0; i < this._wave.length; i++) {
             var c = this._wave[i];
@@ -374,12 +360,19 @@
         }
         this._wave = null;
     };
+    Strip.prototype.setCruising = function (on) {
+        on = !!on;
+        if (this._cruising === on) return;
+        this._cruising = on;
+        TV.waveMoving = on;
+        TV.waveCruising = on;
+        if (this.root && this.root.classList) this.root.classList.toggle("is-cruising", on);
+    };
     Strip.prototype.stopGlide = function () {
-        if (this._raf && global.cancelAnimationFrame) global.cancelAnimationFrame(this._raf);
-        this._raf = 0; this._rafTs = 0; this._holdDir = 0; this._vel = 0; this._spread = 1; this._rapidWave = false;
-        if (this._waveActive) { this._waveActive = false; TV.waveMoving = false; TV.waveCruising = false; }
-        if (this.strip && this.strip.classList) this.strip.classList.remove("is-wave-run");
-        if (this.root && this.root.classList) this.root.classList.remove("is-wave-row");
+        if (this._cruiseTimer) { clearTimeout(this._cruiseTimer); this._cruiseTimer = null; }
+        this._holdDir = 0;
+        this._tapQueue = 0;
+        this.setCruising(false);
     };
     Strip.prototype.desiredScroll = function (pos) {
         var w = this.step(), max = this.maxScroll();
@@ -389,173 +382,21 @@
         var anchor = touch ? 0 : Math.min(w * 1.15, Math.max(0, right - w) * 0.28);
         return TV.clamp(pos * w - anchor, 0, max);
     };
-    // Pure transform-only wave paint: ZERO CSS custom property writes, ZERO zIndex/shadow/glow repaints per frame.
-    Strip.prototype._paintWave = function () {
-        if (!this.active || !waveAllowed() || !this.cards.length) { this.clearWave(); return; }
-        var pos = this._pos, spread = this._spread;
-        var mobile = document.body && document.body.classList.contains("is-mobile");
-        var scaleBoost = mobile ? 0.07 : 0.10, liftPx = mobile ? 0 : 8;
-        var lo = TV.clamp(Math.floor(pos - spread) - 1, 0, this.cards.length - 1);
-        var hi = TV.clamp(Math.ceil(pos + spread) + 1, 0, this.cards.length - 1);
-        if (this._wave) {
-            for (var k = 0; k < this._wave.length; k++) {
-                var p = this._wave[k];
-                if (p && (p._idx < lo || p._idx > hi)) {
-                    p.classList.remove("is-wave");
-                    p.style.transform = "";
-                }
-            }
-        }
-        var next = [];
-        for (var i = lo; i <= hi; i++) {
-            var c = this.cards[i];
-            if (!c) continue;
-            var ad = Math.abs(i - pos);
-            var w = ad >= spread ? 0 : 0.5 * (1 + Math.cos(Math.PI * ad / spread));
-            var wLift = w > 0.003 ? Math.pow(w, 1.15) : 0;
-            if (!c.classList.contains("is-wave")) c.classList.add("is-wave");
-            c.style.transform = wLift > 0
-                ? "translate3d(0, " + (-liftPx * wLift).toFixed(2) + "px, 0) scale(" + (1 + scaleBoost * wLift).toFixed(4) + ")"
-                : "translate3d(0, 0, 0) scale(1)";
-            next.push(c);
-        }
-        this._wave = next;
-    };
-    Strip.prototype.startGlide = function () {
-        if (!waveAllowed() || !global.requestAnimationFrame) return;
-        this._waveActive = true;
-        TV.waveMoving = true;
-        if (this.root && this.root.classList) this.root.classList.add("is-wave-row");
-        if (this.strip && this.strip.classList) this.strip.classList.add("is-wave-run");
-        if (this._raf) return;
-        var self = this;
-        this._rafTs = (global.performance && global.performance.now) ? global.performance.now() : Date.now();
-        function step(now) {
-            self._raf = 0;
-            if (!self.active || !waveAllowed() || !self.cards.length) { self.stopGlide(); self.clearWave(); return; }
-            var ts = typeof now === "number" ? now : ((global.performance && global.performance.now) ? global.performance.now() : Date.now());
-            var dt = Math.min(0.05, Math.max(0.001, (ts - self._rafTs) / 1000));
-            self._rafTs = ts;
-            var maxIdx = Math.max(0, self.items.length - 1);
-            var rem = self.index - self._pos;
-            var cruising = self._holdDir !== 0 || (self._rapidWave && Math.abs(rem) > 0.62);
-            TV.waveCruising = cruising;
-            if (self._holdDir !== 0) {
-                TV.keyAt = Date.now();
-                var targetVel = self._holdDir * WAVE_HOLD_SPEED;
-                self._vel += (targetVel - self._vel) * (1 - Math.exp(-7.5 * dt));
-                self._pos += self._vel * dt;
-                if (self._pos < 0) { self._pos = 0; self._vel = 0; }
-                if (self._pos > maxIdx) { self._pos = maxIdx; self._vel = 0; }
-                self.index = TV.clamp(Math.round(self._pos), 0, Math.max(0, self.cards.length - 1));
-            } else if (self._rapidWave && Math.abs(rem) > 0.62) {
-                // Rapid single taps cruise at the exact same 3.8 cards/sec speed & wave ripple as press-and-hold
-                TV.keyAt = Date.now();
-                var rVel = (rem > 0 ? 1 : -1) * WAVE_HOLD_SPEED;
-                self._vel += (rVel - self._vel) * (1 - Math.exp(-7.5 * dt));
-                self._pos += self._vel * dt;
-                if (self._pos < 0) { self._pos = 0; self._vel = 0; }
-                if (self._pos > maxIdx) { self._pos = maxIdx; self._vel = 0; }
-            } else {
-                self._rapidWave = false;
-                var x = self._pos - self.index;
-                var ex = Math.exp(-WAVE_OMEGA * dt);
-                var newPos = self.index + (x + (self._vel + WAVE_OMEGA * x) * dt) * ex;
-                var newVel = (self._vel - WAVE_OMEGA * (self._vel + WAVE_OMEGA * x) * dt) * ex;
-                if (x !== 0 && (newPos - self.index) * x < 0) { newPos = self.index; newVel = 0; }
-                self._pos = newPos; self._vel = newVel;
-                if (Math.abs(self._pos - self.index) < 0.002 && Math.abs(self._vel) < 0.005) {
-                    self._pos = self.index; self._vel = 0;
-                }
-            }
-            // Update synopsis seamlessly while gliding (never waiting for the tile to come to a dead stop)
-            var wantShown = cruising ? TV.clamp(Math.round(self._pos), 0, Math.max(0, self.cards.length - 1)) : self.index;
-            if (wantShown !== self._shownIdx && self.items[wantShown]) {
-                self._shownIdx = wantShown;
-                self.onFocus(wantShown, self.items[wantShown], self.cards[wantShown]);
-            }
-            var targetSpread = cruising ? WAVE_HOLD_RIPPLE : 1.00;
-            self._spread += (targetSpread - self._spread) * (1 - Math.exp(-10 * dt));
-            if (Math.abs(self._spread - targetSpread) < 0.002) self._spread = targetSpread;
-            var wantScroll = self.desiredScroll(self._pos);
-            var scrollRate = cruising ? 9.5 : 5.25;
-            self.scroll += (wantScroll - self.scroll) * (1 - Math.exp(-scrollRate * dt));
-            if (Math.abs(self.scroll - wantScroll) < 0.25) self.scroll = wantScroll;
-            var w = self.step();
-            self.dragPos = self.walkEnd && self.scroll >= self.maxScroll() - 1 ? Math.max(self.scroll, self.index * w) : self.scroll;
-            self.strip.style.transform = "translate3d(" + (-self.scroll).toFixed(2) + "px, 0, 0)";
-            self._paintWave();
-            if (self._holdDir === 0 && !self._rapidWave && self._pos === self.index && self._vel === 0 && self.scroll === wantScroll && self._spread === 1) {
-                self._waveActive = false;
-                TV.waveMoving = false;
-                TV.waveCruising = false;
-                self.strip.classList.remove("is-wave-run");
-                self.clearWave();
-                var settled = self.cards[self.index];
-                if (settled && self.active) settled.classList.add("is-focused");
-                self.lazy();
-                if (self._shownIdx !== self.index) {
-                    self._shownIdx = self.index;
-                    self.onFocus(self.index, self.items[self.index], settled);
-                }
-                return;
-            }
-            self._raf = global.requestAnimationFrame(step);
-        }
-        this._raf = global.requestAnimationFrame(step);
-    };
-    Strip.prototype._enterWave = function (dir) {
-        if (this.cards.length < this.items.length) this.grow(this.items.length);
-        var curX = readTranslateX(this.strip);
-        if (curX !== null) this.scroll = Math.max(0, -curX);
-        if (!this._waveActive) {
-            if (this._tapAt && this._tapFrom !== undefined && (Date.now() - this._tapAt) < 840) {
-                var tSec = Math.max(0, (Date.now() - this._tapAt) / 1000);
-                var p = Math.min(1, 1 - (1 + WAVE_OMEGA * tSec) * Math.exp(-WAVE_OMEGA * tSec));
-                this._pos = this._tapFrom + (this.index - this._tapFrom) * p;
-            } else {
-                this._pos = this.index;
-            }
-            this._vel = (dir > 0 ? 1 : -1) * 1.4;
-            if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
-        }
-    };
-    Strip.prototype.holdHoriz = function (dir) {
-        if (dir !== 0) {
-            if (!this.active || !this.cards.length || !waveAllowed() || !global.requestAnimationFrame) return false;
-            if ((dir < 0 && this.index <= 0) || (dir > 0 && this.index >= this.items.length - 1)) return false;
-            this._enterWave(dir);
-            this._rapidWave = false;
-            this._holdDir = dir;
-            this.startGlide();
-            return true;
-        }
-        if (this._holdDir !== 0) {
-            this._holdDir = 0;
-            this._rapidWave = false;
-            var target = TV.clamp(Math.round(this._pos + this._vel * 0.12), 0, Math.max(0, this.items.length - 1));
-            this.index = target;
-            this.startGlide();
-        }
-        return true;
-    };
-    Strip.prototype.applyWave = function (pos) {
-        if (!this.active || !waveAllowed() || !this.cards.length) { this.clearWave(); return; }
-        this._pos = pos; this._spread = 1.00;
-        this._paintWave();
-    };
-    Strip.prototype.focus = function (i, silent) {
+    Strip.prototype._stepFocus = function (i, silent) {
         if (!this.cards.length) return;
-        this.stopGlide();
         this.clearWave();
-        if (this._refit && this.strip.offsetParent) { this.index = TV.clamp(i, 0, this.cards.length - 1); this._pos = this.index; this.relayout(); if (!silent) { this._shownIdx = this.index; this.onFocus(this.index, this.items[this.index], this.cards[this.index]); } return; }
+        if (this._refit && this.strip.offsetParent) {
+            this.index = TV.clamp(i, 0, this.cards.length - 1);
+            this.relayout();
+            if (!silent) { this._shownIdx = this.index; this.onFocus(this.index, this.items[this.index], this.cards[this.index]); }
+            return;
+        }
         if (i >= this.cards.length - 4) this.grow(i + 9);
         i = TV.clamp(i, 0, this.cards.length - 1);
         var c = this.cards[i];
         var w = this.step(), x = i * w;
-        if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
+        if (this.cards[this.index] && this.cards[this.index] !== c) this.cards[this.index].classList.remove("is-focused");
         this.index = i;
-        this._pos = i;
         for (var li = i - 2; li <= i + 2; li++) if (this.cards[li]) TV.lift(this.cards[li]);
         if (this.active) c.classList.add("is-focused");
         this.scroll = this.desiredScroll(i);
@@ -564,36 +405,119 @@
         this.lazy();
         if (!silent) { this._shownIdx = i; this.onFocus(i, this.items[i], c); }
     };
+    Strip.prototype._scheduleCruise = function () {
+        if (this._cruiseTimer) return;
+        var self = this;
+        var wait = Math.max(0, STEP_MS - (Date.now() - (this._lastStepAt || 0)));
+        this._cruiseTimer = setTimeout(function () {
+            self._cruiseTimer = null;
+            self._pumpCruise();
+        }, wait);
+    };
+    Strip.prototype._pumpCruise = function () {
+        if (!this.active || !this.cards.length) { this.stopGlide(); return; }
+        var d = 0;
+        if (this._holdDir !== 0) {
+            d = this._holdDir;
+            TV.keyAt = Date.now();
+        } else if (this._tapQueue !== 0) {
+            d = this._tapQueue > 0 ? 1 : -1;
+            this._tapQueue -= d;
+        } else {
+            this.setCruising(false);
+            return;
+        }
+        var nextIdx = this.index + d;
+        if (nextIdx < 0 || nextIdx >= this.items.length) {
+            this._holdDir = 0;
+            this._tapQueue = 0;
+            this.setCruising(false);
+            TV.sound.edge();
+            return;
+        }
+        var isLast = this._holdDir === 0 && this._tapQueue === 0;
+        // On the final landing step, exit linear cruise so the GPU compositor eases smoothly into place
+        this.setCruising(!isLast && waveAllowed());
+        this._lastStepAt = Date.now();
+        this._stepFocus(nextIdx, false);
+        TV.sound.tick();
+        if (!isLast) this._scheduleCruise();
+    };
+    Strip.prototype.holdHoriz = function (dir) {
+        if (dir !== 0) {
+            if (!this.active || !this.cards.length || !waveAllowed()) return false;
+            if ((dir < 0 && this.index <= 0) || (dir > 0 && this.index >= this.items.length - 1)) return false;
+            this._holdDir = dir;
+            this._tapQueue = 0;
+            this.setCruising(true);
+            this._scheduleCruise();
+            return true;
+        }
+        if (this._holdDir !== 0) {
+            this._holdDir = 0;
+            if (this._cruiseTimer) { clearTimeout(this._cruiseTimer); this._cruiseTimer = null; }
+            this.setCruising(false);
+        }
+        return true;
+    };
+    // Lightweight touch-drag emphasis for mobile finger swipes only
+    Strip.prototype.applyWave = function (pos) {
+        if (!this.active || !waveAllowed() || !this.cards.length) { this.clearWave(); return; }
+        var lo = TV.clamp(Math.floor(pos) - 1, 0, this.cards.length - 1);
+        var hi = TV.clamp(Math.ceil(pos) + 1, 0, this.cards.length - 1);
+        if (this._wave) {
+            for (var k = 0; k < this._wave.length; k++) {
+                var p = this._wave[k];
+                if (p && (p._idx < lo || p._idx > hi)) { p.classList.remove("is-wave"); p.style.transform = ""; }
+            }
+        }
+        var next = [];
+        for (var i = lo; i <= hi; i++) {
+            var c = this.cards[i];
+            if (!c) continue;
+            var ad = Math.abs(i - pos);
+            var w = ad >= 1 ? 0 : 0.5 * (1 + Math.cos(Math.PI * ad));
+            if (!c.classList.contains("is-wave")) c.classList.add("is-wave");
+            c.style.transform = w > 0.003 ? "scale(" + (1 + 0.07 * w).toFixed(4) + ")" : "scale(1)";
+            next.push(c);
+        }
+        this._wave = next;
+    };
+    Strip.prototype.focus = function (i, silent) {
+        this.stopGlide();
+        this._stepFocus(i, silent);
+    };
     Strip.prototype.setActive = function (on) {
         on = !!on;
         if (!on && !this.active) return;
         this.active = on;
-        if (!on) { this.stopGlide(); this.clearWave(); this._pos = this.index; }
+        if (!on) { this.stopGlide(); this.clearWave(); }
         if (this.root && this.root.classList) this.root.classList.toggle("is-active", on);
         var c = this.cards[this.index];
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);
     };
-    // Single taps run on Chromium's GPU compositor thread (840ms / 760ms); multiple rapid taps seamlessly enter
-    // the exact same speed-capped 3.8 cards/sec smooth wave as press-and-hold, landing on the exact tapped card.
+    // Unified 100% GPU compositor navigation: single taps, rapid 2-3 taps, and press-and-hold all run on
+    // Chromium's compositor thread with zero 60fps JS rAF loop and immediate focus outline on every card.
     Strip.prototype.move = function (d) {
-        var i = this.index + d;
-        if (i < 0 || i >= this.items.length) return false;
         var now = Date.now();
-        if (waveAllowed() && this.active && global.requestAnimationFrame) {
-            if (this._waveActive || (this._tapAt && (now - this._tapAt) < RAPID_TAP_MS)) {
-                this._enterWave(d);
-                this.index = TV.clamp(i, 0, this.items.length - 1);
-                this._rapidWave = true;
+        if (waveAllowed() && this.active) {
+            if (this._cruising || this._cruiseTimer || (this._tapAt && (now - this._tapAt) < RAPID_TAP_MS)) {
+                if ((this._tapQueue > 0 && d < 0) || (this._tapQueue < 0 && d > 0)) this._tapQueue = 0;
+                var target = this.index + this._tapQueue + d;
+                if (target < 0 || target >= this.items.length) return false;
+                this._tapQueue += d;
                 this._tapAt = now;
-                TV.sound.tick();
-                this.startGlide();
+                this._scheduleCruise();
                 return true;
             }
         }
-        this._tapFrom = this.index;
+        var i = this.index + d;
+        if (i < 0 || i >= this.items.length) return false;
         this._tapAt = now;
-        this.focus(i); TV.sound.tick();
+        this._lastStepAt = now;
+        this.focus(i);
+        TV.sound.tick();
         return true;
     };
     Strip.prototype.maxScroll = function () {
@@ -1171,17 +1095,25 @@
                 }
                 if (!requested || (previous && previous.bad === requested && previous.until > Date.now())) restore();
                 else artLoader(art, requested, null, restore, live, shown)();
-                if (TV.meta.enabled()) TV.meta.want(item, function (m) {
-                    if (!m) return;
-                    found = m; fromTmdb();
-                    if (m.imdb || (!item.year && m.year)) TV.later(function () {
-                        // a later load, or a year the feed has given since, wins (1.5.0.18 audit M1: a late answer put
-                        // 1994 over the corrected 2021)
-                        if (!live()) return;
-                        if (m.imdb) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
-                        if (!c._shown.year && !(c._item && c._item.year) && m.year) sub.textContent = m.year;
-                    });
-                });
+                if (TV.meta && TV.meta.enabled()) {
+                    var km = TV.meta.known ? TV.meta.known(item) : null;
+                    if (km) {
+                        found = km; fromTmdb();
+                        if (km.imdb) rate.innerHTML = TV.meta.imdbBadge(km.imdb);
+                        if (!c._shown.year && !(c._item && c._item.year) && km.year) sub.textContent = km.year;
+                    } else if (!requested || !item.year) {
+                        // Only fire background TMDB/Cinemeta lookup for cards missing poster or year (avoids ~180 API calls at boot)
+                        TV.meta.want(item, function (m) {
+                            if (!m) return;
+                            found = m; fromTmdb();
+                            if (m.imdb || (!item.year && m.year)) TV.later(function () {
+                                if (!live()) return;
+                                if (m.imdb) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
+                                if (!c._shown.year && !(c._item && c._item.year) && m.year) sub.textContent = m.year;
+                            });
+                        });
+                    }
+                }
             };
             c._item = item;
             c._artBox = art;

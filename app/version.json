@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.66",
+ "version": "1.5.0.67",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Mobile portrait master-detail Settings, larger bold landscape Settings headers, and full mobile UI parity with TV fixes",
+ "notes": "Unified 100% GPU compositor carousel (zero fast-scroll stutter & instant focus outline), borderless top nav pills, locked Versions (0..99), post-2005 recommendations, and eliminated 180-card startup metadata API storm",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

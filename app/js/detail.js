@@ -374,7 +374,7 @@
                 add("play", "btn--primary", TV.icon("play", 28) + esc(label), function () { playEp(first, resuming ? start.pos : 0); });
                 // fork: show a visible Versions button on Series detail pages (same as Movies) for the current/next episode
                 var epSUrl = TV.stremio && TV.stremio.account() ? epStremioUrl(first) : "";
-                if (epSUrl) add("versions", "btn--versions", TV.icon("quality", 28) + "<span class='btn__vwin'><span class='btn__vtxt'>" + esc(T("Versions")) + "</span></span>", function () {
+                if (epSUrl) add("versions", "btn--versions", TV.icon("quality", 28) + "<span class='btn__vlbl'>" + esc(T("Versions")) + "</span>", function () {
                     TV.toast(T("Loading…"));
                     TV.stremio.versions(epSUrl).then(function (r) { epVersions(first, epSUrl, r.playable, r.others || []); }, function (e) { TV.toast(e.message); });
                 });
@@ -386,22 +386,23 @@
         var stUpdating = it.kind === "movie" && !!it._sUrl && (stWait || !!it._sPending);
         if (plVers.length + stVers.length + stOthers.length > 1 || (it.kind === "movie" && it._sUrl)) {
             var vCount = plVers.length + stVers.length + stOthers.length;
-            var vLabel = stWait ? T("Versions") : T("Versions ({n})", { n: vCount });
+            var shownCount = Math.min(99, vCount);
+            var cntStr = "(" + shownCount + ")";
             var vCls = "btn--versions" + (stUpdating ? " is-updating" : "");
             var existingV = pg.btnEls.versions;
-            if (existingV && existingV.querySelector && existingV.querySelector(".btn__vtxt")) {
+            if (existingV && existingV.querySelector && existingV.querySelector(".btn__vcnt")) {
                 var fullCls = "btn " + vCls + (existingV.classList.contains("is-focused") ? " is-focused" : "");
                 if (existingV._cls !== "btn " + vCls) { existingV._cls = "btn " + vCls; existingV.className = fullCls; }
-                var vtxt = existingV.querySelector(".btn__vtxt");
-                if (existingV._vLabel !== vLabel) {
-                    var changedCount = existingV._vLabel !== undefined && existingV._vItem === it.id;
-                    existingV._vLabel = vLabel;
+                var vcnt = existingV.querySelector(".btn__vcnt");
+                if (existingV._vCnt !== cntStr) {
+                    var changedCount = existingV._vCnt !== undefined && existingV._vItem === it.id;
+                    existingV._vCnt = cntStr;
                     existingV._vItem = it.id;
-                    vtxt.textContent = vLabel;
+                    vcnt.textContent = cntStr;
                     if (changedCount) {
-                        vtxt.classList.remove("is-tick");
-                        void vtxt.offsetWidth;
-                        vtxt.classList.add("is-tick");
+                        vcnt.classList.remove("is-tick");
+                        void vcnt.offsetWidth;
+                        vcnt.classList.add("is-tick");
                     }
                 }
                 pg.acts.versions = function () {
@@ -412,12 +413,12 @@
                 seenBtn.versions = 1;
                 btns.push(existingV); ids.push("versions");
             } else {
-                add("versions", vCls, TV.icon("quality", 28) + "<span class='btn__vwin'><span class='btn__vtxt'>" + esc(vLabel) + "</span></span>", function () {
+                add("versions", vCls, TV.icon("quality", 28) + "<span class='btn__vlbl'>" + esc(T("Versions")) + "</span><span class='btn__vcnt'>" + esc(cntStr) + "</span>", function () {
                     if (stWait) { TV.toast(T("Loading…")); return; }
                     if (!plVers.length && !stVers.length && !stOthers.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
                     versionsMenu(it, plVers, stVers, stOthers);
                 });
-                pg.btnEls.versions._vLabel = vLabel;
+                pg.btnEls.versions._vCnt = cntStr;
                 pg.btnEls.versions._vItem = it.id;
             }
         }

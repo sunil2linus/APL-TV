@@ -16,7 +16,7 @@ vm.runInContext(read('homevod').replace('    /* ---------- New Episodes', '    T
 const T=TV.taste, qa=TV.qa, current=new Date().getFullYear();
 const item=(i,l='en',g=28)=>({id:'test|mt'+i,tmdb:i,title:'Movie '+i,kind:'movie',year:current,
     backdrop:'w1280',_ref:{id:i,g:[g],l,v:8,n:500,pop:60}});
-const result=i=>({id:i,title:'Film '+i,original_language:'en',genre_ids:[28],poster_path:'image',vote_average:7,vote_count:100});
+const result=i=>({id:i,title:'Film '+i,original_language:'en',genre_ids:[28],poster_path:'image',vote_average:7,vote_count:100,release_date:'2022-05-01'});
 const model=(watched=[],list=[])=>T.model(watched,list,x=>x._ref);
 const seed=item(1);
 assert.equal(T.watchWeight({pos:299,dur:600}),0);
@@ -116,6 +116,13 @@ const flush=()=>new Promise(ok=>setImmediate(ok));
     // Active liker (2 recent likes across 4 recent watches, recent like newer than last watch) -> active
     T.toggle(item(708,'en',28),null,item(708,'en',28)._ref);
     assert.equal(T.model(fourSince,[],x=>x._ref,now).likesActive,true,'Frequent recent liker stays active');
+    // Recommendations exclude movies released in or before 2005
+    const recYears=qa.rankRecommendations([{kind:'movie',id:32,weight:1,list:[
+        {...result(901),release_date:'1999-05-01'},
+        {...result(902),release_date:'2005-12-31'},
+        {...result(903),release_date:'2006-01-15'}
+    ]}],cfg,m3);
+    assert.deepEqual(Array.from(recYears,x=>x.id),[903],'Only post-2005 recommendations allowed');
     // Watched movies move to the end of Home rows immediately
     const mA=item(801), mB=item(802), mC=item(803);
     TV.save('resume',{[mA.id]:{done:true,at:now}});

@@ -904,7 +904,6 @@
                 card0.classList.add("is-wave");
                 card0.style.transform = "scale(" + sc0.toFixed(4) + ")";
                 card0.style.zIndex = s < 0.5 ? "4" : "3";
-                if (card0.style.setProperty) card0.style.setProperty("--wave-g", (0.75 * (1 - s)).toFixed(3));
                 next.push(card0);
             }
             if (card1) {
@@ -912,7 +911,6 @@
                 card1.classList.add("is-wave");
                 card1.style.transform = "scale(" + sc1.toFixed(4) + ")";
                 card1.style.zIndex = s >= 0.5 ? "4" : "3";
-                if (card1.style.setProperty) card1.style.setProperty("--wave-g", (0.75 * s).toFixed(3));
                 next.push(card1);
             }
             g._wave = next;

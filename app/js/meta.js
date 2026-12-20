@@ -322,7 +322,7 @@
     }
 
     /* Ratings for the covers on screen, a few at a time */
-    var queue = [], running = 0;
+    var queue = [], running = 0, pumpTimer = null;
     function want(item, cb) {
         var key = cacheKey(item);
         function done(m) {
@@ -335,7 +335,12 @@
         pump();
     }
     function pump() {
-        while (running < 4 && queue.length) {
+        if (!queue.length) return;
+        if (TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 1800)) {
+            if (!pumpTimer) pumpTimer = setTimeout(function () { pumpTimer = null; pump(); }, 1000);
+            return;
+        }
+        while (running < 2 && queue.length) {
             var job = queue.pop();                    // the most recent first: what was just put on screen
             running++;
             lookup(job.item, job.item._ref && job.item._ref.id).then(function (j) { return function (m) { running--; try { j.cb(m); } catch (e) {} pump(); }; }(job));

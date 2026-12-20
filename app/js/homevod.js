@@ -1190,7 +1190,10 @@
         if (kidsOn() && !TV.profiles.kidsTmdbOk(r)) return false;
         if (kind === "movie" && entry.type === "series") return false;
         if (kind === "tv" && entry.type === "movies") return false;
-        if (Date.parse(r.release_date || r.first_air_date) > Date.now()) return false;
+        var rel = String(r.release_date || r.first_air_date || "");
+        var relYr = parseInt(rel.slice(0, 4), 10) || 0;
+        if (!relYr || relYr <= 2005) return false;
+        if (Date.parse(rel) > Date.now()) return false;
         var g = r.genre_ids || [];
         var excl = kidsOn() ? [99, 10763, 10764, 10767] : [99, 10762, 10763, 10764, 10767];
         for (var ei = 0; ei < excl.length; ei++) {
@@ -1291,10 +1294,11 @@
         var cfg = getCfg();
         if (!cfg.showRecommended) return;
         var model = preferences(), seeds = model.seeds, c = readRec();
-        var sig = JSON.stringify([3, TV.locale, kidsOn(), cfg.categories, !!model.likesActive, seeds.map(function (s) {
+        var sig = JSON.stringify([4, TV.locale, kidsOn(), cfg.categories, !!model.likesActive, seeds.map(function (s) {
             return [s.f.k, Math.round(s.weight * 100)];
         }), model.liked.map(function (s) { return s.k; }), (model.disliked || []).map(function (s) { return s.k; })]);
         function show(list) {
+            list = (list || []).filter(function (r) { return r && (+r.y || 0) > 2005; });
             activeRec = list;
             lists.recm = list.filter(function (r) { return r.k === "m"; });
             lists.recs = list.filter(function (r) { return r.k === "s"; });
@@ -1394,7 +1398,11 @@
         });
         return out;
     }
-    setInterval(function () { if (!document.hidden && view) newEpisodes(function () { view.changed(); }); }, NEW_FAST);
+    setInterval(function () {
+        if (document.hidden || !view) return;
+        if (TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 5000)) return;
+        newEpisodes(function () { view.changed(); });
+    }, NEW_FAST);
 
     /* ---------- My List ---------- */
     function myListItems() {
