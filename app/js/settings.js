@@ -11,7 +11,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
-    var pane = "left", catIdx = 0, catEls = [], catIds = [], catDescEl = null, rightHeadEl = null;
+    var pane = "left", catIdx = 0, catEls = [], catIds = [], catDescEl = null, rightHeadEl = null, mobileDrill = false;
     /* Opened from the first-run setup (js/firstrun.js): the page at this depth is the bottom one, and Back from it
        (or a playlist added) goes back to the setup, never to Settings' main page */
     var setupFrom = 0;
@@ -1791,19 +1791,24 @@
             : (typeof index !== "number" && nav && wasRows && wasRows[nav.index] && wasCat === curCat.id ? wasRows[nav.index].label : null);
         root.innerHTML = "";
         root.classList.add("is-twopane");
-        var wrap = el("div", "set2");
+        var wrap = el("div", "set2" + (mobileDrill ? " is-drill" : ""));
         var left = el("div", "set2__left");
         var catsBox = el("div", "set2__cats");
         catEls = []; catIds = [];
         cats.forEach(function (c, i) {
             var b = el("div", "set2__cat" + (i === catIdx ? " is-current" : ""));
-            b.innerHTML = (c.icon ? TV.icon(c.icon, 26) : "") + "<span class='set2__catlbl'>" + esc(c.label) + "</span>" + (c.badge ? "<i class='set2__dot'></i>" : "");
+            b.innerHTML = (c.icon ? TV.icon(c.icon, 26) : "") +
+                "<span class='set2__catinfo'><span class='set2__catlbl'>" + esc(c.label) + "</span>" +
+                (c.desc ? "<span class='set2__catsub'>" + esc(c.desc) + "</span>" : "") + "</span>" +
+                (c.badge ? "<i class='set2__dot'></i>" : "") +
+                "<span class='set2__chev'>" + TV.icon("chevron", 24) + "</span>";
             b._catIdx = i;
             b._catRun = (function (idx) {
                 return function () {
                     if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view") TV.shell.go("settings", true);
                     catIdx = idx;
                     pane = onTouch() ? "right" : "left";
+                    mobileDrill = true;
                     redraw(0);
                 };
             })(i);
@@ -1814,7 +1819,15 @@
         left.appendChild(catsBox);
         left.appendChild(catDescEl);
         var right = el("div", "set2__right");
-        rightHeadEl = el("div", "set2__head", (curCat.icon ? TV.icon(curCat.icon, 30) : "") + "<span>" + esc(curCat.label) + "</span>");
+        rightHeadEl = el("div", "set2__head",
+            "<span class='set2__back'>\u2039</span>" +
+            (curCat.icon ? TV.icon(curCat.icon, 30) : "") +
+            "<span>" + esc(curCat.label) + "</span>");
+        rightHeadEl._backRun = function () {
+            mobileDrill = false;
+            pane = "left";
+            redraw(0);
+        };
         listWrap = el("div", "sheet__listwrap set2__listwrap");
         listEl = el("div", "sheet__list");
         listWrap.appendChild(listEl);
@@ -1933,6 +1946,10 @@
             visible = true;
             TV.bg("", "dark");
             if (!pages.length) pages = [mainPage()];
+            if (pages.length === 1 && document.body && document.body.classList.contains("is-portrait")) {
+                mobileDrill = false;
+                pane = "left";
+            }
             redraw();
         },
         hide: function () { visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
@@ -1990,6 +2007,12 @@
         backHandled: function () {
             if (pages.length > 1) { pop(); return true; }
             var p = pages[pages.length - 1];
+            if (p && p.twoPane && mobileDrill && document.body && document.body.classList.contains("is-portrait")) {
+                mobileDrill = false;
+                pane = "left";
+                redraw(0);
+                return true;
+            }
             if (p && p.twoPane && pane === "right") { pane = "left"; paintTwoPaneFocus(); return true; }
             return false;
         },
@@ -2116,7 +2139,7 @@
         var cur = pages[pages.length - 1];
         if (cur && cur.onLeave) cur.onLeave();
         pages = [mainPage()];
-        catIdx = 6; pane = "right";
+        catIdx = 6; pane = "right"; mobileDrill = true;
         TV.shell.go("settings", true);
         redraw(0);
     };

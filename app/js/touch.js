@@ -620,7 +620,7 @@
         var isFs = !!(document.body && document.body.classList.contains("is-fullscreen"));
         var inNative = isFs
             ? !!closest(e.target, ".menu__list, .osd__poplist")
-            : !!closest(e.target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats");
+            : !!closest(e.target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats, .set2__cats");
         if (!inNative && e.cancelable) e.preventDefault();
         if (!touchAxis) {
             var tdx = x - touchStartX, tdy = y - touchStartY;
@@ -938,11 +938,17 @@
 
         var scope = activeRoot();
 
-        // 4. Settings 2-pane category headers (.set2__cat) & rows (.srow): activate directly
+        // 4. Settings 2-pane category headers (.set2__cat), portrait back header (.set2__head) & rows (.srow)
         var scat = closest(target, ".set2__cat");
         if (scat && scope.contains(scat) && scat._catRun) {
             if (TV.sound && TV.sound.tick) TV.sound.tick();
             scat._catRun();
+            return;
+        }
+        var shead = closest(target, ".set2__head");
+        if (shead && scope.contains(shead) && shead._backRun && document.body && document.body.classList.contains("is-portrait")) {
+            if (TV.sound && TV.sound.tick) TV.sound.tick();
+            shead._backRun();
             return;
         }
         var srow = closest(target, ".srow, .setting");
@@ -1196,9 +1202,10 @@
         mUpdate = document.createElement("div");
         mUpdate.className = "mtop__btn mtop__update";
         mUpdate.setAttribute("role", "button");
-        mUpdate.setAttribute("aria-label", (TV.t ? TV.t("Update") : "Update"));
+        var updLbl = (TV.t ? TV.t("Update") : "Update");
+        mUpdate.setAttribute("aria-label", updLbl);
         mUpdate.style.display = "none";
-        mUpdate.innerHTML = (TV.icon && TV.icon("download", 26)) || "↓";
+        mUpdate.innerHTML = ((TV.icon && TV.icon("download", 22)) || "\u2193") + "<span>" + (TV.esc ? TV.esc(updLbl) : updLbl) + "</span>";
         mUpdate.addEventListener("click", function (ev) {
             ev.stopPropagation();
             closeDrawer();

@@ -370,6 +370,12 @@ body.is-portrait .osd__ratetitle { font-size: 32px; }
 body.is-portrait .osd__ratesub { font-size: 22px; margin-bottom: 24px; }
 body.is-portrait .osd__ratebtns { flex-wrap: wrap; gap: 14px; }
 body.is-portrait .osd__ratebtn { min-width: 150px; height: 64px; font-size: 23px; padding: 0 22px; }
+body.is-mobile-land .osd__ratebox { width: 680px; max-width: 90%; max-height: 86vh; overflow-y: auto; }
+body.is-mobile-land .osd__rateart { height: 150px; }
+body.is-mobile-land .osd__ratebody { padding: 14px 28px 24px; }
+body.is-mobile-land .osd__ratetitle { font-size: 32px; }
+body.is-mobile-land .osd__ratesub { font-size: 20px; margin-bottom: 20px; }
+body.is-mobile-land .osd__ratebtn { height: 60px; font-size: 22px; padding: 0 24px; min-width: 150px; }
 
 /* ---------- 9. Age ratings ---------- */
 .age { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 11px; border-radius: 8px; border: 2px solid rgba(255,255,255,0.75);
@@ -1368,6 +1374,7 @@ body.is-mobile .card { transform-origin: 50% 0; }
 body.is-mobile:not(.reduce-motion) .card.is-focused { transform: scale(1.07); transform-origin: 50% 0; z-index: 4; }
 body.is-mobile.is-light .card.is-focused .card__art { box-shadow: 0 10px 18px -5px rgba(0,0,0,0.68), 0 0 0 1px rgba(255,255,255,0.14) !important; }
 body.is-mobile .card.is-wave { transition: none !important; will-change: transform; }
+body.is-mobile.is-touch-moving .card::before { opacity: 0 !important; transition: none !important; }
 
 /* See All on a phone held sideways: its name, filters and the title's plot below the top bar (still there to go to
    another tab); once the covers are scrolled the bar slides away and all of it moves up into its room */
@@ -1550,7 +1557,10 @@ body.is-touch .osd__pop.is-tone .tone-step { width: 64px; line-height: 62px; }
     box-shadow: 0 10px 26px rgba(0,0,0,0.36);
 }
 .set2__cat.is-focused svg { opacity: 1; }
-.set2__catlbl { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set2__catinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.set2__catlbl { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set2__catsub { display: none; }
+.set2__chev, .set2__back { display: none; }
 .set2__dot {
     flex: none; width: 12px; height: 12px; border-radius: 50%;
     background: #30d158; box-shadow: 0 0 12px rgba(48, 209, 88, 0.85);
@@ -1587,24 +1597,70 @@ body.is-touch .osd__pop.is-tone .tone-step { width: 64px; line-height: 62px; }
     background: #30d158; border-color: #69f08b; color: #07150a;
 }
 .set2__listwrap .srow--action.is-focused .srow__value { color: #07150a; }
-body.is-mobile-land .set2 { left: 26px; right: 26px; top: 106px; bottom: 18px; gap: 22px; }
-body.is-mobile-land .set2__left { width: 320px; gap: 12px; }
-body.is-mobile-land .set2__cats { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 8px; }
-body.is-mobile-land .set2__cat { height: 52px; font-size: 19px; padding: 0 14px; gap: 10px; }
+/* Mobile Landscape 2-pane Settings: large, bold, readable scrollable left-pane headers */
+body.is-mobile-land .set2 { left: 24px; right: 24px; top: 96px; bottom: 16px; gap: 22px; }
+body.is-mobile-land .set2__left { width: 390px; gap: 0; }
+body.is-mobile-land .set2__cats {
+    flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 10px; gap: 8px; border-radius: 22px;
+}
+body.is-mobile-land .set2__cat {
+    flex: none; height: 66px; padding: 0 18px; border-radius: 16px; gap: 14px;
+    font-size: 26px !important; font-weight: 700 !important; color: rgba(255,255,255,0.84);
+}
+body.is-mobile-land .set2__cat svg { width: 26px; height: 26px; }
+body.is-mobile-land .set2__cat.is-current { background: rgba(255,255,255,0.18); color: #fff; font-weight: 800 !important; }
 body.is-mobile-land .set2__desc { display: none; }
-body.is-mobile-land .set2__head { font-size: 24px; padding: 2px 8px 10px; }
+body.is-mobile-land .set2__head { font-size: 32px !important; font-weight: 800; padding: 4px 10px 14px; }
+
+/* Mobile Portrait Settings: native master-detail drill-down (full scrollable 8-category cards -> full options view) */
 body.is-portrait .set2 {
-    left: 16px; right: 16px; top: 104px; bottom: 96px;
-    flex-direction: column; gap: 14px;
+    left: 0; right: 0; top: 96px; bottom: 0;
+    display: block; overflow: hidden;
 }
-body.is-portrait .set2__left { width: 100%; gap: 0; }
+body.is-portrait .set2__left {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    padding: 8px 18px 16px; box-sizing: border-box; gap: 0;
+}
 body.is-portrait .set2__cats {
-    flex-direction: row; overflow-x: auto; overflow-y: hidden;
-    -webkit-overflow-scrolling: touch; padding: 8px; border-radius: 18px; gap: 8px;
+    flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 6px 0 32px; background: transparent; border: 0; border-radius: 0;
 }
-body.is-portrait .set2__cat { flex: none; height: 52px; padding: 0 16px; font-size: 20px; border-radius: 14px; }
+body.is-portrait .set2__cat {
+    flex: none; height: auto; min-height: 92px; padding: 16px 20px; border-radius: 22px; gap: 18px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.10);
+    color: #fff; transform: none !important; box-shadow: none !important;
+}
+body.is-portrait .set2__cat.is-current {
+    background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.18); color: #fff;
+}
+body.is-portrait .set2__cat svg { width: 30px; height: 30px; opacity: 0.92; }
+body.is-portrait .set2__catlbl { font-size: 27px; font-weight: 700; color: #fff; line-height: 1.2; }
+body.is-portrait .set2__catsub {
+    display: block; margin-top: 4px; font-size: 20px; font-weight: 400;
+    color: rgba(255,255,255,0.62); line-height: 1.32; white-space: normal;
+}
+body.is-portrait .set2__chev { display: inline-flex; flex: none; opacity: 0.55; }
 body.is-portrait .set2__desc { display: none; }
-body.is-portrait .set2__head { font-size: 26px; padding: 0 6px 8px; }
+body.is-portrait .set2__right { display: none; }
+body.is-portrait .set2.is-drill .set2__left { display: none; }
+body.is-portrait .set2.is-drill .set2__right {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    padding: 4px 12px 0; box-sizing: border-box;
+}
+body.is-portrait .set2__head {
+    flex: none; height: 74px; padding: 0 12px 10px; gap: 14px;
+    font-size: 30px; font-weight: 800; color: #fff;
+    border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 8px;
+}
+body.is-portrait .set2__back {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 48px; height: 48px; border-radius: 24px;
+    background: rgba(255,255,255,0.12); color: #4cc2ff;
+    font-size: 36px; font-weight: 700; line-height: 1; padding-bottom: 4px; box-sizing: border-box;
+}
+body.is-portrait .set2__listwrap .sheet__list { padding: 4px 6px 120px; }
 
 /* Standalone green Update pill right beside the Profile icon on the top bar */
 .top__center {
@@ -1635,9 +1691,14 @@ body.is-portrait .set2__head { font-size: 26px; padding: 0 6px 8px; }
 body.is-touch .top .top__update { pointer-events: auto !important; }
 body.is-touch.is-fullscreen .top .top__update,
 body.is-touch.has-video:not(.in-live):not(.in-guide) .top .top__update { pointer-events: none !important; }
+body.is-mobile-land .top__center { top: 16px; gap: 12px; }
+body.is-mobile-land .top__update { height: 62px; padding: 0 20px; border-radius: 31px; font-size: 24px; }
 .mtop__update {
-    background: rgba(48, 209, 88, 0.26) !important; color: #9bffb2 !important;
-    border: 1.5px solid rgba(48, 209, 88, 0.72);
+    width: auto !important; padding: 0 20px !important; height: 64px !important; border-radius: 32px !important;
+    gap: 8px; font-size: 22px; font-weight: 700; white-space: nowrap;
+    background: rgba(34, 158, 68, 0.36) !important; color: #a8ffbe !important;
+    border: 1.5px solid rgba(48, 209, 88, 0.78);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.30);
 }
 
 /* SmartTube-style Update / Skip popup (matches Aura TV's frosted glass pill theme) */
@@ -1706,8 +1767,20 @@ body.is-touch.has-video:not(.in-live):not(.in-guide) .top .top__update { pointer
 .alert__box.upd .upd__btns .alert__btn.is-focused {
     transform: scale(1.05);
 }
-body.is-portrait .alert__box.upd .upd__btns { flex-direction: column; gap: 12px; }
-body.is-portrait .alert__box.upd .upd__btns .alert__btn { width: 100%; min-width: 0; }
+body.is-mobile-land .alert__box.upd { padding: 26px 34px 24px; }
+body.is-mobile-land .upd__head { margin-bottom: 14px; gap: 16px; }
+body.is-mobile-land .upd__icon { width: 54px; height: 54px; border-radius: 16px; }
+body.is-mobile-land .upd__title { font-size: 28px; }
+body.is-mobile-land .upd__ver { font-size: 19px; margin-top: 4px; }
+body.is-mobile-land .upd__notes { font-size: 20px; padding: 14px 18px; max-height: 130px; }
+body.is-mobile-land .alert__box.upd .upd__btns { margin-top: 18px; gap: 14px; }
+body.is-mobile-land .alert__box.upd .upd__btns .alert__btn { height: 58px; line-height: 58px; min-width: 170px; font-size: 23px; }
+body.is-portrait .alert__box.upd { padding: 28px 24px 24px; }
+body.is-portrait .upd__title { font-size: 28px; }
+body.is-portrait .upd__ver { font-size: 19px; flex-wrap: wrap; }
+body.is-portrait .upd__notes { font-size: 21px; padding: 14px 16px; }
+body.is-portrait .alert__box.upd .upd__btns { flex-direction: row; gap: 12px; margin-top: 22px; }
+body.is-portrait .alert__box.upd .upd__btns .alert__btn { flex: 1; min-width: 0; padding: 0 18px; height: 64px; line-height: 64px; font-size: 23px; }
 
 /* ---- GENERATED by tools/make-build.py from the gaps above: do not edit ---- */
 .no-gap * { row-gap: 0 !important; column-gap: 0 !important; }
@@ -1957,6 +2030,7 @@ body.is-portrait .alert__box.upd .upd__btns .alert__btn { width: 100%; min-width
 .no-gap .set2__cat > .dot { margin-left: calc(14px + 15px); }
 .no-gap .set2__head > * + * { margin-left: 14px; }
 .no-gap .set2__head > .dot { margin-left: calc(14px + 14px); }
+.no-gap body.is-portrait .set2__cats > * + * { margin-top: 12px; }
 .no-gap .top__center > * + * { margin-left: 14px; }
 .no-gap .top__center > .dot { margin-left: calc(14px + 14px); }
 .no-gap .top__update > * + * { margin-left: 9px; }

@@ -623,6 +623,7 @@
         if (lead !== this.index) {
             if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
             this.index = lead;
+            this._shownIdx = lead;
             if (this.active && this.cards[lead]) this.cards[lead].classList.add("is-focused");
             this.onFocus(lead, this.items[lead], this.cards[lead]);
         }
