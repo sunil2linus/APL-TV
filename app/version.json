@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.71",
+ "version": "1.5.0.72",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Defer update popup until First-Time Setup completes and package latest navigation improvements into 1.5.0.71 APK",
+ "notes": "Per-profile Home setup with no default English language, mobile QR setup option, separated IPTV/key phone page, simplified Hero & See All navigation, and fuller recommendations",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.71",
+   "package": "1.5.0.72",
    "apkUrl": "https://github.com/sunil2linus/APL-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   }
  },
