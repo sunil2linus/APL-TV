@@ -1160,12 +1160,9 @@ body.is-light .card::before, .reduce-motion .card::before { display: none !impor
 /* Light Mode: borderless poster focus with lightweight elevation shadow (zero white fade, no ambient glow) */
 body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 12px 20px -6px rgba(0,0,0,0.68), 0 0 0 1px rgba(255,255,255,0.16) !important; }
 /* Unified GPU compositor cruising: keep the thin white focus outline live on every card, suppress ambient glow while cruising */
-.row.is-stepping .card::before, .row.is-cruising .card::before { opacity: 0 !important; transition: none !important; }
-body:not(.reduce-motion) .row.is-stepping .row__strip,
-body:not(.reduce-motion) .row.is-stepping .card,
-body:not(.reduce-motion) .home.is-stepping { transition: transform 210ms ease-out !important; }
-body:not(.reduce-motion) .row.is-cruising .row__strip { transition: transform 220ms linear !important; }
-body:not(.reduce-motion) .row.is-cruising .card { transition: transform 216ms ease-out !important; }
+.row.is-cruising .card::before { opacity: 0 !important; transition: none !important; }
+body:not(.reduce-motion) .row.is-cruising .row__strip { transition: transform 260ms linear !important; }
+body:not(.reduce-motion) .row.is-cruising .card { transition: transform 240ms ease-out !important; }
 .card.is-wave, .ep.is-wave, .pcard.is-wave { transition: none !important; will-change: transform; }
 body:not(.is-mobile):not(.reduce-motion) .card.is-focused { transform: translate3d(0, -8px, 0) scale(1.1); }
 /* Animations off: no lift, no sheen; clean soft shadow */

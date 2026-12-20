@@ -734,7 +734,7 @@
             var z = Math.max(0, zone);
             return i >= z - 1 && i <= z + (TV.SMALL ? 1 : 2);
         }
-        var artRowTimer = null, preloadTimer = null, lastVertHold = 0, verticalTimer = null;
+        var artRowTimer = null, preloadTimer = null, lastVertHold = 0;
         function preloadNext() {
             preloadTimer = null;
             if (!visible) return;
@@ -1578,7 +1578,7 @@
                 lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
                 clearTimeout(neighborTimer); clearTimeout(artRowTimer); artRowTimer = null;
                 clearTimeout(preloadTimer); preloadTimer = null;
-                clearTimeout(verticalTimer); lastVertHold = 0; page.classList.remove("is-stepping");
+                lastVertHold = 0;
                 if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
             },
@@ -1624,14 +1624,12 @@
                     if (code === K.LEFT || code === K.RIGHT) { emptyNav.move(code === K.LEFT ? "left" : "right"); return true; }
                     return false;
                 }
-                if (code === K.UP || code === K.DOWN) {
-                    var nowV = Date.now(), gap = nowV - lastVertHold;
-                    var held = TV.isHeld && TV.isHeld();
-                    if (held && gap < 230) return true;
+                if ((code === K.UP || code === K.DOWN) && TV.isHeld && TV.isHeld()) {
+                    var nowV = Date.now();
+                    if (nowV - lastVertHold < 230) return true;
                     lastVertHold = nowV;
-                    clearTimeout(verticalTimer);
-                    page.classList.toggle("is-stepping", !!held || gap < 500);
-                    verticalTimer = setTimeout(function () { page.classList.remove("is-stepping"); }, 240);
+                } else if (code === K.UP || code === K.DOWN) {
+                    lastVertHold = Date.now();
                 }
                 if (code === K.UP) {
                     if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);
@@ -1688,7 +1686,7 @@
                     if (heroNav) heroNav.ok();
                     return;
                 }
-                if (strips[zone]) activate(strips[zone].current());
+                if (strips[zone]) { if (strips[zone].flushTapQueue) strips[zone].flushTapQueue(); activate(strips[zone].current()); }
             },
             canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag; },
             longOk: function () {

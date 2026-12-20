@@ -267,7 +267,7 @@
         this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
         this.preloadAll = !!opts.preloadAll;      // Home rows (15 tiles): build and load all tile images so scrolling never hits blank placeholders
         this.index = 0; this.scroll = 0; this.active = false;
-        this._holdDir = 0; this._cruiseTimer = null; this._tapAt = 0; this._lastStepAt = 0; this._cruising = false; this._shownIdx = -1;
+        this._holdDir = 0; this._cruiseTimer = null; this._tapQueue = 0; this._tapAt = 0; this._lastStepAt = 0; this._cruising = false; this._shownIdx = -1;
         this.gap = opts.gap || 36;
         this.left = opts.left === undefined ? 96 : opts.left;
         this.customLeft = opts.left !== undefined;
@@ -345,7 +345,7 @@
             }
         }
     };
-    var STEP_MS = 220, RAPID_TAP_MS = 420;
+    var STEP_MS = 245, RAPID_TAP_MS = 420;
     function waveAllowed() {
         var b = document.body;
         return !!(b && !b.classList.contains("reduce-motion"));
@@ -372,12 +372,13 @@
     Strip.prototype.stopGlide = function () {
         if (this._cruiseTimer) { clearTimeout(this._cruiseTimer); this._cruiseTimer = null; }
         this._holdDir = 0;
-        this._tapAt = 0;
-        if (this._stepTimer) {
-            clearTimeout(this._stepTimer); this._stepTimer = null;
-            this.root.classList.remove("is-stepping");
-        }
+        this._tapQueue = 0;
         this.setCruising(false);
+    };
+    Strip.prototype.flushTapQueue = function () {
+        if (!this._tapQueue) return;
+        var target = TV.clamp(this.index + this._tapQueue, 0, this.items.length - 1);
+        this.focus(target);
     };
     Strip.prototype.desiredScroll = function (pos) {
         var w = this.step(), max = this.maxScroll();
@@ -421,25 +422,39 @@
     };
     Strip.prototype._pumpCruise = function () {
         if (!this.active || !this.cards.length) { this.stopGlide(); return; }
-        // Only physical holds repeat on a timer. Discrete presses never leave pending moves.
-        if (!this._holdDir) { this.stopGlide(); return; }
-        TV.keyAt = Date.now();
-        var nextIdx = this.index + this._holdDir;
+        var d = 0;
+        if (this._holdDir !== 0) {
+            d = this._holdDir;
+            TV.keyAt = Date.now();
+        } else if (this._tapQueue !== 0) {
+            d = this._tapQueue > 0 ? 1 : -1;
+            this._tapQueue -= d;
+        } else {
+            this.setCruising(false);
+            return;
+        }
+        var nextIdx = this.index + d;
         if (nextIdx < 0 || nextIdx >= this.items.length) {
-            this.stopGlide();
+            this._holdDir = 0;
+            this._tapQueue = 0;
+            this.setCruising(false);
             TV.sound.edge();
             return;
         }
+        var isLast = this._holdDir === 0 && this._tapQueue === 0;
+        // On the final landing step, exit linear cruise so the GPU compositor eases smoothly into place
+        this.setCruising(!isLast && waveAllowed());
         this._lastStepAt = Date.now();
         this._stepFocus(nextIdx, false);
         TV.sound.tick();
-        this._scheduleCruise();
+        if (!isLast) this._scheduleCruise();
     };
     Strip.prototype.holdHoriz = function (dir) {
         if (dir !== 0) {
             if (!this.active || !this.cards.length || !waveAllowed()) return false;
             if ((dir < 0 && this.index <= 0) || (dir > 0 && this.index >= this.items.length - 1)) return false;
             this._holdDir = dir;
+            this._tapQueue = 0;
             this.setCruising(true);
             this._scheduleCruise();
             return true;
@@ -488,20 +503,26 @@
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);
     };
-    // Commit selection synchronously. CSS can retarget a running transition without replaying taps.
+    // Unified 100% GPU compositor navigation: single taps, rapid 2-3 taps, and press-and-hold all run on
+    // Chromium's compositor thread with zero 60fps JS rAF loop and immediate focus outline on every card.
     Strip.prototype.move = function (d) {
+        var now = Date.now();
+        if (waveAllowed() && this.active) {
+            if (this._cruising || this._cruiseTimer || (this._tapAt && (now - this._tapAt) < RAPID_TAP_MS)) {
+                if ((this._tapQueue > 0 && d < 0) || (this._tapQueue < 0 && d > 0)) this._tapQueue = 0;
+                var target = this.index + this._tapQueue + d;
+                if (target < 0 || target >= this.items.length) return false;
+                this._tapQueue += d;
+                this._tapAt = now;
+                this._scheduleCruise();
+                return true;
+            }
+        }
         var i = this.index + d;
         if (i < 0 || i >= this.items.length) return false;
-        var now = Date.now();
-        var rapid = this.active && waveAllowed() && this._tapAt && now - this._tapAt < RAPID_TAP_MS;
-        this._tapAt = this._lastStepAt = now;
-        if (rapid) {
-            var self = this;
-            this.root.classList.add("is-stepping");
-            clearTimeout(this._stepTimer);
-            this._stepTimer = setTimeout(function () { self.root.classList.remove("is-stepping"); }, 220);
-        }
-        this._stepFocus(i, false);
+        this._tapAt = now;
+        this._lastStepAt = now;
+        this.focus(i);
         TV.sound.tick();
         return true;
     };
