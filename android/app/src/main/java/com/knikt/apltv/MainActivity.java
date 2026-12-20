@@ -46,6 +46,8 @@ public class MainActivity extends Activity {
     private Helper helper;
     private volatile boolean editing = false;
     private volatile String displayMode = "auto";
+    private volatile boolean apkUpdating = false;
+    private volatile String pendingApkUrl = null;
     // What APL TV was opened for (APL Launcher's Top Shelf: resume=<title>, channel=<channel>…), read once by the page
     private volatile String request = "";
 
@@ -93,6 +95,7 @@ public class MainActivity extends Activity {
         VodTrace.init(this);
         VodTrace.log("LIFECYCLE", "onCreate mobile=" + isMobileMode() + " sdk=" + Build.VERSION.SDK_INT);
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
+        cleanupUpdateCache();
         displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
         if (!isMobileMode()) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
@@ -940,6 +943,191 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void clearVodLog() {
             VodTrace.clear(MainActivity.this);
         }
+        @JavascriptInterface public boolean canInstallApks() {
+            return canRequestInstalls();
+        }
+        @JavascriptInterface public void openUnknownSources() {
+            openUnknownSourcesSettings();
+        }
+        @JavascriptInterface public void installApkUpdate(String urlStr) {
+            downloadAndInstallApk(urlStr);
+        }
+    }
+
+    private boolean canRequestInstalls() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls();
+    }
+
+    private void cleanupUpdateCache() {
+        try {
+            java.io.File dir = new java.io.File(getCacheDir(), "updates");
+            if (!dir.isDirectory()) return;
+            java.io.File[] files = dir.listFiles();
+            if (files == null) return;
+            for (java.io.File f : files) {
+                if (f.isFile() && f.getName().startsWith("aura-tv-update.apk")) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void emitUpdateState(String state, int pct, long loaded, long total, String error) {
+        if (web == null) return;
+        runOnUiThread(() -> {
+            if (web == null) return;
+            try {
+                JSONObject o = new JSONObject();
+                o.put("state", state);
+                o.put("pct", pct);
+                o.put("loaded", loaded);
+                o.put("total", total);
+                o.put("error", error != null ? error : "");
+                web.evaluateJavascript("window.__aplUpdateState&&__aplUpdateState(" + o.toString() + ")", null);
+            } catch (Throwable ignored) {}
+        });
+    }
+
+    private void openUnknownSourcesSettings() {
+        runOnUiThread(() -> {
+            try {
+                Intent permIntent = new Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        android.net.Uri.parse("package:" + getPackageName()));
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(permIntent);
+            } catch (Throwable t) {
+                try {
+                    Intent fallback = new Intent(
+                            android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.parse("package:" + getPackageName()));
+                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(fallback);
+                } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    private boolean isAllowedApkUrl(String urlStr) {
+        try {
+            android.net.Uri u = android.net.Uri.parse(urlStr);
+            if (u == null || !"https".equalsIgnoreCase(u.getScheme())) return false;
+            String host = u.getHost();
+            if (host == null) return false;
+            String h = host.toLowerCase(java.util.Locale.US);
+            return "github.com".equals(h) || h.endsWith(".github.com") || h.endsWith(".githubusercontent.com");
+        } catch (Throwable ignored) { return false; }
+    }
+
+    private void downloadAndInstallApk(final String urlStr) {
+        if (apkUpdating) return;
+        if (!isAllowedApkUrl(urlStr)) {
+            emitUpdateState("error", 0, 0, 0, "Invalid update URL");
+            return;
+        }
+        if (!canRequestInstalls()) {
+            pendingApkUrl = urlStr;
+            emitUpdateState("permission", 0, 0, 0, "");
+            openUnknownSourcesSettings();
+            return;
+        }
+        pendingApkUrl = null;
+        apkUpdating = true;
+        emitUpdateState("downloading", 0, 0, 0, "");
+        new Thread(() -> {
+            java.io.File partFile = null;
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.io.File dir = new java.io.File(getCacheDir(), "updates");
+                if (!dir.exists() && !dir.mkdirs()) throw new java.io.IOException("Cannot create update cache directory");
+                partFile = new java.io.File(dir, "aura-tv-update.apk.part");
+                java.io.File apkFile = new java.io.File(dir, "aura-tv-update.apk");
+                if (partFile.exists()) //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                if (apkFile.exists()) //noinspection ResultOfMethodCallIgnored
+                    apkFile.delete();
+
+                String curUrl = urlStr;
+                for (int hop = 0; hop < 6; hop++) {
+                    if (!isAllowedApkUrl(curUrl)) throw new java.io.IOException("Untrusted redirect URL");
+                    conn = (java.net.HttpURLConnection) new java.net.URL(curUrl).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setRequestProperty("User-Agent", "AuraTV-Updater");
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.isEmpty()) throw new java.io.IOException("Empty redirect");
+                        curUrl = new java.net.URL(new java.net.URL(curUrl), loc).toString();
+                        continue;
+                    }
+                    if (code != 200) throw new java.io.IOException("HTTP " + code);
+                    break;
+                }
+                if (conn == null) throw new java.io.IOException("Too many redirects");
+
+                long total = conn.getContentLengthLong();
+                long loaded = 0;
+                int lastPct = -1;
+                long lastEmit = 0;
+                byte[] buf = new byte[32768];
+                byte[] head = new byte[2];
+                int headRead = 0;
+                try (java.io.InputStream in = conn.getInputStream();
+                     java.io.FileOutputStream out = new java.io.FileOutputStream(partFile)) {
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        if (headRead < 2) {
+                            int take = Math.min(2 - headRead, n);
+                            System.arraycopy(buf, 0, head, headRead, take);
+                            headRead += take;
+                        }
+                        out.write(buf, 0, n);
+                        loaded += n;
+                        int pct = total > 0 ? (int) Math.min(99, (loaded * 100L) / total) : 0;
+                        long now = android.os.SystemClock.uptimeMillis();
+                        if (pct != lastPct && (now - lastEmit >= 160 || pct - lastPct >= 3)) {
+                            lastPct = pct;
+                            lastEmit = now;
+                            emitUpdateState("downloading", pct, loaded, total, "");
+                        }
+                    }
+                    out.getFD().sync();
+                }
+                if (loaded < 100000 || headRead < 2 || head[0] != 'P' || head[1] != 'K') {
+                    throw new java.io.IOException("Downloaded file is not a valid APK");
+                }
+                if (!partFile.renameTo(apkFile)) {
+                    throw new java.io.IOException("Could not finalize update file");
+                }
+                partFile = null;
+                emitUpdateState("installing", 100, loaded, total > 0 ? total : loaded, "");
+                final java.io.File readyApk = apkFile;
+                runOnUiThread(() -> {
+                    try {
+                        android.net.Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
+                                MainActivity.this, getPackageName() + ".fileprovider", readyApk);
+                        Intent install = new Intent(Intent.ACTION_VIEW)
+                                .setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(install);
+                    } catch (Throwable t) {
+                        emitUpdateState("error", 0, 0, 0, t.getMessage() != null ? t.getMessage() : "Could not open installer");
+                    }
+                });
+            } catch (Throwable t) {
+                if (partFile != null && partFile.exists()) //noinspection ResultOfMethodCallIgnored
+                    partFile.delete();
+                emitUpdateState("error", 0, 0, 0, t.getMessage() != null ? t.getMessage() : "Download failed");
+            } finally {
+                if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
+                apkUpdating = false;
+            }
+        }, "aura-apk-update").start();
     }
 
     @Override protected void onPause() {
@@ -950,7 +1138,15 @@ public class MainActivity extends Activity {
         web.evaluateJavascript("window.TV&&TV.shelfNow&&TV.shelfNow()", null);
         // Keep WebView alive onPause so system settings overlays (e.g. projector/TV picture settings) never pause playback
     }
-    @Override protected void onResume() { super.onResume(); VodTrace.log("LIFECYCLE", "onResume"); }
+    @Override protected void onResume() {
+        super.onResume();
+        VodTrace.log("LIFECYCLE", "onResume");
+        String retryUrl = pendingApkUrl;
+        if (retryUrl != null && canRequestInstalls()) {
+            pendingApkUrl = null;
+            downloadAndInstallApk(retryUrl);
+        }
+    }
     @Override protected void onStop() { super.onStop(); visible = false; VodTrace.log("LIFECYCLE", "onStop"); if (player != null) player.suspend(); }
     @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */

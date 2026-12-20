@@ -1,20 +1,17 @@
 /* ============================================================
-   updater.js: APL TV's automatic updates, from GitHub (the same system as
-   APL Launcher).
+   updater.js: SmartTube-style in-app APK & OTA updates from GitHub.
 
-   On the screen, 30 s after start-up and then every 6 hours: reads
-   app/version.json in APL TV's GitHub repository. If the version is
-   newer, downloads the code, the styles and the page (a few hundred KB),
-   keeps them on the screen (boot.js runs them from then on), then
-   restarts APL TV as soon as nothing is playing or open (otherwise at
-   the next start). Your playlists and settings are not touched.
-
-   Each TV reads its own part of version.json ("platforms": tizen, webos,
-   android). An update that changes a TV's own installed part (Samsung:
-   permissions in config.xml, the helper service; LG: its package; Android:
-   the app) cannot be done this way: a message then asks, just once, to run
-   APL Launcher Setup again (Samsung) or to install the new .ipk / .apk.
-   An update can also be held for one TV ("off").
+   On startup (6 s after launch) and every 6 hours: reads app/version.json
+   from GitHub.
+   - If a newer Android APK is verified on release `aura-tv-latest`, shows
+     a green Update button beside the Profile icon and pops up a D-pad-
+     friendly Update / Skip dialog (suppressed per version if skipped).
+     Clicking Update downloads the signed APK directly into app cache
+     with a live progress bar and hands it to Android's system installer
+     via FileProvider (prompting for "Install unknown apps" once if needed).
+   - If a newer web OTA bundle is available (and no newer APK is needed),
+     shows the green Update button and Update / Skip popup; clicking Update
+     downloads the files with live progress and reloads cleanly.
    ============================================================ */
 (function (global) {
     "use strict";
@@ -23,7 +20,16 @@
     if (!U) return;
 
     var busy = false;
+    var avail = null;           // { kind: "apk"|"ota", version, notes, apkUrl, manifest, baseUrl, loader }
+    var modal = null;           // active Update/Skip dialog state
+    var promptTimer = null;
+    var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/aura-tv-latest";
+    var DEFAULT_APK = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/download/aura-tv-latest/aura-tv-android.apk";
+
     function raw() { return global.TV_UPDATE_RAW || U.RAW; }      // a test build may point elsewhere (dev.local.js)
+    function el(tag, cls, html) { return TV.el(tag, cls, html); }
+    function esc(s) { return TV.esc(s); }
+    function cleanNotes(s) { return String(s || "").replace(/^(?:Aura|APL) TV [\d.]+:\s*/i, "").trim(); }
 
     function getText(url) {
         return global.fetch(url + (url.indexOf("?") > -1 ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" })
@@ -46,6 +52,11 @@
         throw new Error(T("not enough space on the screen"));
     }
 
+    function notifyUi() {
+        if (TV.shell && TV.shell.updateBadge) TV.shell.updateBadge();
+        if (TV.settings && TV.settings.updatesChanged) TV.settings.updatesChanged();
+    }
+
     /* On manual check, resolve latest commit SHA via GitHub API to bypass raw.githubusercontent.com's 5-min Fastly cache */
     function resolveBase(manual) {
         if (!manual || global.TV_UPDATE_RAW || !U.REPO || !U.BRANCH) return Promise.resolve(raw());
@@ -57,6 +68,14 @@
               sha = String(sha || "").trim();
               return /^[0-9a-f]{40}$/i.test(sha) ? "https://raw.githubusercontent.com/" + U.REPO + "/" + sha + "/app/" : raw();
           }, function () { return raw(); });
+    }
+
+    function canDirectApk() {
+        return !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.installApkUpdate);
+    }
+
+    function skipKey(info) {
+        return info ? (info.kind + ":" + info.version) : "";
     }
 
     /* manual: asked from Settings (messages shown) */
@@ -77,67 +96,325 @@
             });
         }).then(function (result) {
             var v = result.version, pkgNeed = result.available;
-            if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
-                if (pkgNeed === null) {
-                    if (manual) TV.toast(T("The Android download is not confirmed yet. Check again later."));
-                } else if (pkgNeed) { if (manual || TV.pref("packageToldV2") !== pkgNeed) { TV.setPref("packageToldV2", pkgNeed); packageToast(pkgNeed); } }
-                else if (manual && pkgUnknown) TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
-                else if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
+            var mine = (v && v.platforms && v.platforms[TV.PLATFORM]) || {};
+            var notes = cleanNotes((mine && mine.notes) || (v && v.notes) || "");
+            var apkUrl = (v && v.platforms && v.platforms.android && v.platforms.android.apkUrl) || DEFAULT_APK;
+
+            // 1. Verified Android APK update takes top priority (bundles latest native + web code together)
+            if (pkgNeed) {
+                avail = { kind: "apk", version: pkgNeed, notes: notes, apkUrl: apkUrl, manifest: v, baseUrl: baseUrl };
+                notifyUi();
+                if (TV.pref("packageToldV2") !== pkgNeed) {
+                    TV.setPref("packageToldV2", pkgNeed);
+                    if (!TV.$ || !TV.$("alert")) packageToast(pkgNeed);
+                }
+                if (manual || TV.pref("skippedUpdateVer") !== skipKey(avail)) {
+                    schedulePrompt(manual);
+                }
                 return;
             }
-            // This TV's own part of the update: Samsung, LG and Android each have their own installed
-            // part, so their own minimum version, and an update can be held for one of them
-            var mine = (v.platforms && v.platforms[TV.PLATFORM]) || {};
+
+            // 2. Check for a newer web OTA bundle
+            if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
+                avail = null;
+                notifyUi();
+                if (pkgNeed === null) {
+                    if (manual) TV.toast(T("The Android download is not confirmed yet. Check again later."));
+                } else if (manual && pkgUnknown) {
+                    TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
+                } else if (manual) {
+                    TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
+                }
+                return;
+            }
             if (mine.off) {
                 TV.log("update " + v.version + " is not out for " + TV.PLATFORM + " yet");
+                avail = null;
+                notifyUi();
                 if (manual) TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
                 return;
             }
             var reinstall = mine.reinstall || (v.platforms ? null : v.reinstall);
             var loader = mine.loader || v.loader || 1;
-            if (mine.notes) v.notes = mine.notes;
-            // A version that failed to start is not downloaded again and again
             var prev = null;
             try { prev = JSON.parse(global.localStorage.getItem(U.KEY) || "null"); } catch (e) {}
             if (prev && prev.bad && prev.version === v.version && !manual) return;
+
             if (loader > U.LOADER || (reinstall && U.cmp(reinstall, U.installed) > 0)) {
+                if (TV.ANDROID) {
+                    avail = { kind: "apk", version: v.version, notes: notes, apkUrl: apkUrl, manifest: v, baseUrl: baseUrl };
+                    notifyUi();
+                    if (manual || TV.pref("skippedUpdateVer") !== skipKey(avail)) schedulePrompt(manual);
+                    return;
+                }
                 if (manual || TV.pref("updateNotified") !== v.version) {
                     TV.setPref("updateNotified", v.version);
                     TV.toast(TV.WEBOS ? T("APL TV {v} is out: install its new .ipk once", { v: v.version })
-                           : TV.ANDROID ? T("APL TV {v} is out: install its new .apk once", { v: v.version })
                                       : T("APL TV {v} is out: install it once with APL Launcher Setup on the PC", { v: v.version }));
                 }
                 return;
             }
-            var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
-            var files = {};
-            return Promise.all(paths.map(function (p) { return getText(baseUrl + p).then(function (t) { files[p] = t; }); })).then(function () {
-                save({ version: v.version, loader: loader, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
-                TV.log("update " + v.version + " downloaded");
-                var notes = (v.notes || "").replace(/^(?:Aura|APL) TV [\d.]+:\s*/i, "");
-                TV.toast(notes ? T("APL TV {v} is ready: {notes}", { v: v.version, notes: notes }) : T("APL TV {v} is ready", { v: v.version }));
-                // the package warning is not marked shown here: only "ready" was said. It comes after the restart,
-                // at the next check (1.5.0.15 audit F8: it was marked shown and never came)
-                restartWhenIdle(manual);
-            });
+
+            avail = { kind: "ota", version: v.version, notes: notes, manifest: v, baseUrl: baseUrl, loader: loader };
+            notifyUi();
+            if (manual || TV.pref("skippedUpdateVer") !== skipKey(avail)) {
+                schedulePrompt(manual);
+            }
         }).catch(function (e) {
             TV.log("update check failed: " + (e && e.message));
             if (manual) TV.toast(T("Update failed: {error}. Try again later.", { error: (e && e.message) || T("no network") }));
         }).then(function () {
             busy = false;
-            // Settings open: its Updates part shows what the check found (1.5.0.15 audit F7: the Install row only came
-            // after leaving Settings and coming back)
-            if (TV.settings && TV.settings.updatesChanged) TV.settings.updatesChanged();
+            notifyUi();
         });
     }
 
+    function schedulePrompt(manual) {
+        if (!TV.$ || !TV.$("alert")) return;
+        clearTimeout(promptTimer);
+        if (manual) { promptUpdate(true); return; }
+        var tries = 0;
+        function wait() {
+            if (!avail || modal) return;
+            var playing = !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen());
+            var alertOpen = !!(TV.$("alert") && TV.$("alert").classList.contains("is-open"));
+            var menuOpen = !!(TV.$("menu") && TV.$("menu").classList.contains("is-open"));
+            var setupOpen = !!(TV.firstRun && TV.firstRun.away && TV.firstRun.away());
+            if (playing || alertOpen || menuOpen || setupOpen) {
+                if (++tries < 30) promptTimer = setTimeout(wait, 2500);
+                return;
+            }
+            promptUpdate(false);
+        }
+        promptTimer = setTimeout(wait, 600);
+    }
+
+    function fmtMb(bytes) {
+        if (!bytes || bytes <= 0) return "";
+        return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+    }
+
+    /* SmartTube-style Update / Skip popup with live progress bar */
+    function promptUpdate(manual) {
+        var info = avail;
+        if (!info && TV.ANDROID) {
+            var need = packageNeeded();
+            if (need) info = { kind: "apk", version: need, notes: "", apkUrl: DEFAULT_APK };
+        }
+        if (!info) {
+            if (manual) check(true);
+            return;
+        }
+        if (modal && modal.close) modal.close();
+
+        var root = TV.$("alert");
+        if (!root) return;
+        root.innerHTML = "";
+
+        var isApk = info.kind === "apk";
+        var curVer = isApk ? (installedPackage() || U.running) : U.running;
+        var box = el("div", "alert__box upd");
+
+        var head = el("div", "upd__head");
+        head.innerHTML =
+            "<div class='upd__icon'>" + TV.icon("download", 34) + "</div>" +
+            "<div class='upd__titles'>" +
+                "<div class='upd__title'>" + esc(T("Update Available")) + "</div>" +
+                "<div class='upd__ver'><span class='upd__badge'>" + esc(isApk ? T("APK Update") : T("OTA Update")) + "</span>" +
+                    "<span>v" + esc(curVer) + " → v" + esc(info.version) + "</span></div>" +
+            "</div>";
+        box.appendChild(head);
+
+        var notesEl = el("div", "upd__notes", esc(info.notes || T("A new update is ready to download and install. Your playlists and settings stay.")));
+        box.appendChild(notesEl);
+        if (info.notes) box.appendChild(el("div", "upd__sub", esc(T("Your playlists and settings stay."))));
+
+        var progWrap = el("div", "upd__prog");
+        var progTop = el("div", "upd__progtop");
+        var statusEl = el("span", "upd__status", "");
+        var pctEl = el("span", "upd__pct", "");
+        progTop.appendChild(statusEl); progTop.appendChild(pctEl);
+        var track = el("div", "upd__track");
+        var barFill = el("div", "upd__fill");
+        track.appendChild(barFill);
+        progWrap.appendChild(progTop);
+        progWrap.appendChild(track);
+        box.appendChild(progWrap);
+
+        var btns = el("div", "alert__buttons upd__btns");
+        var btnUpdate = el("div", "alert__btn upd__primary", esc(T("Update")));
+        var btnSkip = el("div", "alert__btn", esc(T("Skip")));
+        btns.appendChild(btnUpdate);
+        btns.appendChild(btnSkip);
+        box.appendChild(btns);
+        root.appendChild(box);
+        root.classList.add("is-open");
+
+        var nav = null;
+        var state = {
+            info: info,
+            downloading: false,
+            progWrap: progWrap,
+            statusEl: statusEl,
+            pctEl: pctEl,
+            barFill: barFill,
+            btnUpdate: btnUpdate,
+            btnSkip: btnSkip,
+            close: function () {
+                if (modal === state) modal = null;
+                root.classList.remove("is-open");
+                if (nav) TV.popNav(nav);
+            }
+        };
+        modal = state;
+
+        function setProgress(pct, statusText, rightText, isError) {
+            progWrap.classList.add("is-on");
+            progWrap.classList.toggle("is-error", !!isError);
+            barFill.style.width = Math.max(0, Math.min(100, pct || 0)) + "%";
+            statusEl.textContent = statusText || "";
+            pctEl.textContent = rightText || (typeof pct === "number" && pct > 0 ? pct + "%" : "");
+        }
+
+        function startUpdate() {
+            if (state.downloading) return;
+            if (isApk) {
+                if (canDirectApk()) {
+                    state.downloading = true;
+                    btnUpdate.textContent = T("Downloading update…");
+                    btnSkip.textContent = T("Hide");
+                    setProgress(2, T("Downloading update…"), "0%", false);
+                    try {
+                        global.APLAndroid.installApkUpdate(info.apkUrl || DEFAULT_APK);
+                    } catch (e) {
+                        state.downloading = false;
+                        btnUpdate.textContent = T("Try Again");
+                        setProgress(0, (e && e.message) || "Download failed", "", true);
+                    }
+                    return;
+                }
+                // Installed APK is older than 1.5.0.61 (no native FileProvider installer yet): fall back to QR / download link
+                state.close();
+                showPackage();
+                return;
+            }
+            // OTA download with live progress
+            runOtaUpdate(info, state, setProgress);
+        }
+
+        function skipOrHide() {
+            if (!state.downloading) TV.setPref("skippedUpdateVer", skipKey(info));
+            state.close();
+        }
+
+        state.setProgress = setProgress;
+        state.startUpdate = startUpdate;
+
+        nav = new TV.Nav({
+            onSelect: function (i) {
+                if (i === 0) startUpdate();
+                else if (i === 1) skipOrHide();
+                else if (i === 2) { state.close(); showPackage(); }
+            },
+            onBack: function () { skipOrHide(); }
+        });
+        state.nav = nav;
+        state.btns = btns;
+        state.tiles = [btnUpdate, btnSkip];
+        TV.pushNav(nav);
+        nav.setTiles(state.tiles, 0);
+    }
+
+    function runOtaUpdate(info, state, setProgress) {
+        var v = info.manifest, baseUrl = info.baseUrl || raw();
+        var paths = (v.scripts || []).concat(v.styles || []).filter(function (p) { return !/\.local\./.test(p) && /^(js|css)\/[\w.-]+\.(js|css)$/.test(p); });
+        if (!paths.length) {
+            state.close();
+            TV.toast(T("Update failed: {error}. Try again later.", { error: "empty manifest" }));
+            return;
+        }
+        state.downloading = true;
+        state.btnUpdate.textContent = T("Downloading update…");
+        state.btnSkip.textContent = T("Hide");
+        setProgress(2, T("Downloading update…"), "0%", false);
+
+        var files = {}, done = 0, total = paths.length;
+        Promise.all(paths.map(function (p) {
+            return getText(baseUrl + p).then(function (t) {
+                files[p] = t;
+                done++;
+                var pct = Math.min(98, Math.round((done / total) * 100));
+                if (modal === state) setProgress(pct, T("Downloading update…"), pct + "%", false);
+            });
+        })).then(function () {
+            save({ version: v.version, loader: info.loader || 1, scripts: v.scripts, styles: v.styles, body: v.body || null, files: files, at: Date.now() });
+            TV.log("update " + v.version + " downloaded");
+            avail = null;
+            notifyUi();
+            if (modal === state) setProgress(100, T("Restarting…"), "100%", false);
+            setTimeout(function () {
+                if (TV.blackbox) TV.blackbox.end("update");
+                global.location.reload();
+            }, 650);
+        }).catch(function (e) {
+            state.downloading = false;
+            if (modal === state) {
+                state.btnUpdate.textContent = T("Try Again");
+                state.btnSkip.textContent = T("Skip");
+                setProgress(0, T("Update failed: {error}. Try again later.", { error: (e && e.message) || T("no network") }), "", true);
+            } else {
+                TV.toast(T("Update failed: {error}. Try again later.", { error: (e && e.message) || T("no network") }));
+            }
+        });
+    }
+
+    /* Native Android APK download & install progress callback (MainActivity.java) */
+    global.__aplUpdateState = function (st) {
+        if (!st || !st.state) return;
+        if (!modal) {
+            if (st.state === "error") TV.toast(T("Update failed: {error}. Try again later.", { error: st.error || T("no network") }));
+            return;
+        }
+        if (st.state === "permission") {
+            modal.downloading = false;
+            modal.btnUpdate.textContent = T("Update");
+            modal.btnSkip.textContent = T("Skip");
+            modal.setProgress(0, T("Enable “Install unknown apps” for Aura TV in Android settings, then return here."), "", false);
+            return;
+        }
+        if (st.state === "downloading") {
+            modal.downloading = true;
+            modal.btnUpdate.textContent = T("Downloading update…");
+            modal.btnSkip.textContent = T("Hide");
+            var right = (st.pct || 0) + "%";
+            if (st.loaded > 0) right += " · " + fmtMb(st.loaded) + (st.total > 0 ? " / " + fmtMb(st.total) : "");
+            modal.setProgress(st.pct || 0, T("Downloading update…"), right, false);
+            return;
+        }
+        if (st.state === "installing") {
+            modal.downloading = false;
+            modal.btnUpdate.textContent = T("Installing…");
+            modal.btnSkip.textContent = T("Hide");
+            modal.setProgress(100, T("Opening Android installer… Tap Install to update."), "100%", false);
+            return;
+        }
+        if (st.state === "error") {
+            modal.downloading = false;
+            modal.btnUpdate.textContent = T("Try Again");
+            modal.btnSkip.textContent = T("Skip");
+            modal.setProgress(0, T("Update failed: {error}. Try again later.", { error: st.error || T("no network") }), "", true);
+            if (modal.tiles.length === 2 && modal.btns && modal.nav) {
+                var btnLink = el("div", "alert__btn", esc(T("Download Link")));
+                modal.btns.appendChild(btnLink);
+                modal.tiles.push(btnLink);
+                modal.nav.setTiles(modal.tiles, 0);
+            }
+        }
+    };
+
     /* Android: the app package installed (APLAndroid.version(), the APK's versionName) against the one the newest
-       version wants ("package" in version.json's android part: the last version that changed android/). The web part
-       updates by itself on an older package and works there, but what came in the package (1.5.0.11's phone QR codes,
-       1.5.0.12's banner) only comes with the new .apk. 1.5.0.12 said "up to date" on a 1.5.0.4 package running the
-       1.5.0.12 web part (1.5.0.12 audit R4). Returns the package wanted, or "" when the installed one will do. */
+       version wants ("package" in version.json's android part: the last version that changed android/). */
     function installedPackage() { try { var A = global.APLAndroid; return A && A.version ? String(A.version() || "") : ""; } catch (e) { return ""; } }
-    /* pkgUnknown: a package is wanted but the installed one's version can't be read: not said to be "up to date" */
     var pkgUnknown = false;
     function packageNeed(v) {
         pkgUnknown = false;
@@ -176,11 +453,12 @@
     function packageToast(need) {
         TV.toast(T("Install the app package {v} (.apk) once for its own changes: Settings › Updates.", { v: minimum(need) }));
     }
-    /* Settings › Updates: where the new .apk is (a code to scan, the link) */
-    var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/aura-tv-latest";
-    /* The installed package opens the release page itself from 1.5.0.20 (MainActivity openLink). Older ones only
-       open YouTube links: their phones get the link to copy and a code to scan instead of a button that did nothing
-       (1.5.0.18 audit U1). */
+    function packageNeeded() {
+        var p = TV.pref("packageNeeded") || "", h = installedPackage();
+        return p && TV.pref("packageVerified") === p && h && U.cmp(p, h) > 0 ? p : "";
+    }
+
+    /* Fallback download page / QR dialog (for older APKs without FileProvider or when direct download fails) */
     var OPENS_PAGES = "1.5.0.20";
     function canOpenPage() {
         var have = installedPackage();
@@ -195,9 +473,7 @@
     }
     function showPackage(o) {
         o = o || {};
-        var need = TV.pref("packageNeeded") || "", have = installedPackage() || "?";
-        // phones: short, the link always on screen (selectable), OK in sight (1.5.0.15 audit F7: in landscape the QR
-        // code pushed OK below the box). TVs: a code to scan with a phone.
+        var need = TV.pref("packageNeeded") || (avail && avail.version) || "", have = installedPackage() || "?";
         if (TV.touchOn && TV.touchOn()) {
             var opens = canOpenPage() && !o.failed, buttons = [];
             if (opens) buttons.push({ label: T("Open the Download Page"), run: function () { if (!openLink(RELEASE)) showPackage({ failed: true }); } });
@@ -228,14 +504,12 @@
                    message: T("This screen runs version {run} with app package {have}. Version {v}'s own changes come with its .apk: download aura-tv-android.apk from this page and install it over this one. Your playlists and settings stay.", { run: U.running, have: have, v: need || "?" }),
                    node: linkBox(true) });
     }
-    /* true: the page opened */
     function openLink(url) {
         var A = global.APLAndroid;
         if (A && A.openLink) { try { if (A.openLink(url)) return true; } catch (e) {} }
         if (!TV.ANDROID && global.open) { global.open(url, "_blank"); return true; }
         return false;
     }
-    /* the link on the clipboard: the WebView's clipboard API where it has one, else a selected text field */
     function copyText(text, done) {
         function old() {
             var ok = false, t = document.createElement("textarea");
@@ -251,20 +525,6 @@
         old();
     }
 
-    /* Restarts on Home with nothing open, or while APL TV is in the background */
-    function restartWhenIdle(manual) {
-        var step = manual ? 2000 : 5000;
-        setTimeout(function wait() {
-            var hidden = document.hidden;
-            var idle = TV.shell && TV.shell.current() === "home" &&
-                       TV.topNav && TV.topNav() === TV.shell.screen &&
-                       !TV.osd.isOpen() && !TV.detail.isOpen() && !(TV.multiview && TV.multiview.isOpen());
-            if (!hidden && !idle) { setTimeout(wait, step); return; }
-            if (TV.blackbox) TV.blackbox.end("update");
-            global.location.reload();
-        }, manual ? 2000 : 4000);
-    }
-
     /* Back to the version installed by APL Launcher Setup (or by hand) */
     function reset() {
         try { global.localStorage.removeItem(U.KEY); } catch (e) {}
@@ -272,12 +532,26 @@
         setTimeout(function () { if (TV.blackbox) TV.blackbox.end("reset"); global.location.reload(); }, 1200);
     }
 
+    // Restore already-verified APK need immediately on boot so the green Update button can appear without waiting
+    (function initCachedNeed() {
+        if (!TV.ANDROID) return;
+        var need = packageNeeded();
+        if (need) avail = { kind: "apk", version: need, notes: "", apkUrl: DEFAULT_APK };
+    })();
+
     function auto() { if (TV.pref("autoUpdate")) check(false); }
-    setTimeout(auto, 30000);
+    setTimeout(auto, typeof document !== "undefined" ? 6000 : 30000);
     setInterval(auto, 6 * 3600 * 1000);
 
-    TV.updater = { check: check, reset: reset, running: function () { return U.running; },
-                   packageNeeded: function () { var p = TV.pref("packageNeeded") || "", h = installedPackage(); return p && TV.pref("packageVerified") === p && h && U.cmp(p, h) > 0 ? p : ""; },
-                   showPackage: showPackage,
-                   installed: function () { return U.installed; }, fromBundle: function () { return U.fromBundle; } };
+    TV.updater = {
+        check: check,
+        reset: reset,
+        running: function () { return U.running; },
+        available: function () { return avail; },
+        promptUpdate: promptUpdate,
+        packageNeeded: packageNeeded,
+        showPackage: showPackage,
+        installed: function () { return U.installed; },
+        fromBundle: function () { return U.fromBundle; }
+    };
 })(window);

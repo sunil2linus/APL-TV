@@ -12,7 +12,6 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     TV.VERSION = "1.5.0";
-    TV.DONATE = "https://ko-fi.com/knikt";     // the Ko-fi page for donations (Settings > About, README, .github/FUNDING.yml)
     var BASE = [
         { id: "search", icon: "search", label: T("Search") },
         { id: "home", label: T("Home") },
@@ -22,7 +21,8 @@
         { id: "movies", label: T("Movies") },
         { id: "series", label: T("Series") },
         { id: "settings", icon: "gear", label: T("Settings") },
-        { id: "profile", label: "Profile" }        // js/profiles.js: the avatar of the profile watching, OK = switch
+        { id: "profile", label: "Profile" },       // js/profiles.js: the avatar of the profile watching, OK = switch
+        { id: "update", icon: "download", label: T("Update") }  // js/updater.js: green pill beside Profile when an update is ready
     ];
     var TABS = BASE.slice(), mediaIds = "";
     var tabEls = [], tabIndex = 0, focusOn = "tabs", current = null;
@@ -31,8 +31,13 @@
     function buildTabs() {
         var media = TV.library ? TV.library.tabs() : [];
         mediaIds = media.map(function (t) { return t.id + "=" + t.label; }).join(",");
+        var hasUpd = !!(TV.updater && TV.updater.available && TV.updater.available());
         // Settings > Display > Sports Tab off (#25): no Sports tab, and nothing of Sports ever loads (it loads when shown)
-        var base = BASE.filter(function (t) { return (t.id !== "sports" || TV.pref("sportsTab") !== false) && (t.id !== "profile" || !!TV.profiles); });
+        var base = BASE.filter(function (t) {
+            return (t.id !== "sports" || TV.pref("sportsTab") !== false) &&
+                   (t.id !== "profile" || !!TV.profiles) &&
+                   (t.id !== "update" || hasUpd);
+        });
         // little memory (core.js TV.SMALL): the TV guide off takes its tab away too
         if (TV.SMALL && TV.pref("tvGuide") === false) base = base.filter(function (t) { return t.id !== "guide"; });
         // Settings > Display > Guide Tab off (#48)
@@ -43,7 +48,11 @@
         nav.innerHTML = "";
         tabEls = TABS.map(function (t) {
             if (t.id === "profile") t.label = TV.profiles.active().name;
-            var e = el("div", "tab" + (t.id === "profile" ? " tab--profile" : ""), t.id === "profile" ? TV.profiles.avatar(null, 44) : t.icon ? TV.icon(t.icon, 30) : esc(t.label));
+            var cls = "tab" + (t.id === "profile" ? " tab--profile" : t.id === "update" ? " tab--update" : "");
+            var body = t.id === "profile" ? TV.profiles.avatar(null, 44)
+                     : t.id === "update" ? (TV.icon("download", 22) + "<span>" + esc(t.label) + "</span>")
+                     : t.icon ? TV.icon(t.icon, 30) : esc(t.label);
+            var e = el("div", cls, body);
             e.setAttribute("data-tab-id", t.id);
             e.setAttribute("role", "tab");
             e.setAttribute("aria-label", t.label || t.id);
@@ -65,9 +74,10 @@
 
     /* The profile pill opens the profile picker (no page of its own). Settings from a Kids profile with a
        parent PIN: the PIN first. */
-    function gated(id) { return id === "profile" || (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()); }
+    function gated(id) { return id === "profile" || id === "update" || (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()); }
     function go(id, enter) {
         if (id === "profile") { if (TV.profiles) TV.profiles.picker(); return; }
+        if (id === "update") { if (TV.updater && TV.updater.promptUpdate) TV.updater.promptUpdate(true); return; }
         if (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()) {
             TV.profiles.unlock(function () { go(id, enter); }, function () { paintTabs(); });
             return;
@@ -179,6 +189,7 @@
         focusOn: function () { return focusOn; },
         current: function () { return current; },
         retab: function () { if (tabEls.length) retab(); },
+        updateBadge: function () { if (tabEls.length) retab(); },
         refreshView: function () { if (current && TV.topNav() === screen) { var v = viewOf(current); if (v.show) v.show(); if (focusOn === "view") v.enter(); else v.blur(); paintTabs(); } }
     };
 

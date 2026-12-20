@@ -11,6 +11,7 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, heroIcon, heroDesc, listWrap, listEl, nav, pages = [], visible = false, pollTimer = null;
+    var pane = "left", catIdx = 0, catEls = [], catIds = [], catDescEl = null, rightHeadEl = null;
     /* Opened from the first-run setup (js/firstrun.js): the page at this depth is the bottom one, and Back from it
        (or a playlist added) goes back to the setup, never to Settings' main page */
     var setupFrom = 0;
@@ -54,20 +55,13 @@
     function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free"; }
     function typeIcon(s) { return s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
     function mainPage() {
-        var rows = [{ section: T("Playlists") }];
-        D.sources().forEach(function (s) {
-            rows.push({ label: s.name, value: fmtCount(s), acc: "chevron", icon: typeIcon(s),
-                desc: typeLabel(s) + (s.error ? "\n" + s.error : "") + (s.at ? "\n" + T("Updated {d}", { d: new Date(s.at).toLocaleString(TV.locale) }) : "") +
-                      (s.account && s.account.exp ? "\n" + T("Subscription ends {d}", { d: new Date(s.account.exp).toLocaleDateString(TV.locale) }) : ""),
-                run: function () { push(sourcePage(s.id)); } });
-        });
-        if (D.sources().length) rows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
-            run: function () { push(editPhonePage()); } });
-        rows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
+        var generalRows = [];
+        if (TV.firstRun) generalRows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron",
+            desc: T("Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start."),
+            run: function () { TV.firstRun.open(null, true); } });
         if (TV.profiles) {
             var ap = TV.profiles.active();
-            rows.push({ section: "Profiles" });
-            rows.push({ label: "Profiles", icon: "star", acc: "chevron", value: ap.name + (ap.kids ? " (Kids)" : ""),
+            generalRows.push({ label: "Profiles", icon: "star", acc: "chevron", value: ap.name + (ap.kids ? " (Kids)" : ""),
                 desc: "Each profile has its own Continue Watching, My List, favorites and Home categories. Kids profiles show family & animation titles only.",
                 run: function () { push(profilesPage()); } });
         }
@@ -76,26 +70,55 @@
             var hcSummary = (hcCfg.categories || hcCfg.languages || []).map(function (c) {
                 return c.kind === "genre" ? hc.genreName(c.id) : hc.langName(c.code);
             }).join(", ");
-            rows.push({ section: "Home Screen" });
-            rows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary,
+            generalRows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary,
                 desc: "Add languages and genre categories (like Horror, Thriller, Action), choose Movies or Series, and sort their order.",
                 run: function () { push(homeConfigPage()); } });
         }
-        // Service Provider, TMDB and the subtitle sites' keys together, the scrapers that use them right after
+        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"]];
+        generalRows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski" }[TV.pref("language")] || T("Automatic"), desc: T("APL TV restarts in the new language."),
+            run: function () {
+                var was = TV.pref("language");
+                choose(T("Language"), "language", LANGUAGES, function () {
+                    if (TV.pref("language") !== was) setTimeout(function () { global.location.reload(); }, 300);
+                });
+            } });
+        generalRows.push({ label: T("Time Format"), value: TV.pref("timeFormat") === "12" ? "12 h" : "24 h", run: function () { TV.setPref("timeFormat", TV.pref("timeFormat") === "12" ? "24" : "12"); redraw(); } });
+        generalRows.push(toggleRow(T("Sports Tab"), "sportsTab", T("The Sports tab in the top bar. Off: it goes away, and Sports loads nothing at all."), function () { TV.shell.retab(); }));
+        generalRows.push(toggleRow(T("Guide Tab"), "guideTab", T("The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on."), function () { TV.shell.retab(); }));
+        var code = TV.voice ? TV.voice.relayCode() : "";
+        generalRows.push({ label: T("Alexa Skill"), value: code ? T("On") : T("Off"), acc: "chevron",
+            desc: code ? T("Say: “Alexa, ask APL TV to search Dragon Ball”. The code to put in your APL TV skill:") + "\n" + code
+                       : T("With your own APL TV skill for Alexa (see the README): “Alexa, ask APL TV to search Dragon Ball”. Pause, play and next episode work without it."),
+            run: function () {
+                var items = [{ label: code ? T("New Code") : T("Turn On"), run: function () { TV.voice.newRelayCode(); redraw(); } }];
+                if (code) items.push({ label: T("Turn Off"), danger: true, run: function () { TV.voice.setRelayCode(""); redraw(); } });
+                TV.menu(T("Alexa Skill"), items);
+            } });
+
+        var sourceRows = [{ section: T("Playlists") }];
+        D.sources().forEach(function (s) {
+            sourceRows.push({ label: s.name, value: fmtCount(s), acc: "chevron", icon: typeIcon(s),
+                desc: typeLabel(s) + (s.error ? "\n" + s.error : "") + (s.at ? "\n" + T("Updated {d}", { d: new Date(s.at).toLocaleString(TV.locale) }) : "") +
+                      (s.account && s.account.exp ? "\n" + T("Subscription ends {d}", { d: new Date(s.account.exp).toLocaleDateString(TV.locale) }) : ""),
+                run: function () { push(sourcePage(s.id)); } });
+        });
+        sourceRows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
+        if (D.sources().length) sourceRows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
+            run: function () { push(editPhonePage()); } });
+        sourceRows.push({ label: T("Refresh All Playlists"), icon: "refresh", run: function () { refreshAll(); } });
+
         var hasDebrid = !!(TV.ANDROID && global.APLAndroid && global.APLAndroid.debridStatus);
         var dst = { rd: false, tb: false, scrapers: false };
         if (hasDebrid) {
             try { dst = JSON.parse(global.APLAndroid.debridStatus() || "{}") || dst; } catch (e) {}
-            rows.push({ section: "Service Provider & API Keys" });
+            sourceRows.push({ section: "Service Provider & API Keys" });
             if (dst.scrapers && !global.APLAndroid.scrapeWithStatusAsync) {
-                rows.push({ label: "Android APK update needed",
+                sourceRows.push({ label: "Android APK update needed",
                     desc: "Install the latest Aura TV APK to get native scraper cooldown reporting." });
             } else if (dst.scrapers && !global.APLAndroid.setScraperIndexes) {
-                rows.push({ label: "Android APK update needed",
+                sourceRows.push({ label: "Android APK update needed",
                     desc: "Install the latest Aura TV APK to add the Torrentio and TorrentsDB indexes to the built-in scrapers." });
             }
-            /* One service's key (Real-Debrid or TorBox). A phone: the key typed here, in the app's own dialog.
-               A TV: from your phone (QR code) or with the remote, as before. */
             function debridKey(label, service, connected, row) {
                 if (onTouch()) {
                     debridPrompt(service, label.replace(" API Key", ""), connected, function () { redraw(); });
@@ -155,7 +178,7 @@
                 TV.menu(label, items);
             }
             var dsNames = [dst.rd ? "Real-Debrid" : "", dst.tb ? "TorBox" : ""].filter(Boolean);
-            rows.push({
+            sourceRows.push({
                 label: "Service Provider",
                 value: dsNames.length ? dsNames.join(" · ") : "Not set",
                 acc: "chevron",
@@ -167,42 +190,72 @@
                     ]);
                 }
             });
+            sourceRows.push({
+                label: "Built-in On-Device Scrapers",
+                value: dst.scrapers ? "On" : "Off",
+                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio, TorrentsDB and StremThru Torz indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
+                run: function () {
+                    var nextOn = !dst.scrapers;
+                    global.APLAndroid.setScrapersEnabled(nextOn);
+                    if (TV.stremio) {
+                        if (nextOn && TV.stremio.clearMisses) TV.stremio.clearMisses();
+                        else if (TV.stremio.clearHas) TV.stremio.clearHas();
+                    }
+                    redraw();
+                }
+            });
+            if (dst.scrapers && global.APLAndroid.setScraperIndexes && TV.stremio && TV.stremio.setMediaFusion) {
+                var mf = TV.load("mfIndex", "");
+                sourceRows.push({ label: "MediaFusion index", value: mf ? "Configured" : "Optional", acc: "chevron",
+                    desc: "Use a trusted MediaFusion instance that supplies torrent hashes for Play and Versions. The public ElfHosted instance disables this mode.",
+                    run: function () {
+                        function saveIndex(value) {
+                            if (!TV.stremio.setMediaFusion(value)) { TV.toast("Use a compatible HTTPS manifest URL."); return; }
+                            TV.toast(value ? "Index saved" : "Index removed");
+                            redraw();
+                        }
+                        TV.fieldPrompt({ title: "MediaFusion index", secret: true, value: mf,
+                            message: "Enter a P2P manifest URL from your instance. Do not enter a debrid key or a debrid profile.",
+                            placeholder: "https://host/profile/manifest.json", okLabel: "Save",
+                            extra: mf ? [{ label: "Remove index", run: function () { saveIndex(""); } }] : [],
+                            onSave: function (value) { if (value.trim()) saveIndex(value.trim()); }
+                        });
+                    }
+                });
+            }
+        } else {
+            sourceRows.push({ section: "API Keys" });
         }
-        if (!hasDebrid) rows.push({ section: "API Keys" });
         var src = TV.meta.keySource();
-        rows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
+        sourceRows.push({ label: T("TMDB Key"), value: src === "setup" ? T("From APL Launcher Setup") : (src ? "••••••••" : T("Not set")), acc: src === "setup" ? undefined : "chevron",
             desc: T("Plots, pictures, ratings, genres and More Like This come from TMDB. Get a free key at themoviedb.org › Settings › API, then type it here."),
             run: function (row) {
                 if (src === "setup") return;
                 if (onTouch()) { tmdbPrompt(function () { redraw(); }); return; }
-                // typed with the remote here, or on the phone (the key alone: the playlist fields stay empty)
                 TV.menu(T("TMDB Key"), [{ label: T("With the Remote"), icon: "keyboard", run: function () { remote(row); } },
                                         { label: T("From Your Phone"), icon: "phone", run: function () { push(phonePage(null, "tmdb")); } }]);
             } });
         function remote(row) {
-                edit(row, { value: TV.load("tmdbKey", ""), onDone: function (v) {
-                    v = String(v || "").replace(/\s+/g, "");
-                    if (!v) { TV.save("tmdbKey", ""); TV.meta.setKey(""); redraw(); return; }
-                    TV.meta.testKey(v).then(function (ok) {
-                        if (!ok) { TV.toast(T("TMDB did not accept this key.")); redraw(); return; }
-                        TV.save("tmdbKey", v); TV.meta.setKey(v);
-                        if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
-                        TV.toast(T("TMDB key saved"));
-                        redraw();
-                    });
-                } });
+            edit(row, { value: TV.load("tmdbKey", ""), onDone: function (v) {
+                v = String(v || "").replace(/\s+/g, "");
+                if (!v) { TV.save("tmdbKey", ""); TV.meta.setKey(""); redraw(); return; }
+                TV.meta.testKey(v).then(function (ok) {
+                    if (!ok) { TV.toast(T("TMDB did not accept this key.")); redraw(); return; }
+                    TV.save("tmdbKey", v); TV.meta.setKey(v);
+                    if (TV.views && TV.views.home && TV.views.home.refresh) TV.views.home.refresh();
+                    TV.toast(T("TMDB key saved"));
+                    redraw();
+                });
+            } });
         }
-        // Aura TV: SubDL, a second online subtitle provider next to OpenSubtitles (js/subfind.js); free key at subdl.com
         var subdlKey = TV.load("subdlKey", "");
-        rows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
+        sourceRows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
             desc: "Online subtitles from SubDL as well as OpenSubtitles, ranked together (made for this file first, then release match). Get a free key at subdl.com › Panel › API.",
             run: function (row) { subKey(row, "SubDL", "subdlKey"); } });
         var ssKey = TV.load("subsourceKey", "");
-        rows.push({ label: "SubSource API Key", value: ssKey ? "••••••••" : T("Not set"), acc: "chevron",
+        sourceRows.push({ label: "SubSource API Key", value: ssKey ? "••••••••" : T("Not set"), acc: "chevron",
             desc: "Online subtitles from SubSource too (many Asian and regional films). Get a free key at subsource.net › Dashboard › API. Subtitle Cat is searched without a key.",
             run: function (row) { subKey(row, "SubSource", "subsourceKey"); } });
-        /* A subtitle site's key, like Real-Debrid's and TorBox's: a phone types it in the app's dialog; a TV takes it
-           from your phone (QR code, an APK from 1.4.17.224 on) or with the remote */
         function subKey(row, name, store) {
             var cur = TV.load(store, "");
             function put(v) {
@@ -223,71 +276,33 @@
             if (cur) items.push({ label: "Remove Key", danger: true, run: function () { put(""); } });
             TV.menu(name + " API Key", items);
         }
-        if (hasDebrid) {
-            rows.push({
-                label: "Built-in On-Device Scrapers",
-                value: dst.scrapers ? "On" : "Off",
-                desc: "Find streams directly on this device using your Real-Debrid or TorBox key, even without a Stremio account: Torrentio, TorrentsDB and StremThru Torz indexes plus Knaben, The Pirate Bay and EZTV, merged and ranked like AIOStreams. Your key never leaves this device.",
-                run: function () {
-                    var nextOn = !dst.scrapers;
-                    global.APLAndroid.setScrapersEnabled(nextOn);
-                    if (TV.stremio) {
-                        if (nextOn && TV.stremio.clearMisses) TV.stremio.clearMisses();
-                        else if (TV.stremio.clearHas) TV.stremio.clearHas();
-                    }
-                    redraw();
-                }
-            });
-            if (dst.scrapers && global.APLAndroid.setScraperIndexes && TV.stremio && TV.stremio.setMediaFusion) {
-                var mf = TV.load("mfIndex", "");
-                rows.push({ label: "MediaFusion index", value: mf ? "Configured" : "Optional", acc: "chevron",
-                    desc: "Use a trusted MediaFusion instance that supplies torrent hashes for Play and Versions. The public ElfHosted instance disables this mode.",
-                    run: function () {
-                        function saveIndex(value) {
-                            if (!TV.stremio.setMediaFusion(value)) { TV.toast("Use a compatible HTTPS manifest URL."); return; }
-                            TV.toast(value ? "Index saved" : "Index removed");
-                            redraw();
-                        }
-                        TV.fieldPrompt({ title: "MediaFusion index", secret: true, value: mf,
-                            message: "Enter a P2P manifest URL from your instance. Do not enter a debrid key or a debrid profile.",
-                            placeholder: "https://host/profile/manifest.json", okLabel: "Save",
-                            extra: mf ? [{ label: "Remove index", run: function () { saveIndex(""); } }] : [],
-                            onSave: function (value) { if (value.trim()) saveIndex(value.trim()); }
-                        });
-                    }
-                });
+
+        var playbackRows = [];
+        playbackRows.push({
+            label: "Preferred Quality",
+            value: { highest: "Highest (4K / HDR)", "1080p": "Prefer 1080p", auto: T("Automatic") }[TV.pref("preferredQuality")] || "Highest (4K / HDR)",
+            acc: "chevron",
+            desc: "Choose whether automatic Play prefers 4K / HDR streams, 1080p (faster start & less bandwidth), or automatic selection. Manual choices in Versions always take priority.",
+            run: function () {
+                choose("Preferred Quality", "preferredQuality", [
+                    ["highest", "Highest Quality (4K / HDR)"],
+                    ["1080p", "Prefer 1080p (Faster)"],
+                    ["auto", T("Automatic")]
+                ]);
             }
-        }
-        rows.push({ section: T("Playback") });
-        rows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
-        rows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
-        rows.push(toggleRow(T("Sort the Categories"), "tidyCats", T("Your screen's language first, adult ones last. Off: the order of your playlist."), function () { D.rebuild(); }));
-        rows.push(toggleRow(T("Tidy the Names"), "tidyNames", T("Country and quality tags (FR|, FHD, 4K…) taken out of the names. Off: the names of your playlist."), function () { D.rebuild(); }));
-        rows.push(toggleRow(T("Group HD, FHD and 4K"), "mergeQuality", T("One line per channel, the best quality first. Hold OK on it to choose another."), function () { D.rebuild(); }));
-        rows.push({ label: T("Channel Order"), value: TV.pref("chanOrder") === "az" ? T("A to Z") : T("Playlist Order"),
-            desc: T("In Live TV, the TV Guide and your favorites. A to Z: by name. Playlist order: as your provider ordered them (and you, for your favorites and groups)."),
-            run: function () { TV.setPref("chanOrder", TV.pref("chanOrder") === "az" ? "list" : "az"); D.rebuild(); redraw(); } });
-        rows.push({ label: T("Audio Language"), value: langLabel(TV.pref("audioLang")), acc: "chevron", desc: T("The language movies and series start in, when the video has it."),
-            run: function () { choose(T("Audio Language"), "audioLang", [["auto", T("Screen Language")], ["orig", T("Original Version")]].concat(langChoices())); } });
-        rows.push({ label: T("Second Audio Language"), value: langLabel(TV.pref("audioLang2")), acc: "chevron", desc: T("Used when the first language is not in the video."),
-            run: function () { choose(T("Second Audio Language"), "audioLang2", [["none", T("None")], ["orig", T("Original Version")]].concat(langChoices())); } });
-        rows.push({ label: T("Subtitles"), value: langLabel(TV.pref("subLang"), true), acc: "chevron", desc: T("Automatic: subtitles in your language only when the sound is in another language."),
-            run: function () { choose(T("Subtitles"), "subLang", [["auto", T("Automatic")], ["off", T("Off")]].concat(langChoices())); } });
-        rows.push({ label: T("Second Subtitle Language"), value: langLabel(TV.pref("subLang2"), true), acc: "chevron", desc: T("Used when the first subtitle language is not in the video."),
-            run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
-        rows.push({ label: T("Subtitle Style"), acc: "chevron", icon: "cc", desc: T("Size, colour, background and position of the subtitles."), run: function () { push(subStylePage()); } });
-        rows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
-        rows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
-        rows.push({ label: T("Live Stream Format"), value: TV.pref("liveFormat") === "m3u8" ? "HLS (m3u8)" : "MPEG-TS", desc: T("For Xtream accounts. Try HLS if channels stutter or do not start."),
-            // your choice: APL TV no longer changes it by itself (a frozen picture, HLS refused; js/live.js)
-            run: function () { TV.setPref("liveFormat", TV.pref("liveFormat") === "m3u8" ? "ts" : "m3u8"); TV.setPref("liveFormatMine", 1); redraw(); } });
-        rows.push({ label: T("Picture Size"), value: { fit: T("Fit to Screen"), fill: T("Fill the Screen"), auto: T("Original Shape") }[TV.pref("pictureMode")] || T("Fit to Screen"), acc: "chevron", icon: "aspect",
+        });
+        if (TV.netSpeed) playbackRows.push({ label: T("Connection Speed"), value: TV.netSpeed.label(), acc: "chevron",
+            desc: T("Measured while you watch, from the stream itself, and updated every play. Play takes the best quality this speed keeps up with. OK measures again from the next play."),
+            run: function () { TV.netSpeed.forget(); TV.toast(T("Speed is measured again on the next play")); redraw(); } });
+        playbackRows.push({ label: T("Picture Size"), value: { fit: T("Fit to Screen"), fill: T("Fill the Screen"), auto: T("Original Shape") }[TV.pref("pictureMode")] || T("Fit to Screen"), acc: "chevron", icon: "aspect",
             desc: T("How movies, series and channels fill the screen. Also in the player, third button at the top right."),
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
+        playbackRows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
+        var engine = "media3";
         if (TV.ANDROID) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
-            var engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
-            rows.push({
+            engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
+            playbackRows.push({
                 label: "VOD Player Engine",
                 value: engine === "exo_sdr" ? "ExoPlayer SDR (Experimental)" : "ExoPlayer (Default)",
                 acc: "chevron",
@@ -307,11 +322,11 @@
                 TV.tone.fields.forEach(function (field) {
                     var v = TV.tone.read(field), text = "";
                     field.options.forEach(function (o) { if (o[0] === v) text = o[1]; });
-                    rows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
+                    playbackRows.push({ label: field.label, value: text, acc: "chevron", desc: field.help,
                         run: function () { choose(field.label, field.key, field.options); } });
                 });
                 var sdrWin = TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default";
-                rows.push({
+                playbackRows.push({
                     label: "SDR Render Resolution (Experimental)",
                     value: sdr4k === "4k" ? "True 4K Buffer (3840\u00d72160)" : "1080p Layout (Default)",
                     acc: "chevron",
@@ -323,7 +338,7 @@
                         ]);
                     }
                 });
-                rows.push({
+                playbackRows.push({
                     label: "SDR Output Color Gamut (Experimental)",
                     value: sdrColor === "p3" ? "Display-P3 Wide SDR" : (sdrColor === "bt2020" ? "BT.2020 Non-Linear SDR" : "Rec.709 (Default)"),
                     acc: "chevron",
@@ -336,7 +351,7 @@
                         ]);
                     }
                 });
-                rows.push({
+                playbackRows.push({
                     label: "SDR Window Color Mode (Experimental)",
                     value: sdrWin === "wide" ? "Wide Color Gamut" : "Default (sRGB UI)",
                     acc: "chevron",
@@ -348,75 +363,91 @@
                         ]);
                     }
                 });
-                rows.push({ label: "P8 timing diagnostics", value: TV.pref("sdrTiming") === "on" ? "On" : "Off",
+                playbackRows.push({ label: "P8 timing diagnostics", value: TV.pref("sdrTiming") === "on" ? "On" : "Off",
                     acc: "chevron", desc: "Count possible metadata headers and compare timestamps during clear Profile 8 conversion. No effect on color. Starts on next play.",
                     run: function () { choose("P8 timing diagnostics", "sdrTiming", [["off","Off"],["on","On"]]); } });
             }
+            if (engine === "media3") playbackRows.push({
+                label: "Dolby Vision Profile 7 (Default ExoPlayer)",
+                value: TV.pref("dvP7Mode") === "hdr10" ? "Use HDR10 base layer" : "Native Dolby Vision (Default)",
+                acc: "chevron",
+                desc: "Choose native Dolby Vision or the HDR10 base layer for Profile 7 movies in the default player.",
+                run: function () {
+                    choose("Dolby Vision Profile 7 (ExoPlayer)", "dvP7Mode", [
+                        ["native", "Native Dolby Vision (Default)"],
+                        ["hdr10", "Use HDR10 base layer"]
+                    ], function () {
+                        try {
+                            if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
+                                global.webapis.avplay.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native");
+                            }
+                        } catch (e) {}
+                    });
+                }
+            });
+            playbackRows.push({
+                label: "Match Content Frame Rate",
+                value: { off: T("Off"), seamless: "Seamless Only", always: "Always" }[TV.pref("matchFrameRate")] || T("Off"),
+                acc: "chevron",
+                desc: "Matches your TV or projector refresh rate to the video (e.g. 24 Hz for movies). Off avoids HDMI blackouts on start/stop; Seamless Only switches without a blackout on supported Android 12+ TVs.",
+                run: function () {
+                    choose("Match Content Frame Rate", "matchFrameRate", [
+                        ["off", T("Off") + " (Recommended)"],
+                        ["seamless", "Seamless Only (Android 12+)"],
+                        ["always", "Always (May brief HDMI blackout)"]
+                    ], function () {
+                        try {
+                            if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
+                                global.webapis.avplay.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off");
+                            }
+                        } catch (e) {}
+                    });
+                }
+            });
         }
-        if (TV.ANDROID && engine === "media3") rows.push({
-            label: "Dolby Vision Profile 7 (Default ExoPlayer)",
-            value: TV.pref("dvP7Mode") === "hdr10" ? "Use HDR10 base layer" : "Native Dolby Vision (Default)",
-            acc: "chevron",
-            desc: "Choose native Dolby Vision or the HDR10 base layer for Profile 7 movies in the default player.",
-            run: function () {
-                choose("Dolby Vision Profile 7 (ExoPlayer)", "dvP7Mode", [
-                    ["native", "Native Dolby Vision (Default)"],
-                    ["hdr10", "Use HDR10 base layer"]
-                ], function () {
-                    try {
-                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
-                            global.webapis.avplay.setStreamingProperty("AURA_DV_P7", TV.pref("dvP7Mode") || "native");
-                        }
-                    } catch (e) {}
-                });
-            }
-        });
-        if (TV.ANDROID) rows.push({
-            label: "Match Content Frame Rate",
-            value: { off: T("Off"), seamless: "Seamless Only", always: "Always" }[TV.pref("matchFrameRate")] || T("Off"),
-            acc: "chevron",
-            desc: "Matches your TV or projector refresh rate to the video (e.g. 24 Hz for movies). Off avoids HDMI blackouts on start/stop; Seamless Only switches without a blackout on supported Android 12+ TVs.",
-            run: function () {
-                choose("Match Content Frame Rate", "matchFrameRate", [
-                    ["off", T("Off") + " (Recommended)"],
-                    ["seamless", "Seamless Only (Android 12+)"],
-                    ["always", "Always (May brief HDMI blackout)"]
-                ], function () {
-                    try {
-                        if (global.webapis && global.webapis.avplay && global.webapis.avplay.setStreamingProperty) {
-                            global.webapis.avplay.setStreamingProperty("AURA_AFR", TV.pref("matchFrameRate") || "off");
-                        }
-                    } catch (e) {}
-                });
-            }
-        });
-        rows.push({
-            label: "Preferred Quality",
-            value: { highest: "Highest (4K / HDR)", "1080p": "Prefer 1080p", auto: T("Automatic") }[TV.pref("preferredQuality")] || "Highest (4K / HDR)",
-            acc: "chevron",
-            desc: "Choose whether automatic Play prefers 4K / HDR streams, 1080p (faster start & less bandwidth), or automatic selection. Manual choices in Versions always take priority.",
-            run: function () {
-                choose("Preferred Quality", "preferredQuality", [
-                    ["highest", "Highest Quality (4K / HDR)"],
-                    ["1080p", "Prefer 1080p (Faster)"],
-                    ["auto", T("Automatic")]
-                ]);
-            }
-        });
-        // fork: the speed Play goes by (js/netspeed.js); OK forgets it, the next play measures again
-        if (TV.netSpeed) rows.push({ label: T("Connection Speed"), value: TV.netSpeed.label(), acc: "chevron",
-            desc: T("Measured while you watch, from the stream itself, and updated every play. Play takes the best quality this speed keeps up with. OK measures again from the next play."),
-            run: function () { TV.netSpeed.forget(); TV.toast(T("Speed is measured again on the next play")); redraw(); } });
-        // Android's player can shift the sound against the picture (Samsung's and LG's can't: their own sound settings do it)
-        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) rows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
+
+        var audioRows = [];
+        audioRows.push({ label: T("Audio Language"), value: langLabel(TV.pref("audioLang")), acc: "chevron", desc: T("The language movies and series start in, when the video has it."),
+            run: function () { choose(T("Audio Language"), "audioLang", [["auto", T("Screen Language")], ["orig", T("Original Version")]].concat(langChoices())); } });
+        audioRows.push({ label: T("Second Audio Language"), value: langLabel(TV.pref("audioLang2")), acc: "chevron", desc: T("Used when the first language is not in the video."),
+            run: function () { choose(T("Second Audio Language"), "audioLang2", [["none", T("None")], ["orig", T("Original Version")]].concat(langChoices())); } });
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.audioDelay) audioRows.push({ label: T("Sound Delay (AV Sync)"), value: delayLabel(+TV.pref("audioDelay") || 0), acc: "chevron",
             desc: T("When the sound and the picture don't match: later if you hear the words before the lips move, earlier if after. Applies at once, even while watching."),
             run: function () { choose(T("Sound Delay (AV Sync)"), "audioDelay", delaySteps().map(function (n) { return [n, delayLabel(n)]; })); } });
-        rows.push({ section: T("Display") });
+        audioRows.push({ label: T("Subtitles"), value: langLabel(TV.pref("subLang"), true), acc: "chevron", desc: T("Automatic: subtitles in your language only when the sound is in another language."),
+            run: function () { choose(T("Subtitles"), "subLang", [["auto", T("Automatic")], ["off", T("Off")]].concat(langChoices())); } });
+        audioRows.push({ label: T("Second Subtitle Language"), value: langLabel(TV.pref("subLang2"), true), acc: "chevron", desc: T("Used when the first subtitle language is not in the video."),
+            run: function () { choose(T("Second Subtitle Language"), "subLang2", [["off", T("None")]].concat(langChoices())); } });
+        audioRows.push({ label: T("Subtitle Style"), acc: "chevron", icon: "cc", desc: T("Size, colour, background and position of the subtitles."), run: function () { push(subStylePage()); } });
+
+        var liveRows = [{ section: T("Live TV") }];
+        liveRows.push(toggleRow(T("Automatic Preview"), "autoPreview", T("In Live TV, staying on a channel plays it behind the list. Off: a channel only plays when you press OK.")));
+        liveRows.push(toggleRow(T("Keep the Channel in the Guide"), "guideKeep", T("In the TV Guide, the channel you were watching keeps playing behind it while you look at the others. OK changes the channel.")));
+        liveRows.push(toggleRow(T("Pause Live TV (Timeshift)"), "timeshift", T("Pause a channel and go back in it (◀ ▶ 10 s): APL TV keeps it from the moment you pause, up to an hour. Play/Pause or the first button of the bar pauses, Stop goes back to live.")));
+        liveRows.push({ label: T("Live Stream Format"), value: TV.pref("liveFormat") === "m3u8" ? "HLS (m3u8)" : "MPEG-TS", desc: T("For Xtream accounts. Try HLS if channels stutter or do not start."),
+            run: function () { TV.setPref("liveFormat", TV.pref("liveFormat") === "m3u8" ? "ts" : "m3u8"); TV.setPref("liveFormatMine", 1); redraw(); } });
+        liveRows.push(toggleRow(T("Sort the Categories"), "tidyCats", T("Your screen's language first, adult ones last. Off: the order of your playlist."), function () { D.rebuild(); }));
+        liveRows.push(toggleRow(T("Tidy the Names"), "tidyNames", T("Country and quality tags (FR|, FHD, 4K…) taken out of the names. Off: the names of your playlist."), function () { D.rebuild(); }));
+        liveRows.push(toggleRow(T("Group HD, FHD and 4K"), "mergeQuality", T("One line per channel, the best quality first. Hold OK on it to choose another."), function () { D.rebuild(); }));
+        liveRows.push({ label: T("Channel Order"), value: TV.pref("chanOrder") === "az" ? T("A to Z") : T("Playlist Order"),
+            desc: T("In Live TV, the TV Guide and your favorites. A to Z: by name. Playlist order: as your provider ordered them (and you, for your favorites and groups)."),
+            run: function () { TV.setPref("chanOrder", TV.pref("chanOrder") === "az" ? "list" : "az"); D.rebuild(); redraw(); } });
+        liveRows.push({ section: T("TV Guide") });
+        liveRows.push(toggleRow(T("TV Guide"), "tvGuide", T("Off: no programmes are downloaded or shown. Lighter on a slow TV, where a large guide keeps the processor busy for minutes."),
+            function () { if (TV.pref("tvGuide")) TV.epg.loadAll(true); else TV.epg.clear(); if (TV.SMALL && TV.shell && TV.shell.retab) TV.shell.retab(); }));
+        if (TV.pref("tvGuide")) liveRows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programmes of the next 24 hours again."), run: function () {
+            TV.toast(T("Updating the TV guide…"));
+            TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); });
+        } });
+        if (TV.pref("tvGuide")) liveRows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
+            desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programmes fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
+
+        var displayRows = [{ section: T("Display") }];
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setDisplayMode) {
             var detTv = false;
             try { detTv = !!(global.APLAndroid.isTv && global.APLAndroid.isTv()); } catch (e) {}
             var dm = TV.pref("displayMode") || "auto";
-            rows.push({
+            displayRows.push({
                 label: "Display Mode",
                 acc: "chevron",
                 value: dm === "tv" ? "TV (16:9)" : dm === "mobile" ? "Mobile (Adaptive)" : T("Automatic") + " · " + (detTv ? "TV" : "Mobile"),
@@ -432,9 +463,8 @@
                 }
             });
         }
-        // js/core.js TV.SMALL: Automatic follows the memory of the device; a change restarts APL TV
         var LIGHT = [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]], ram = TV.RAM_MB ? (TV.RAM_MB / 1024).toFixed(1).replace(".", TV.lang === "en" ? "." : ",") + " " + T("GB") : "";
-        if (TV.ANDROID) rows.push({ label: T("Light Mode"), acc: "chevron",
+        if (TV.ANDROID) displayRows.push({ label: T("Light Mode"), acc: "chevron",
             value: TV.pref("lightMode") === "on" ? T("On") : TV.pref("lightMode") === "off" ? T("Off") : T("Automatic") + " · " + (TV.LOW_RAM ? T("On") : T("Off")),
             desc: T("For a TV or a stick with little memory, or one that lags: Home with 2 catalogs, smaller covers, the playlist refreshed only when nothing plays, the TV guide and the animations off. Automatic: on with 1 GB of memory, off with 2 GB or more.") +
                   (ram ? " " + T("This screen: {ram}.", { ram: ram }) : "") + " " + T("APL TV restarts to apply it."),
@@ -442,89 +472,64 @@
                 var was = TV.pref("lightMode");
                 choose(T("Light Mode"), "lightMode", LIGHT, function () { if (TV.pref("lightMode") !== was) setTimeout(function () { global.location.reload(); }, 300); });
             } });
-        rows.push(toggleRow(T("Sports Tab"), "sportsTab", T("The Sports tab in the top bar. Off: it goes away, and Sports loads nothing at all."), function () { TV.shell.retab(); }));
-        // #48: the Guide tab can go too; Live TV and the player keep showing what's on
-        rows.push(toggleRow(T("Guide Tab"), "guideTab", T("The TV Guide tab in the top bar. Off: it goes away; Live TV and the player still show what's on."), function () { TV.shell.retab(); }));
-        rows.push({ label: T("Adult Content"), value: TV.pref("showAdult") ? T("Shown") : T("Hidden"), desc: T("Categories and channels for adults are hidden everywhere."),
+        displayRows.push(toggleRow(T("Animations"), "motion", T("Off: everything appears at once."), applyMotion));
+        displayRows.push(toggleRow(T("Interface Sounds"), "sounds", T("The sounds of APL Launcher when you move and press OK.")));
+        if (TV.saver) {
+            var scr = TV.saver.screen(), sp = TV.pref("screenSaver");
+            displayRows.push({ label: T("Screen Protection (OLED)"), acc: "chevron",
+                value: sp === "on" ? T("On") : sp === "off" ? T("Off") : sp === "screenoff" && TV.WEBOS ? T("Turn the Screen Off") : T("Automatic") + " (" + (scr.oled ? T("On") : T("Off")) + ")",
+                desc: T("Against burn-in on OLED screens: the interface moves a few pixels every 2 minutes, and after 5 minutes without the remote while nothing plays, pictures from your catalog move slowly with the time. Automatic: on for screens recognised as OLED.") + "\n" +
+                      (scr.oled ? T("This screen: OLED ({model})", { model: scr.model }) : T("This screen: not recognised as OLED ({model})", { model: scr.model || "?" })),
+                run: function () { choose(T("Screen Protection (OLED)"), "screenSaver", [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]].concat(TV.WEBOS ? [["screenoff", T("Turn the Screen Off")]] : [])); } });
+        }
+        displayRows.push({ section: T("Content Filters") });
+        displayRows.push({ label: T("Adult Content"), value: TV.pref("showAdult") ? T("Shown") : T("Hidden"), desc: T("Categories and channels for adults are hidden everywhere."),
             run: function () {
                 if (TV.pref("showAdult")) { TV.setPref("showAdult", false); D.rebuild(); redraw(); return; }
                 TV.alert({ title: T("Show adult content?"), message: T("Adult categories will appear in Live TV, Movies, Series and search."), buttons: [
                     { label: T("Cancel") }, { label: T("Show"), run: function () { TV.setPref("showAdult", true); D.rebuild(); redraw(); } }] });
             } });
-        rows.push({ label: T("Age Ratings"), value: TV.pref("ageRegion") && TV.pref("ageRegion") !== "auto" ? countryName(TV.pref("ageRegion")) : T("Automatic") + " (" + countryName(TV.meta.ageCountry()) + ")", acc: "chevron",
+        displayRows.push({ label: T("Age Ratings"), value: TV.pref("ageRegion") && TV.pref("ageRegion") !== "auto" ? countryName(TV.pref("ageRegion")) : T("Automatic") + " (" + countryName(TV.meta.ageCountry()) + ")", acc: "chevron",
             desc: T("Each country has its own ratings (France: -12, -16; United States: PG-13, R…). Automatic: the screen's country."),
             run: function () { choose(T("Age Ratings"), "ageRegion", [["auto", T("Automatic")]].concat(TV.meta.ageCountries.map(function (c) { return [c, countryName(c)]; }))); } });
-        rows.push({ label: T("Countries and Categories"), value: D.offCats() ? T("{n} hidden", { n: D.offCats() }) : T("All Shown"), acc: "chevron", icon: "eyeOff",
+        displayRows.push({ label: T("Countries and Categories"), value: D.offCats() ? T("{n} hidden", { n: D.offCats() }) : T("All Shown"), acc: "chevron", icon: "eyeOff",
             desc: T("Hide the countries and categories of your playlists you never watch: their channels, movies and series disappear everywhere."), run: function () { push(countriesPage()); } });
-        rows.push({ label: T("Hidden Themes"), value: String(D.themesOn().length), acc: "chevron", icon: "eyeOff",
+        displayRows.push({ label: T("Hidden Themes"), value: String(D.themesOn().length), acc: "chevron", icon: "eyeOff",
             desc: T("Choose themes you never want to see: the movies and series TMDB tags with them disappear everywhere."), run: function () { push(themesPage()); } });
-        rows.push({ label: T("Hidden Titles"), value: String(D.hiddenList().length), acc: "chevron", icon: "eyeOff", desc: T("Movies and series you chose to hide. OK to see them and bring one back."),
+        displayRows.push({ label: T("Hidden Titles"), value: String(D.hiddenList().length), acc: "chevron", icon: "eyeOff", desc: T("Movies and series you chose to hide. OK to see them and bring one back."),
             run: function () { push(hiddenPage()); } });
-        rows.push({ label: T("Hidden Channels"), value: String(D.hiddenChanList().length), acc: "chevron", icon: "eyeOff", desc: T("Channels you chose to hide. OK to see them and bring one back."),
+        displayRows.push({ label: T("Hidden Channels"), value: String(D.hiddenChanList().length), acc: "chevron", icon: "eyeOff", desc: T("Channels you chose to hide. OK to see them and bring one back."),
             run: function () { push(hiddenChansPage()); } });
-        rows.push(toggleRow(T("Interface Sounds"), "sounds", T("The sounds of APL Launcher when you move and press OK.")));
-        rows.push(toggleRow(T("Animations"), "motion", T("Off: everything appears at once."), applyMotion));
-        if (TV.saver) {
-            var scr = TV.saver.screen(), sp = TV.pref("screenSaver");
-            rows.push({ label: T("Screen Protection (OLED)"), acc: "chevron",
-                value: sp === "on" ? T("On") : sp === "off" ? T("Off") : sp === "screenoff" && TV.WEBOS ? T("Turn the Screen Off") : T("Automatic") + " (" + (scr.oled ? T("On") : T("Off")) + ")",
-                desc: T("Against burn-in on OLED screens: the interface moves a few pixels every 2 minutes, and after 5 minutes without the remote while nothing plays, pictures from your catalog move slowly with the time. Automatic: on for screens recognised as OLED.") + "\n" +
-                      (scr.oled ? T("This screen: OLED ({model})", { model: scr.model }) : T("This screen: not recognised as OLED ({model})", { model: scr.model || "?" })),
-                // LG: the screen itself turned off after 5 minutes without the remote while nothing plays (#49)
-                run: function () { choose(T("Screen Protection (OLED)"), "screenSaver", [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]].concat(TV.WEBOS ? [["screenoff", T("Turn the Screen Off")]] : [])); } });
+
+        var updateRows = [];
+        var availUpd = TV.updater && TV.updater.available ? TV.updater.available() : null;
+        if (availUpd) {
+            updateRows.push({
+                label: T("Update Available"),
+                icon: "download",
+                acc: "chevron",
+                action: true,
+                value: availUpd.version + (availUpd.kind === "apk" ? " · APK" : " · OTA"),
+                desc: availUpd.notes || T("A new update is ready to download and install. Your playlists and settings stay."),
+                run: function () { TV.updater.promptUpdate(true); }
+            });
         }
-        rows.push({ label: T("Time Format"), value: TV.pref("timeFormat") === "12" ? "12 h" : "24 h", run: function () { TV.setPref("timeFormat", TV.pref("timeFormat") === "12" ? "24" : "12"); redraw(); } });
-        // A list rather than OK going round the languages: each change restarts APL TV
-        var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"]];
-        rows.push({ label: T("Language"), acc: "chevron", value: { auto: T("Automatic"), en: "English", fr: "Français", es: "Español", it: "Italiano", pl: "Polski" }[TV.pref("language")] || T("Automatic"), desc: T("APL TV restarts in the new language."),
-            run: function () {
-                var was = TV.pref("language");
-                choose(T("Language"), "language", LANGUAGES, function () {
-                    if (TV.pref("language") !== was) setTimeout(function () { global.location.reload(); }, 300);
-                });
-            } });
-        rows.push({ section: T("TV Guide") });
-        rows.push(toggleRow(T("TV Guide"), "tvGuide", T("Off: no programmes are downloaded or shown. Lighter on a slow TV, where a large guide keeps the processor busy for minutes."),
-            function () { if (TV.pref("tvGuide")) TV.epg.loadAll(true); else TV.epg.clear(); if (TV.SMALL && TV.shell && TV.shell.retab) TV.shell.retab(); }));
-        if (TV.pref("tvGuide")) rows.push({ label: T("Update the TV Guide"), icon: "refresh", desc: T("Downloads the programmes of the next 24 hours again."), run: function () {
-            TV.toast(T("Updating the TV guide…"));
-            TV.epg.loadAll(true).then(function () { TV.toast(T("TV guide updated")); });
-        } });
-        if (TV.pref("tvGuide")) rows.push({ label: T("Your Guides"), value: (TV.pref("myGuides") || []).length ? String((TV.pref("myGuides") || []).length) : T("None"), acc: "chevron", icon: "plus",
-            desc: T("Add the address of an XMLTV guide (.xml or .xml.gz): its programmes fill the channels your provider's guide misses. Matched by channel name."), run: function () { push(guidesPage()); } });
-        rows.push({ section: T("Voice") });
-        var code = TV.voice ? TV.voice.relayCode() : "";
-        rows.push({ label: T("Alexa Skill"), value: code ? T("On") : T("Off"), acc: "chevron",
-            desc: code ? T("Say: “Alexa, ask APL TV to search Dragon Ball”. The code to put in your APL TV skill:") + "\n" + code
-                       : T("With your own APL TV skill for Alexa (see the README): “Alexa, ask APL TV to search Dragon Ball”. Pause, play and next episode work without it."),
-            run: function () {
-                var items = [{ label: code ? T("New Code") : T("Turn On"), run: function () { TV.voice.newRelayCode(); redraw(); } }];
-                if (code) items.push({ label: T("Turn Off"), danger: true, run: function () { TV.voice.setRelayCode(""); redraw(); } });
-                TV.menu(T("Alexa Skill"), items);
-            } });
-        rows.push({ section: T("Updates") });
-        rows.push(toggleRow(T("Automatic Updates"), "autoUpdate", T("APL TV checks GitHub every 6 hours and updates itself, then restarts when nothing is playing. Your playlists and settings stay.")));
-        rows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
-        // the web part is current but the app package is older than the one it wants (js/updater.js packageNeed)
-        if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded()) rows.push({ label: T("Install the New App Package"), icon: "star", acc: "chevron",
-            value: TV.updater.packageNeeded(), desc: T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
-            run: function () { TV.updater.showPackage(); } });
-        if (TV.updater && TV.updater.fromBundle()) rows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
+        updateRows.push(toggleRow(T("Automatic Updates"), "autoUpdate", T("APL TV checks GitHub every 6 hours and updates itself, then restarts when nothing is playing. Your playlists and settings stay.")));
+        updateRows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
+        if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded() && !(availUpd && availUpd.kind === "apk")) {
+            updateRows.push({ label: T("Install the New App Package"), icon: "star", acc: "chevron",
+                value: TV.updater.packageNeeded(), desc: T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
+                run: function () { TV.updater.promptUpdate ? TV.updater.promptUpdate(true) : TV.updater.showPackage(); } });
+        }
+        if (TV.updater && TV.updater.fromBundle()) updateRows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",
             desc: TV.TIZEN ? T("Runs the version installed with APL Launcher Setup again, until the next update.") : T("Runs the installed version again, until the next update."), run: function () { TV.updater.reset(); } });
-        if (TV.firstRun) rows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron", desc: T("Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start."),
-            run: function () { TV.firstRun.open(null, true); } });
-        rows.push({ section: T("About") });
-        rows.push({ label: T("Refresh All Playlists"), icon: "refresh", run: function () { refreshAll(); } });
-        // js/crash.js: after a stop without warning, a report for the developer
-        var CRASH = [["ask", T("Ask")], ["always", T("Always Send")], ["never", T("Never")]];
-        rows.push({ label: T("Crash Reports"), acc: "chevron", value: { ask: T("Ask"), always: T("Always Send"), never: T("Never") }[TV.pref("crashReports")] || T("Ask"),
-            desc: T("When APL TV stopped unexpectedly, the next start offers to send a report to the developer: the last lines of APL TV's log, your TV's model and the app's version. Never a password or a playlist address."),
-            run: function () { choose(T("Crash Reports"), "crashReports", CRASH); } });
-        if (TV.crash) rows.push({ label: T("Send a Report"), acc: "chevron",
-            desc: T("Something doesn't work? Right after the problem, send the developer what APL TV did: the last lines of its log, your TV's model and the app's version, with a code to give on GitHub."),
-            run: function () { TV.crash.manual(); } });
+
+        var aboutRows = [];
+        var runVer = (TV.updater && TV.updater.running && TV.updater.running()) || (global.TV_BUILD && global.TV_BUILD.version) || TV.VERSION;
+        aboutRows.push({ label: "Aura TV", value: T("Version {v}", { v: runVer }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
+                    desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.exportDiagLog) {
-            rows.push({
+            aboutRows.push({
                 label: "Playback Diagnostic Log",
                 acc: "chevron",
                 icon: "info",
@@ -532,20 +537,32 @@
                 run: openDiagLogMenu
             });
         }
-        if (TV.DONATE) rows.push({ label: T("Support APL TV"), acc: "chevron", icon: "star",
-            desc: T("APL TV is free and made by one person. If you like it, you can buy me a coffee on Ko-fi: OK shows a code to scan with your phone."),
-            run: function () {
-                var qr = el("div", "alert__qr");
-                qr.appendChild(TV.qr.canvas(TV.DONATE, 360));
-                qr.appendChild(el("div", "alert__qrurl", esc(TV.DONATE.replace(/^https?:\/\//, ""))));
-                TV.alert({ title: T("Support APL TV"), message: T("Scan the code with your phone's camera. Thank you!"), node: qr });
-            } });
-        var runVer = (TV.updater && TV.updater.running && TV.updater.running()) || (global.TV_BUILD && global.TV_BUILD.version) || TV.VERSION;
-        rows.push({ label: "Aura TV", value: T("Version {v}", { v: runVer }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
-                    desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
-        rows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
+        var CRASH = [["ask", T("Ask")], ["always", T("Always Send")], ["never", T("Never")]];
+        aboutRows.push({ label: T("Crash Reports"), acc: "chevron", value: { ask: T("Ask"), always: T("Always Send"), never: T("Never") }[TV.pref("crashReports")] || T("Ask"),
+            desc: T("When APL TV stopped unexpectedly, the next start offers to send a report to the developer: the last lines of APL TV's log, your TV's model and the app's version. Never a password or a playlist address."),
+            run: function () { choose(T("Crash Reports"), "crashReports", CRASH); } });
+        if (TV.crash) aboutRows.push({ label: T("Send a Report"), acc: "chevron",
+            desc: T("Something doesn't work? Right after the problem, send the developer what APL TV did: the last lines of its log, your TV's model and the app's version, with a code to give on GitHub."),
+            run: function () { TV.crash.manual(); } });
+        aboutRows.push({ label: T("Credits"), desc: T("Film and series data and pictures: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.") + "\n" + T("IMDb ratings: Stremio's Cinemeta. Subtitles: OpenSubtitles. TV guides: your provider, epg.pw and iptv-epg.org.") + "\n" +
             T("Sports: scores, match photos and broadcasters by ESPN, other sports by 365Scores, Ligue 1 and Ligue 2 channels by the LFP, stadium photos from Wikipedia (Wikimedia Commons, free licences), video summaries on YouTube from the official channels.") });
-        return { title: T("Settings"), icon: "gear", desc: T("Your playlists and how APL TV works."), rows: rows };
+
+        return {
+            title: T("Settings"),
+            twoPane: true,
+            icon: "gear",
+            desc: T("Your playlists and how APL TV works."),
+            cats: [
+                { id: "general", label: T("General & Setup"), icon: "gear", desc: T("First-time setup, profiles, Home categories, language and top bar."), rows: generalRows },
+                { id: "sources", label: T("Sources & API Keys"), icon: "link", desc: T("Playlists, debrid service providers, on-device scrapers and API keys."), rows: sourceRows },
+                { id: "playback", label: T("Playback & Video"), icon: "play", desc: T("Stream quality, player engine, HDR/SDR, frame rate and picture size."), rows: playbackRows },
+                { id: "audio", label: T("Audio & Subtitles"), icon: "speaker", desc: T("Preferred audio tracks, AV sync delay and subtitle appearance."), rows: audioRows },
+                { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
+                { id: "display", label: T("Display & Content"), icon: "aspect", desc: T("Display mode, Light Mode, OLED protection and content filters."), rows: displayRows },
+                { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
+                { id: "about", label: T("About & Diagnostics"), icon: "info", desc: T("App version, playback diagnostic logs, crash reports and credits."), rows: aboutRows }
+            ]
+        };
     }
 
     /* ---------- Home screen languages & genres (Aura TV) ---------- */
@@ -1765,17 +1782,113 @@
         if (TV.firstRun) TV.firstRun.resume(what);
     }
     function replaceTop(p) { var idx = nav ? nav.index : 0; pages[pages.length - 1] = p; redraw(idx); }
+    function renderTwoPane(p, index, keepRow) {
+        var cats = p.cats || [];
+        catIdx = TV.clamp(catIdx, 0, Math.max(0, cats.length - 1));
+        var curCat = cats[catIdx] || { label: "", icon: "gear", desc: "", rows: [] };
+        var wasRows = listEl && listEl._sRows, wasCat = listEl && listEl._sCatId;
+        var wasLabel = keepRow !== undefined ? keepRow
+            : (typeof index !== "number" && nav && wasRows && wasRows[nav.index] && wasCat === curCat.id ? wasRows[nav.index].label : null);
+        root.innerHTML = "";
+        root.classList.add("is-twopane");
+        var wrap = el("div", "set2");
+        var left = el("div", "set2__left");
+        var catsBox = el("div", "set2__cats");
+        catEls = []; catIds = [];
+        cats.forEach(function (c, i) {
+            var b = el("div", "set2__cat" + (i === catIdx ? " is-current" : ""));
+            b.innerHTML = (c.icon ? TV.icon(c.icon, 26) : "") + "<span class='set2__catlbl'>" + esc(c.label) + "</span>" + (c.badge ? "<i class='set2__dot'></i>" : "");
+            b._catIdx = i;
+            b._catRun = (function (idx) {
+                return function () {
+                    if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view") TV.shell.go("settings", true);
+                    catIdx = idx;
+                    pane = onTouch() ? "right" : "left";
+                    redraw(0);
+                };
+            })(i);
+            catsBox.appendChild(b);
+            catEls.push(b); catIds.push(c.id);
+        });
+        catDescEl = el("div", "set2__desc");
+        left.appendChild(catsBox);
+        left.appendChild(catDescEl);
+        var right = el("div", "set2__right");
+        rightHeadEl = el("div", "set2__head", (curCat.icon ? TV.icon(curCat.icon, 30) : "") + "<span>" + esc(curCat.label) + "</span>");
+        listWrap = el("div", "sheet__listwrap set2__listwrap");
+        listEl = el("div", "sheet__list");
+        listWrap.appendChild(listEl);
+        right.appendChild(rightHeadEl);
+        right.appendChild(listWrap);
+        wrap.appendChild(left);
+        wrap.appendChild(right);
+        root.appendChild(wrap);
+        heroDesc = catDescEl;
+        var tiles = [], rows = [];
+        (curCat.rows || []).forEach(function (r) {
+            if (r.section) { listEl.appendChild(el("div", "srow__section", esc(r.section))); return; }
+            var e = el("div", "srow" + (r.danger ? " srow--danger" : "") + (r.action ? " srow--action" : ""));
+            e.innerHTML = "<span class='srow__label'>" + (r.icon ? TV.icon(r.icon, 28) : "") + "<span>" + esc(r.label) + "</span></span>" +
+                (r.value !== undefined ? "<span class='srow__value" + (r.secret ? " is-secret" : "") + "'>" + esc(r.value) + "</span>" : "") +
+                (r.acc === "chevron" ? "<span class='srow__acc'>" + TV.icon("chevron", 24) + "</span>" : "");
+            r._el = e;
+            e._srowIdx = rows.length;
+            e._srowRun = (function (rowObj) { return function () { pane = "right"; paintTwoPaneFocus(); if (rowObj.run) rowObj.run(rowObj); }; })(r);
+            listEl.appendChild(e);
+            tiles.push(e); rows.push(r);
+        });
+        nav = new TV.Nav({
+            onFocus: function (i, t) {
+                var r = rows[i];
+                catDescEl.textContent = (r && r.desc) || curCat.desc || p.desc || "";
+                p._index = i;
+                var y = t.offsetTop - 220;
+                listEl.style.transform = "translateY(" + (-Math.max(0, y)) + "px)";
+            },
+            onSelect: function (i) { var r = rows[i]; if (r && r.run) r.run(r); }
+        });
+        listEl._sNav = nav;
+        listEl._sPage = p;
+        listEl._sRows = rows;
+        listEl._sCatId = curCat.id;
+        listEl._sDesc = catDescEl;
+        var keep = typeof index === "number" ? index : (wasCat === curCat.id && nav ? (p._index || 0) : 0);
+        if (wasLabel != null) {
+            var best = -1;
+            rows.forEach(function (r, i) { if (r.label === wasLabel && (best < 0 || Math.abs(i - keep) < Math.abs(best - keep))) best = i; });
+            if (best >= 0) keep = best;
+        }
+        nav.setTiles(tiles, Math.min(keep, Math.max(0, tiles.length - 1)));
+        paintTwoPaneFocus();
+    }
+    function paintTwoPaneFocus() {
+        var inView = visible && TV.shell && TV.shell.focusOn && TV.shell.focusOn() === "view";
+        var p = pages[pages.length - 1];
+        if (!p || !p.twoPane) return;
+        for (var i = 0; i < catEls.length; i++) {
+            catEls[i].classList.toggle("is-current", i === catIdx);
+            catEls[i].classList.toggle("is-focused", inView && pane === "left" && i === catIdx);
+        }
+        if (nav) {
+            if (inView && pane === "right") nav.refocus();
+            else nav.blur();
+        }
+        if (pane === "left" && catDescEl) {
+            var c = p.cats && p.cats[catIdx];
+            catDescEl.textContent = (c && c.desc) || p.desc || "";
+        }
+    }
     function redraw(index, keepRow) {
         if (!root) build();
-        /* the row in focus, by what it is, not by its number: a row put in above it (Install the New App Package, when
-           a check comes back) moved the focus onto another action (1.5.0.18 audit U3) */
         var wasPage = listEl && listEl._sPage, wasRow = keepRow !== undefined ? keepRow
             : (typeof index !== "number" && nav && listEl && listEl._sRows && listEl._sRows[nav.index] ? listEl._sRows[nav.index].label : null);
         var p = pages[pages.length - 1];
         if (p.title === T("Settings")) { p = pages[pages.length - 1] = mainPage(); }
         else if (p.rebuild && !p.custom) { var idx0 = p._index; p = pages[pages.length - 1] = p.rebuild(); p._index = idx0; }
-        if (p.custom) { p.custom(); return; }
-        if (!heroIcon.parentNode || !listWrap.parentNode) build();
+        if (p.custom) { root.classList.remove("is-twopane"); p.custom(); return; }
+        if (p.twoPane) { renderTwoPane(p, index, keepRow); return; }
+        root.classList.remove("is-twopane");
+        if (!heroIcon || !heroIcon.parentNode || !listWrap || !listWrap.parentNode || !root.querySelector(".sheet__hero")) build();
         var keep = typeof index === "number" ? index : (nav ? nav.index : 0);
         heroIcon.innerHTML = p.preview ? p.preview() : TV.icon(p.icon || "gear", 190);
         listEl.innerHTML = "";
@@ -1823,18 +1936,63 @@
             redraw();
         },
         hide: function () { visible = false; var p = pages[pages.length - 1]; if (p && p.onLeave) p.onLeave(); if (p && p.custom) pages.pop(); TV.$("bg").classList.remove("is-dark"); },
-        enter: function () { if (nav) nav.refocus(); },
-        blur: function () { if (nav) nav.blur(); },
+        enter: function () {
+            var p = pages[pages.length - 1];
+            if (p && p.twoPane) { paintTwoPaneFocus(); return; }
+            if (nav) nav.refocus();
+        },
+        blur: function () {
+            var p = pages[pages.length - 1];
+            if (p && p.twoPane) { paintTwoPaneFocus(); return; }
+            if (nav) nav.blur();
+        },
         key: function (code) {
+            var K = TV.KEY, p = pages[pages.length - 1];
+            if (p && p.twoPane) {
+                var nCats = (p.cats && p.cats.length) || 0;
+                if (pane === "left") {
+                    if (code === K.UP) {
+                        if (catIdx <= 0) return false;
+                        catIdx--; TV.sound.tick(); redraw(0); return true;
+                    }
+                    if (code === K.DOWN) {
+                        if (catIdx >= nCats - 1) { TV.sound.edge(); return true; }
+                        catIdx++; TV.sound.tick(); redraw(0); return true;
+                    }
+                    if (code === K.RIGHT) {
+                        if (nav && nav.tiles.length) { pane = "right"; TV.sound.tick(); paintTwoPaneFocus(); }
+                        else TV.sound.edge();
+                        return true;
+                    }
+                    if (code === K.LEFT) { TV.sound.edge(); return true; }
+                    return true;
+                }
+                if (code === K.LEFT) { pane = "left"; TV.sound.tick(); paintTwoPaneFocus(); return true; }
+                if (code === K.RIGHT) { TV.sound.edge(); return true; }
+                if (code === K.UP && (!nav || nav.neighbour("up") === -1)) return false;
+                if (nav) nav.key(code);
+                return true;
+            }
             if (!nav) return false;
-            var K = TV.KEY;
             if (code === K.UP && nav.neighbour("up") === -1) return false;
             if (code === K.LEFT || code === K.RIGHT) { TV.sound.edge(); return true; }
             nav.key(code);
             return true;
         },
-        ok: function () { if (nav) nav.ok(); },
-        backHandled: function () { if (pages.length > 1) { pop(); return true; } return false; },
+        ok: function () {
+            var p = pages[pages.length - 1];
+            if (p && p.twoPane && pane === "left") {
+                if (nav && nav.tiles.length) { pane = "right"; TV.sound.tick(); paintTwoPaneFocus(); }
+                return;
+            }
+            if (nav) nav.ok();
+        },
+        backHandled: function () {
+            if (pages.length > 1) { pop(); return true; }
+            var p = pages[pages.length - 1];
+            if (p && p.twoPane && pane === "right") { pane = "left"; paintTwoPaneFocus(); return true; }
+            return false;
+        },
         openPage: function (name) {
             pages = [mainPage(), addPage()];
             if (name === "phone") pages.push(phonePage());
@@ -1951,10 +2109,16 @@
     TV.settings.updatesChanged = function () {
         var p = pages[pages.length - 1];
         if (!visible || !p || p.title !== T("Settings") || !listEl) return;
-        var need = !!(TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded());
-        if (need === (listEl.textContent.indexOf(T("Install the New App Package")) >= 0)) return;
         var rows = listEl._sRows || [], r = nav && rows[nav.index];
         redraw(nav ? nav.index : 0, r ? r.label : null);
+    };
+    TV.settings.openUpdates = function () {
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        catIdx = 6; pane = "right";
+        TV.shell.go("settings", true);
+        redraw(0);
     };
     TV.settings.keys = {
         onTouch: onTouch, tmdbPrompt: tmdbPrompt, debridPrompt: debridPrompt, verifyDebridKey: verifyDebridKey,

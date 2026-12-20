@@ -180,7 +180,7 @@
 
     function findVScroller(target, scope) {
         // Native-scrollable popup / menu lists (.menu__list, .osd__poplist, .mdrawer, .mlive__list): let browser scroll natively at 120fps
-        if (closest(target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats")) return null;
+        if (closest(target, ".menu__list, .osd__poplist, .mdrawer, .mlive__list, .mlive__cats, .set2__cats")) return null;
         var vlClip = closest(target, ".osd__listclip, .tvlive__cats, .tvlive__chans, .vodsplit__cats");
         if (vlClip) {
             if (vlClip.classList.contains("is-moving-cat")) return null;
@@ -939,7 +939,13 @@
 
         var scope = activeRoot();
 
-        // 4. Settings rows (.srow): activate directly without jumping scroll
+        // 4. Settings 2-pane category headers (.set2__cat) & rows (.srow): activate directly
+        var scat = closest(target, ".set2__cat");
+        if (scat && scope.contains(scat) && scat._catRun) {
+            if (TV.sound && TV.sound.tick) TV.sound.tick();
+            scat._catRun();
+            return;
+        }
         var srow = closest(target, ".srow, .setting");
         if (srow && scope.contains(srow)) {
             if (srow._srowRun) {
@@ -1124,7 +1130,7 @@
     }, false);
 
     /* ---------- Adaptive Mobile Viewport & Portrait Chrome (Bottom Bar + Side Drawer) ---------- */
-    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null, mProfile = null;
+    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null, mProfile = null, mUpdate = null;
     var drawerOpen = false;
     var ICON_MENU = "<svg viewBox='0 0 24 24' width='34' height='34' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='4' y1='6' x2='20' y2='6'/><line x1='4' y1='12' x2='20' y2='12'/><line x1='4' y1='18' x2='20' y2='18'/></svg>";
     var ICON_CLOSE = "<svg viewBox='0 0 24 24' width='32' height='32' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='6' y1='6' x2='18' y2='18'/><line x1='18' y1='6' x2='6' y2='18'/></svg>";
@@ -1188,6 +1194,18 @@
         var mRight = document.createElement("div");
         mRight.className = "mtop__right";
         mRight.appendChild(searchBtn);
+        mUpdate = document.createElement("div");
+        mUpdate.className = "mtop__btn mtop__update";
+        mUpdate.setAttribute("role", "button");
+        mUpdate.setAttribute("aria-label", (TV.t ? TV.t("Update") : "Update"));
+        mUpdate.style.display = "none";
+        mUpdate.innerHTML = (TV.icon && TV.icon("download", 26)) || "↓";
+        mUpdate.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            closeDrawer();
+            if (TV.updater && TV.updater.promptUpdate) TV.updater.promptUpdate(true);
+        });
+        mRight.appendChild(mUpdate);
         if (TV.profiles) {
             mProfile = document.createElement("div");
             mProfile.className = "mtop__btn mtop__profile";
@@ -1246,6 +1264,10 @@
         }
         if (mTitle) mTitle.textContent = cur === "home" ? "Aura TV" : curLabel;
         if (mProfile && TV.profiles) mProfile.innerHTML = TV.profiles.avatar(null, 54);
+        if (mUpdate) {
+            var hasUpd = !!(TV.updater && TV.updater.available && TV.updater.available());
+            mUpdate.style.display = hasUpd ? "" : "none";
+        }
         if (mBot) {
             var items = mBot.querySelectorAll(".mbot__item");
             for (var j = 0; j < items.length; j++) {
