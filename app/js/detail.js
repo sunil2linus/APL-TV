@@ -511,6 +511,12 @@
                 s0.root.classList.add("detail__row");
                 return s0;
             });
+            // Same IDs can gain artwork after the initial catalog match. Keep the strip and its focus.
+            s.items = x.items;
+            s.cards.forEach(function (card, i) {
+                var current = x.items[i];
+                if (card._item !== current || TV.card.differs(card, current)) TV.card.rebind(card, current);
+            });
             parts.push(s.root);
             extras.push({ id: id, strip: s });
             if (keep[id] !== undefined && s.index !== Math.min(keep[id], x.items.length - 1)) s.focus(Math.min(keep[id], x.items.length - 1), true);

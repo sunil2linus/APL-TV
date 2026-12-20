@@ -499,7 +499,8 @@
         var v = Math.abs(vel), fast = v > 0.6;
         // Apple-style quartic ease-out starts at 4 * dist / duration: matches finger release speed then coasts gently
         var dur = v > 0.05 ? 4 * Math.abs(dist) / v : 520;
-        dur = Math.max(fast ? 520 : 420, Math.min(fast ? 1150 : 640, dur));
+        // Shorten only the coast into the selected tile. Keep finger tracking and the snap target.
+        dur = 0.9 * Math.max(fast ? 520 : 420, Math.min(fast ? 1150 : 640, dur));
         var t0 = 0;
         if (scroller.el) scroller.el.classList.add("is-touch-drag");
         function frame(ts) {

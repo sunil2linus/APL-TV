@@ -126,19 +126,16 @@
     function artRun() {
         artWait = false;
         if (!artQ.length) return;
-        // Never insert images or trigger GPU texture uploads during an active press-and-hold wave
-        if (TV.waveMoving) {
-            artWait = true;
-            setTimeout(function () { requestAnimationFrame(artRun); }, 80);
-            return;
-        }
-        var moving = TV.touchMoving || Date.now() - TV.keyAt < 320, budget = moving ? 1 : 8, t0 = Date.now(), n = 0;
+        // Even during a hold, allow one decoded cover per frame, prioritizing the selected row.
+        var moving = TV.waveMoving || TV.touchMoving || Date.now() - TV.keyAt < 320;
+        var budget = moving ? 1 : 8, t0 = Date.now(), n = 0;
         while (artQ.length && n < budget && Date.now() - t0 < (moving ? 1.5 : 6)) {
             var k = -1;
             for (var i = artQ.length - 1; i >= 0; i--) {
                 if (artStale(artQ[i])) { artQ.splice(i, 1); continue; }
                 var c = artQ[i].node && artQ[i].node.parentNode;
                 if (c && c.classList && c.classList.contains("is-focused")) { k = i; break; }
+                if (moving && c && c.parentNode && c.parentNode._strip && c.parentNode._strip.active) k = i;
             }
             if (!artQ.length) break;
             if (k < 0 || k >= artQ.length) k = moving ? artQ.length - 1 : 0;
@@ -258,7 +255,14 @@
         var s = top();
         if (!s) return;
         e.preventDefault();
+        // Do not retarget a pending short or long OK with an overlapping D-pad repeat.
+        if (hold && hold.scr === s && s.holdHoriz && isArrow(code)) {
+            if (hold.release) holdEnd();
+            return;
+        }
         if (code === KEY.ENTER) {
+            // Stop a held arrow before the OK/long-press decision, even if its keyup arrives later.
+            stopHorizHold();
             if (s.longOk && (!s.canHold || s.canHold())) { holdStart(s); return; }
             if (!e.repeat) { TV.sound.select(); pressed(); okShort(s); }
             return;

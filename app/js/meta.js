@@ -524,7 +524,7 @@
     /* ---------- "More Like This": TMDB's recommendations, then similar titles; and a movie's saga ---------- */
     function brief(r) {
         return { id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0,
-                 v: r.vote_average || 0, n: r.vote_count || 0, g: r.genre_ids || [], l: r.original_language || "" };
+                 v: r.vote_average || 0, n: r.vote_count || 0, g: r.genre_ids || [], l: r.original_language || "", p: r.poster_path || "" };
     }
     /* TMDB's recommendations alone are weak (for Spirited Away, Totoro comes 13th). So the candidates are
        ranked again: the same studio first when it shares a genre (the other Ghibli films for Spirited Away),
@@ -535,7 +535,9 @@
         if (!KEY || !id) return Promise.resolve([]);
         var key = "similar2:" + kind + ":" + id + ":" + TV.lang;
         return TV.idb.get(key).then(function (saved) {
-            if (saved && Date.now() - saved.at < 7 * 86400 * 1000) return saved.list;
+            // Refresh old summaries without artwork once, retaining the list on a failed refresh.
+            var fresh = saved && Date.now() - saved.at < 7 * 86400 * 1000;
+            if (fresh && saved.art) return saved.list;
             var p = "language=" + TV.locale, studio = (m.companies || [])[0];
             var asks = [tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=1"), tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=2"), tmdb("/" + kind + "/" + id + "/similar", p + "&page=1"),
                         studio ? tmdb("/discover/" + kind, p + "&with_companies=" + studio + "&sort_by=vote_count.desc&page=1") : Promise.resolve(null)];
@@ -544,6 +546,7 @@
                 function add(r, s) {
                     if (r.id === id) return;
                     var b = byId[r.id] || (byId[r.id] = brief(r)), common = 0;
+                    if (!b.p && r.poster_path) b.p = r.poster_path;
                     b.g.forEach(function (g) { if (genres.indexOf(g) >= 0) common++; });
                     if (s.studio && !common) return;                  // the same studio but nothing alike: left out
                     var x = s.base + common * 6 + (m.lang && b.l === m.lang ? 5 : 0) + Math.min(8, Math.log(1 + b.n));
@@ -554,7 +557,8 @@
                 all[2].forEach(function (r, i) { add(r, { base: 14 - i * 0.4 }); });
                 all[3].forEach(function (r, i) { add(r, { base: 40 - i * 0.8, studio: true }); });
                 var list = Object.keys(score).sort(function (a, b) { return score[b] - score[a]; }).map(function (k) { return byId[k]; });
-                TV.idb.set(key, { at: Date.now(), list: list });
+                if (!list.length && fresh && saved.list.length) return saved.list;
+                TV.idb.set(key, { at: Date.now(), list: list, art: true });
                 return list;
             });
         }).catch(function () { return []; });

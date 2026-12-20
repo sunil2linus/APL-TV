@@ -209,6 +209,12 @@
             for (var si = 0; si < strips.length; si++) { if (strips[si] && strips[si].clearWave) strips[si].clearWave(); }
             var g = grid;
             if (g) clearGridWave(g);
+            var box = g ? g.info : info;
+            if (visible && box && box._afterSwipe) {
+                var resume = box._afterSwipe;
+                box._afterSwipe = null;
+                resume();
+            }
         });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
         function stopPlotScroll(box) {
@@ -276,14 +282,36 @@
             s._pEl = s.querySelector(".wfocus__plotin");
             return s;
         }
+        // Warm only neighbors of the final selection. Re-read the row after any catalog updates.
+        function warmNeighbors(it, still) {
+            var s = strips[zone], i = s && s.index, offsets = [1, -1, 2];
+            if (!s || !TV.meta || !TV.meta.enabled()) return;
+            function next() {
+                neighborTimer = null;
+                if (!still() || grid || TV.touchMoving || TV.waveCruising || strips[zone] !== s ||
+                        s.index !== i || !s.active || TV.topNav() !== TV.shell.screen) return;
+                var current = s.items[i];
+                if (!current || (current.item || current) !== it) return;
+                var nx = s.items[i + offsets.shift()];
+                nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
+                if (nx && nx !== it && !(TV.meta.known && TV.meta.known(nx))) {
+                    TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
+                }
+                if (offsets.length) neighborTimer = setTimeout(next, 140);
+            }
+            neighborTimer = setTimeout(next, 220);
+        }
+        var neighborTimer = null;
         function fillInfo(box, it, still) {
+            clearTimeout(neighborTimer);
+            box._afterSwipe = null;
             stopPlotScroll(box);
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
             var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
             var initPlot = String((cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "").trim();
             var revision = box._revision = (box._revision || 0) + 1;
             var selected = still;
-            still = function () { return box._revision === revision && selected(); };
+            still = function () { return visible && box._revision === revision && selected(); };
             // Two stacked slots inside a relative stage: when the title changes, the old slot fades out (1 -> 0)
             // at the exact same time the new slot fades in (0 -> 1) with zero blank flash.
             var fresh = !box._stage || !box.contains(box._stage);
@@ -325,20 +353,20 @@
             function runMeta() {
                 box._mTimer = null;
                 if (!still()) return;
-                // Only defer network metadata lookups while actively cruising past intermediate cards at hold speed;
-                // on single taps or once a target is picked, fetch immediately in parallel with the tile glide.
-                if (TV.waveCruising) {
-                    box._mTimer = setTimeout(runMeta, 120);
-                    return;
-                }
+                // Paint cached text immediately, but defer cold metadata until the gesture settles.
+                if (TV.touchMoving) { box._afterSwipe = runMeta; return; }
+                if (TV.waveCruising) { box._mTimer = setTimeout(runMeta, 120); return; }
+                if (box === info) warmNeighbors(it, still);
                 var tid = (it._ref && it._ref.id) || it.tmdb || 0;
                 // The provider response already used for the quality badge also carries Detail's plot.
                 probeQuality(it, tid, paintMeta, function (text) { if (!initPlot && !(lastM && lastM.overview)) setPlot(text); });
                 function missingPlot() {
                     if (!still() || initPlot || slot._pEl.textContent || !it.virtual || !TV.stremio || !TV.stremio.synopsis) return;
-                    box._mTimer = setTimeout(function () {
+                    box._mTimer = setTimeout(function fetchPlot() {
                         box._mTimer = null;
-                        if (!still() || TV.waveCruising) return;
+                        if (!still()) return;
+                        if (TV.touchMoving) { box._afterSwipe = fetchPlot; return; }
+                        if (TV.waveCruising) { box._mTimer = setTimeout(fetchPlot, 120); return; }
                         TV.stremio.synopsis(it).then(function (text) {
                             if (text && still()) { it._plot = text; setPlot(text); }
                         }, function () {});
@@ -368,7 +396,7 @@
                     }, missingPlot);
                 } else missingPlot();
             }
-            box._mTimer = setTimeout(runMeta, TV.waveCruising ? 140 : 60);
+            box._mTimer = setTimeout(runMeta, TV.waveCruising ? 140 : 100);
         }
 
         /* ---------- the hero ---------- */
@@ -427,7 +455,7 @@
                 heroIndex = (heroIndex + 1) % featured.length;
                 drawHero(featured[heroIndex]);
                 if (!heroOnDots && heroNav) heroNav.refocus();
-            }, 15000);
+            }, cfg.id === "home" ? 6000 : 15000);
         }
 
         /* ---------- the rows ---------- */
@@ -482,24 +510,11 @@
                 onFocus: function (i, it) {
                     var here = visible && strips[zone] === s && info;
                     // See All has no plot: the box goes until a title has the focus again
-                    if (it.seeAll || it.diag) { if (here) info.style.display = "none"; return; }
+                    if (it.seeAll || it.diag) { if (here) { infoOf = null; info.style.display = "none"; } return; }
                     bgSoon(it.item || it);
                     if (visible && strips[zone] === s) {
                         if (here && TV.shell.focusOn() === "view") info.style.display = "";
                         showInfo(it.item || it);
-                        if (TV.meta && TV.meta.enabled && TV.meta.enabled()) {
-                            [1, -1, 2].forEach(function (off, idx) {
-                                var nx = s.items[i + off];
-                                nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
-                                if (nx && !(TV.meta.known && TV.meta.known(nx))) {
-                                    setTimeout(function () {
-                                        if (visible && strips[zone] === s && !TV.waveCruising) {
-                                            TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
-                                        }
-                                    }, 220 + idx * 140);
-                                }
-                            });
-                        }
                     }
                 }
             });
@@ -615,7 +630,12 @@
                 if (s.root === at) at = at.nextSibling;
                 else rowsEl.insertBefore(s.root, at);
             });
-            Object.keys(oldCache).forEach(function (k) { var r = oldCache[k].strip.root; if (r.parentNode === rowsEl) rowsEl.removeChild(r); });
+            Object.keys(oldCache).forEach(function (k) {
+                var retired = oldCache[k].strip;
+                retired.stopGlide();
+                TV.card.releaseAll(retired.cards);
+                if (retired.root.parentNode === rowsEl) rowsEl.removeChild(retired.root);
+            });
             if (zone >= strips.length) zone = strips.length - 1;
             if (!featured.length && zone === -1) zone = 0;
         }
@@ -708,23 +728,38 @@
             if (rowPad < 0 && s.root.offsetParent) rowPad = parseFloat(global.getComputedStyle(s.root).paddingTop) || 0;
             return (s.root.offsetTop || 0) + Math.max(0, rowPad);
         }
-        /* Home's pictures: only the rows near the one in use load theirs (1.5.0.4 loaded every row's covers at once, rows
-           far below included); the others load as the focus comes near them */
-        function nearRow(i) { var z = Math.max(0, zone); return i < 0 || (i >= z - 1 && i <= z + 3); }
-        var artRowTimer = null, artAllTimer = null, lastVertHold = 0;
-        function artRows() {
-            strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
-            clearTimeout(artAllTimer);
-            artAllTimer = setTimeout(function () {
-                if (!visible) return;
-                if (TV.waveMoving || Date.now() - TV.keyAt < 600) {
-                    artAllTimer = setTimeout(artRows, 600);
-                    return;
-                }
-                strips.forEach(function (s) { s.lazy(true); });
-            }, 900);
+        // Load every Home poster. Nearest rows start first, then one more row at a time.
+        // Keep completed rows available for fast reversals. See All has its own bounded window.
+        function nearRow(i) {
+            var z = Math.max(0, zone);
+            return i >= z - 1 && i <= z + (TV.SMALL ? 1 : 2);
         }
-        function artRowsSoon() { clearTimeout(artRowTimer); artRowTimer = setTimeout(artRows, 220); }
+        var artRowTimer = null, preloadTimer = null, lastVertHold = 0, verticalTimer = null;
+        function preloadNext() {
+            preloadTimer = null;
+            if (!visible) return;
+            var covered = grid || (TV.detail && TV.detail.isOpen && TV.detail.isOpen());
+            if (!covered && TV.artGate.stats().waiting < 30) {
+                var z = Math.max(0, zone), next = null, distance = Infinity;
+                strips.forEach(function (s, i) {
+                    if (Math.abs(i - z) >= distance || !s.preloadAll) return;
+                    if (s.cards.some(function (c) { return c._art && !c._loaded; })) {
+                        next = s; distance = Math.abs(i - z);
+                    }
+                });
+                if (!next) return;
+                next.lazy(true);
+            }
+            preloadTimer = setTimeout(preloadNext, covered ? 1200 : 160);
+        }
+        function artRows() {
+            if (!visible) return;
+            strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
+            if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 400);
+        }
+        function artRowsSoon() {
+            if (!artRowTimer) artRowTimer = setTimeout(function () { artRowTimer = null; artRows(); }, 150);
+        }
         function scrollTo() {
             artRowsSoon();
             var isTouch = document.body && document.body.classList.contains("is-touch");
@@ -1541,6 +1576,10 @@
             show: function () { if (!page) build(); bindHomeConfig(); visible = true; if (heroDay !== TV.taste.day()) dirty = true; if (featured.length) rotate(); if (TV.shell && TV.shell.focusOn && TV.shell.focusOn() !== "view" && !(page && page._touchScrollY > 0)) zone = -1; if (dirty || !strips.length) render(); paint(); },
             hide: function () {
                 lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
+                clearTimeout(neighborTimer); clearTimeout(artRowTimer); artRowTimer = null;
+                clearTimeout(preloadTimer); preloadTimer = null;
+                clearTimeout(verticalTimer); lastVertHold = 0; page.classList.remove("is-stepping");
+                if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
             },
             /* The phone's Home button (touch.js): from another tab, back to the tile you were on; on this tab
@@ -1585,12 +1624,14 @@
                     if (code === K.LEFT || code === K.RIGHT) { emptyNav.move(code === K.LEFT ? "left" : "right"); return true; }
                     return false;
                 }
-                if ((code === K.UP || code === K.DOWN) && TV.isHeld && TV.isHeld()) {
-                    var nowV = Date.now();
-                    if (nowV - lastVertHold < 230) return true;
+                if (code === K.UP || code === K.DOWN) {
+                    var nowV = Date.now(), gap = nowV - lastVertHold;
+                    var held = TV.isHeld && TV.isHeld();
+                    if (held && gap < 230) return true;
                     lastVertHold = nowV;
-                } else if (code === K.UP || code === K.DOWN) {
-                    lastVertHold = Date.now();
+                    clearTimeout(verticalTimer);
+                    page.classList.toggle("is-stepping", !!held || gap < 500);
+                    verticalTimer = setTimeout(function () { page.classList.remove("is-stepping"); }, 240);
                 }
                 if (code === K.UP) {
                     if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);

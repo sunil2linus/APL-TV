@@ -1287,9 +1287,14 @@
         if (known === null && ask) S2.wantHas(type, r.id);
         if (!known) return null;
         var id = a.id + (type === "series" ? "|st" : "|mt") + r.id;
-        if (virt[id]) return virt[id];
-        var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, poster: "", cat: a.id + ":tmdb", rating: 0, added: 0,
-                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y }, virtual: true, id: id };
+        // A recommendation may be the first response with a poster for an existing title.
+        var poster = r.p && TV.meta && TV.meta.img ? TV.meta.img(r.p, "w342") : "";
+        if (virt[id]) {
+            if (poster && !virt[id].poster) virt[id].poster = poster;
+            return virt[id];
+        }
+        var x = { src: a.id, kind: type, name: r.t || r.o, title: r.t || r.o, year: r.y || 0, poster: poster, cat: a.id + ":tmdb", rating: 0, added: 0,
+                  tmdb: String(r.id), _ref: { id: r.id, t: r.t, o: r.o, y: r.y, p: r.p || "" }, virtual: true, id: id };
         if (r.l) x.wLang = r.l;
         if (type === "series") x.seriesId = "tmdb:" + r.id;
         else { x.sid = "tmdb:" + r.id; x.url = "stremio:" + a.id + ":movie:" + encodeURIComponent("tmdb:" + r.id); }

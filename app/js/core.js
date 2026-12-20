@@ -100,7 +100,7 @@
     /* TMDB pictures at the size they are shown. Providers give "original", "w500" or "w600_and_h900_bestv2"
        (600 x 900 for a cover shown 220 px wide: three times the pixels to decode and draw) */
     var SMALLER = { w342: "w185", w500: "w342", w1280: "w780", original: "w780" };     // little memory: covers of a third of the pixels
-    TV.sized = function (u, w) { if (TV.SMALL && SMALLER[w]) w = SMALLER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
+    TV.sized = function (u, w, exact) { if (!exact && TV.SMALL && SMALLER[w]) w = SMALLER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */
     TV.spinner = function (size) { return "<span class='aspin' style='width:" + (size || 64) + "px;height:" + (size || 64) + "px'><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>"; };

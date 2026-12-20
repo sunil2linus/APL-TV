@@ -1144,7 +1144,7 @@ body:not(.is-light) .card.is-focused .card__art, body:not(.is-light) .ep.is-focu
 body.is-light .card.is-focused .card__art::after, body.is-light .ep.is-focused .ep__art::after {
     opacity: 0 !important; background: none !important; box-shadow: none !important; }
 body:not(.is-light) .card.is-focused .card__cap { color: #fff; }
-/* Subtle ambient glow in Normal Mode (Light Mode OFF): uses the small w185 poster texture with a tighter 18px blur
+/* Subtle ambient glow in Normal Mode (Light Mode OFF): reuses the poster texture with a tighter 18px blur
    and softer 0.42 opacity, suppressed during rapid/hold wave sweeps so 60fps scrolling stays silky smooth. */
 body:not(.is-light) .card--poster.has-glow::before, body:not(.is-light) .card--wide.has-glow::before {
     content: ""; position: absolute; left: 0; top: 0; width: 100%; z-index: -1; pointer-events: none; border-radius: 18px;
@@ -1160,9 +1160,12 @@ body.is-light .card::before, .reduce-motion .card::before { display: none !impor
 /* Light Mode: borderless poster focus with lightweight elevation shadow (zero white fade, no ambient glow) */
 body.is-light .card.is-focused .card__art, body.is-light .ep.is-focused .ep__art { box-shadow: 0 12px 20px -6px rgba(0,0,0,0.68), 0 0 0 1px rgba(255,255,255,0.16) !important; }
 /* Unified GPU compositor cruising: keep the thin white focus outline live on every card, suppress ambient glow while cruising */
-.row.is-cruising .card::before { opacity: 0 !important; transition: none !important; }
-body:not(.reduce-motion) .row.is-cruising .row__strip { transition: transform 260ms linear !important; }
-body:not(.reduce-motion) .row.is-cruising .card { transition: transform 240ms ease-out !important; }
+.row.is-stepping .card::before, .row.is-cruising .card::before { opacity: 0 !important; transition: none !important; }
+body:not(.reduce-motion) .row.is-stepping .row__strip,
+body:not(.reduce-motion) .row.is-stepping .card,
+body:not(.reduce-motion) .home.is-stepping { transition: transform 210ms ease-out !important; }
+body:not(.reduce-motion) .row.is-cruising .row__strip { transition: transform 220ms linear !important; }
+body:not(.reduce-motion) .row.is-cruising .card { transition: transform 216ms ease-out !important; }
 .card.is-wave, .ep.is-wave, .pcard.is-wave { transition: none !important; will-change: transform; }
 body:not(.is-mobile):not(.reduce-motion) .card.is-focused { transform: translate3d(0, -8px, 0) scale(1.1); }
 /* Animations off: no lift, no sheen; clean soft shadow */
@@ -1459,12 +1462,10 @@ body.is-mobile .mlive__stitle { font-size: 29px !important; }
 .wfocus__slot { position: absolute; left: 0; top: 0; right: 0; bottom: 0; opacity: 0; pointer-events: none; }
 .wfocus__slot.is-cur { opacity: 1; }
 body:not(.reduce-motion) .wfocus__slot { transition: opacity 280ms cubic-bezier(0.25, 0.10, 0.25, 1); will-change: opacity; }
-/* Smooth 2x slower carousel & vertical glide in BOTH Light Mode and Normal Mode (disabled only when reduce-motion is on).
-   cubic-bezier(0.25, 0.10, 0.25, 1) matches the critically-damped spring curve (gentle launch, ~27% at 150ms, ~54% at 250ms, silky settle)
-   entirely on Chromium's GPU compositor thread — no 100ms initial whip like (0.16, 1, 0.3, 1). */
+/* Single tile transitions. Rapid input uses the shorter is-stepping rules above. */
 body:not(.reduce-motion) .row__strip,
 body:not(.reduce-motion) .home,
-body:not(.reduce-motion) .vod__gridin,
+body:not(.reduce-motion) .vod__gridin { transition: transform 756ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.reduce-motion) .detail__in,
 body:not(.reduce-motion) .detail__epstrip,
 body:not(.reduce-motion) .person__in,
@@ -1475,7 +1476,7 @@ body:not(.reduce-motion) .lv__chipstrip { transition: transform 840ms cubic-bezi
 body:not(.reduce-motion) .card,
 body:not(.reduce-motion) .lcard,
 body:not(.reduce-motion) .ep,
-body:not(.reduce-motion) .pcard { transition: transform 760ms cubic-bezier(0.25, 0.10, 0.25, 1); }
+body:not(.reduce-motion) .pcard { transition: transform 684ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.reduce-motion) .top { transition: opacity 520ms cubic-bezier(0.25, 0.10, 0.25, 1), transform 520ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.reduce-motion) .hero { transition: opacity 520ms cubic-bezier(0.25, 0.10, 0.25, 1); }
 body:not(.reduce-motion) .wfocus__slot { transition: opacity 280ms cubic-bezier(0.25, 0.10, 0.25, 1); will-change: opacity; }
@@ -1485,7 +1486,7 @@ body:not(.reduce-motion) .chip,
 body:not(.reduce-motion) .srow,
 body:not(.reduce-motion) .menu__item,
 body:not(.reduce-motion) .alert__btn { transition: transform 420ms cubic-bezier(0.25, 0.10, 0.25, 1); }
-body.is-mobile.is-touch-moving:not(.reduce-motion) .card { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
+body.is-mobile.is-touch-moving:not(.reduce-motion) .card:not(.is-wave) { transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1) !important; }
 body.is-mobile.is-touch-moving .card__art { transition: none !important; }
 
 /* ---------- 21. See All on phones: a second line of filters pushes the plot and the grid down ----------

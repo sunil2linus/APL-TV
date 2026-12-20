@@ -267,7 +267,7 @@
         this.artGate = opts.artGate || null;      // false: the row's pictures wait (a Home row far from the focus)
         this.preloadAll = !!opts.preloadAll;      // Home rows (15 tiles): build and load all tile images so scrolling never hits blank placeholders
         this.index = 0; this.scroll = 0; this.active = false;
-        this._holdDir = 0; this._cruiseTimer = null; this._tapQueue = 0; this._tapAt = 0; this._lastStepAt = 0; this._cruising = false; this._shownIdx = -1;
+        this._holdDir = 0; this._cruiseTimer = null; this._tapAt = 0; this._lastStepAt = 0; this._cruising = false; this._shownIdx = -1;
         this.gap = opts.gap || 36;
         this.left = opts.left === undefined ? 96 : opts.left;
         this.customLeft = opts.left !== undefined;
@@ -322,10 +322,11 @@
     };
     Strip.prototype.lazy = function (forceAll) {
         if (this.preloadAll) {
+            if (!forceAll && this.artGate && !this.artGate()) return;
             if (this.cards.length < this.items.length) this.grow(this.items.length);
             for (var a = 0; a < this.cards.length; a++) {
                 var ac = this.cards[a];
-                if (ac && ac._art && !ac._loaded && (forceAll || !this.artGate || this.artGate())) {
+                if (ac && ac._art && !ac._loaded) {
                     ac._loaded = true;
                     ac._art();
                 }
@@ -344,7 +345,7 @@
             }
         }
     };
-    var STEP_MS = 245, RAPID_TAP_MS = 420;
+    var STEP_MS = 220, RAPID_TAP_MS = 420;
     function waveAllowed() {
         var b = document.body;
         return !!(b && !b.classList.contains("reduce-motion"));
@@ -371,7 +372,11 @@
     Strip.prototype.stopGlide = function () {
         if (this._cruiseTimer) { clearTimeout(this._cruiseTimer); this._cruiseTimer = null; }
         this._holdDir = 0;
-        this._tapQueue = 0;
+        this._tapAt = 0;
+        if (this._stepTimer) {
+            clearTimeout(this._stepTimer); this._stepTimer = null;
+            this.root.classList.remove("is-stepping");
+        }
         this.setCruising(false);
     };
     Strip.prototype.desiredScroll = function (pos) {
@@ -416,39 +421,25 @@
     };
     Strip.prototype._pumpCruise = function () {
         if (!this.active || !this.cards.length) { this.stopGlide(); return; }
-        var d = 0;
-        if (this._holdDir !== 0) {
-            d = this._holdDir;
-            TV.keyAt = Date.now();
-        } else if (this._tapQueue !== 0) {
-            d = this._tapQueue > 0 ? 1 : -1;
-            this._tapQueue -= d;
-        } else {
-            this.setCruising(false);
-            return;
-        }
-        var nextIdx = this.index + d;
+        // Only physical holds repeat on a timer. Discrete presses never leave pending moves.
+        if (!this._holdDir) { this.stopGlide(); return; }
+        TV.keyAt = Date.now();
+        var nextIdx = this.index + this._holdDir;
         if (nextIdx < 0 || nextIdx >= this.items.length) {
-            this._holdDir = 0;
-            this._tapQueue = 0;
-            this.setCruising(false);
+            this.stopGlide();
             TV.sound.edge();
             return;
         }
-        var isLast = this._holdDir === 0 && this._tapQueue === 0;
-        // On the final landing step, exit linear cruise so the GPU compositor eases smoothly into place
-        this.setCruising(!isLast && waveAllowed());
         this._lastStepAt = Date.now();
         this._stepFocus(nextIdx, false);
         TV.sound.tick();
-        if (!isLast) this._scheduleCruise();
+        this._scheduleCruise();
     };
     Strip.prototype.holdHoriz = function (dir) {
         if (dir !== 0) {
             if (!this.active || !this.cards.length || !waveAllowed()) return false;
             if ((dir < 0 && this.index <= 0) || (dir > 0 && this.index >= this.items.length - 1)) return false;
             this._holdDir = dir;
-            this._tapQueue = 0;
             this.setCruising(true);
             this._scheduleCruise();
             return true;
@@ -497,26 +488,20 @@
         if (c) c.classList.toggle("is-focused", on);
         if (on) this.focus(this.index);
     };
-    // Unified 100% GPU compositor navigation: single taps, rapid 2-3 taps, and press-and-hold all run on
-    // Chromium's compositor thread with zero 60fps JS rAF loop and immediate focus outline on every card.
+    // Commit selection synchronously. CSS can retarget a running transition without replaying taps.
     Strip.prototype.move = function (d) {
-        var now = Date.now();
-        if (waveAllowed() && this.active) {
-            if (this._cruising || this._cruiseTimer || (this._tapAt && (now - this._tapAt) < RAPID_TAP_MS)) {
-                if ((this._tapQueue > 0 && d < 0) || (this._tapQueue < 0 && d > 0)) this._tapQueue = 0;
-                var target = this.index + this._tapQueue + d;
-                if (target < 0 || target >= this.items.length) return false;
-                this._tapQueue += d;
-                this._tapAt = now;
-                this._scheduleCruise();
-                return true;
-            }
-        }
         var i = this.index + d;
         if (i < 0 || i >= this.items.length) return false;
-        this._tapAt = now;
-        this._lastStepAt = now;
-        this.focus(i);
+        var now = Date.now();
+        var rapid = this.active && waveAllowed() && this._tapAt && now - this._tapAt < RAPID_TAP_MS;
+        this._tapAt = this._lastStepAt = now;
+        if (rapid) {
+            var self = this;
+            this.root.classList.add("is-stepping");
+            clearTimeout(this._stepTimer);
+            this._stepTimer = setTimeout(function () { self.root.classList.remove("is-stepping"); }, 220);
+        }
+        this._stepFocus(i, false);
         TV.sound.tick();
         return true;
     };
@@ -870,6 +855,10 @@
             var k = 0;
             for (var j = 1; j < live.length; j++) if (live[j].at > live[k].at) k = j;
             for (var f = live.length - 1; f >= 0; f--) if (live[f].focused()) { k = f; break; }
+            // An active carousel takes precedence over unvisited Home rows, but never over focus.
+            if (!live[k].focused() && !live[k].activeRow() && !(TV.detail && TV.detail.isOpen && TV.detail.isOpen())) {
+                for (var a = 0; a < live.length; a++) if (live[a].activeRow()) { k = a; break; }
+            }
             var job = live[k];
             if (gate.busy >= gateMax() + (job.focused() ? 1 : 0)) return;
             gate.q.splice(k, 1);
@@ -887,9 +876,13 @@
         if (want.started) { gate.stats.cancel++; try { im.src = ""; } catch (e) {} }
         want.free();
     }
-    function posterSize() { return (TV.SMALL || TV.ANDROID) ? "w185" : "w342"; }
+    // A focused 230px poster grows to 253px. Pick one source per device, never a second fetch on focus.
+    function posterUrl(url) {
+        var compact = TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304);
+        return TV.sized(url, compact ? "w185" : "w342", true);
+    }
     function artLoader(node, url, size, onFail, live, onShown) {
-        url = TV.sized(url, size || posterSize());
+        url = size ? TV.sized(url, size) : posterUrl(url);
         return function () {
             if (live && !live()) return;
             if (!url) { if (onFail) onFail(); return; }
@@ -939,6 +932,10 @@
             };
             want.job = {
                 stale: function () { return node._artWant !== want || !!(live && !live()); },
+                activeRow: function () {
+                    var strip = node.parentNode && node.parentNode.parentNode;
+                    return strip && strip._strip && strip._strip.active && strip._strip.preloadAll;
+                },
                 focused: function () { var c = node.parentNode; return !!(c && c.classList && c.classList.contains("is-focused")); },
                 start: function () {
                     want.started = true; gate.stats.start++;
@@ -1067,21 +1064,23 @@
                 // The provider's cover first; if it is missing or broken, TMDB's. Only while this load is the card's
                 // own (TV.card.release starts a new one), for the item the card has now (TV.card.rebind).
                 var item = c._item || item0;
-                var found = null, failed = !item.poster, swapped = false, gen = c._artGen = (c._artGen || 0) + 1;
+                var refPoster = item._ref && item._ref.p && TV.meta && TV.meta.img ? TV.meta.img(item._ref.p, "w342") : "";
+                var found = null, failed = false, swapped = false, gen = c._artGen = (c._artGen || 0) + 1;
                 function live() { return c._artGen === gen; }
                 var key = item.id && TV.profileKey("cover:" + (item.kind || "") + ":" + item.id);
-                var previous = key && covers.get(key), requested = item.poster || "";
+                var previous = key && covers.get(key), requested = item.poster || refPoster;
                 function shown(url) { if (live()) rememberCover(key, { url: url }); }
                 function fromTmdb() {
-                    if (live() && failed && found && found.poster && !swapped) {
+                    var fallback = (found && found.poster) || refPoster;
+                    if (live() && failed && fallback && !swapped && posterUrl(fallback) !== posterUrl(requested)) {
                         swapped = true;
-                        artLoader(art, found.poster, null, null, live, shown)();
+                        artLoader(art, fallback, null, null, live, shown)();
                     }
                 }
                 function restore() {
                     if (!live()) return;
                     failed = true;
-                    if (!previous || previous.url === TV.sized(requested, posterSize())) { fromTmdb(); return; }
+                    if (!previous || previous.url === posterUrl(requested)) { fromTmdb(); return; }
                     if (previous.bad !== requested || !(previous.until > Date.now())) {
                         previous = { url: previous.url, bad: requested, until: Date.now() + 60000 };
                         rememberCover(key, previous);
