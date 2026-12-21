@@ -992,6 +992,7 @@ window.TV_LANG_ES = {
     "How movies, series and channels fill the screen. Also in the player, third button at the top right.":
         "Cómo llenan la pantalla las películas, series y canales. También en el reproductor, tercer botón arriba a la derecha.",
     "Default Order": "Orden predeterminado",
+    "No matching titles in your playlist. Check your Home languages and genres.": "No hay títulos coincidentes en tu lista. Revisa los idiomas y géneros de Inicio.",
     "Recently Added": "Añadidos recientemente",
     "A to Z": "De la A a la Z",
     "Year, Newest First": "Año, más recientes primero",

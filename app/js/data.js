@@ -119,9 +119,24 @@
         });
     }
 
+    // Only retain metadata already included in the provider's bulk response.
+    function providerFields(x, plots) {
+        var bg = x.backdrop_path || x.backdrop, lang = String(x.original_language || "").toLowerCase();
+        if (Array.isArray(bg)) bg = bg[0];
+        var plot = plots.left > 0 && (x.plot || x.description) ? String(x.plot || x.description).slice(0, 480) : undefined;
+        if (plot) plots.left -= plot.length;
+        return {
+            backdrop: typeof bg === "string" && /^https?:\/\//i.test(bg) ? bg : undefined,
+            genre: x.genre ? String(x.genre).slice(0, 120) : undefined,
+            plot: plot,
+            iptvLang: /^[a-z]{2}$/.test(lang) ? lang : undefined
+        };
+    }
     /* liveOnly (a device with little memory, the automatic refresh): its channels only, the movies and series from before
        stay. Reading 100,000 movies again while the old ones are still in memory is what Android stopped the page for. */
     function loadXtream(src, progress, liveOnly) {
+        // Bound synopsis text retained from large bulk responses. Full plots remain available on open.
+        var plots = { left: TV.SMALL ? 500000 : 2000000 };
         var prevC = cats[src.id], keepVod = !!(liveOnly && prevC && prevC.movies && prevC.series && (prevC.movies.items.length || prevC.series.items.length));
         var out = { id: src.id, v: CATALOG_V, at: Date.now(), type: "xtream", live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} };
         function lists(what) {
@@ -160,11 +175,12 @@
             out.movies.cats = catList(r[0], src.id, "movie");
             (r[1] || []).forEach(function (m) {
                 if (!m || S.isSeparator(m.name)) return;
-                var t = S.title(m.name), tm = parseInt(m.tmdb || m.tmdb_id, 10);
+                var fields = providerFields(m, plots), t = S.title(m.name), tm = parseInt(m.tmdb || m.tmdb_id, 10);
                 out.movies.items.push({
                     // the provider's year first, then one in the name (#60); its TMDB id kept, to tell a remake of the same name (#61)
                     id: src.id + "|m" + m.stream_id, src: src.id, sid: m.stream_id, kind: "movie", name: m.name, title: t.title !== m.name ? t.title : undefined, year: yearOf(m.year || m.releaseDate || m.release_date) || t.year,
                     tmdb: tm > 0 ? tm : undefined,
+                    backdrop: fields.backdrop, plot: fields.plot, genre: fields.genre, iptvLang: fields.iptvLang,
                     poster: m.stream_icon || "", cat: src.id + ":" + m.category_id, rating: parseFloat(m.rating) || 0, added: parseInt(m.added, 10) || 0, ext: m.container_extension || "mp4"
                 });
             });
@@ -175,12 +191,12 @@
             out.series.cats = catList(r[0], src.id, "series");
             (r[1] || []).forEach(function (s) {
                 if (!s || S.isSeparator(s.name)) return;
-                var t = S.title(s.name), y = t.year || parseInt(String(s.releaseDate || s.release_date || "").slice(0, 4), 10) || 0;
+                var fields = providerFields(s, plots), t = S.title(s.name), y = yearOf(s.year || s.releaseDate || s.release_date) || t.year || 0;
                 out.series.items.push({
                     id: src.id + "|s" + s.series_id, src: src.id, seriesId: s.series_id, kind: "series", name: s.name, title: t.title !== s.name ? t.title : undefined, year: y,
                     poster: s.cover || "", cat: src.id + ":" + s.category_id, rating: parseFloat(s.rating) || 0,
                     added: parseInt(s.last_modified, 10) || 0,
-                    backdrop: (s.backdrop_path && s.backdrop_path[0]) || undefined
+                    backdrop: fields.backdrop, plot: fields.plot, genre: fields.genre, iptvLang: fields.iptvLang
                 });
             });
             return out;
@@ -247,7 +263,22 @@
     }
     function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return (h >>> 0).toString(36); }
 
+    function playlistFields(x, line, plots) {
+        // Most M3U feeds only have a logo. Parse optional VOD fields only when supplied.
+        if (!/tvg-(language|genre|description|backdrop|rating|year)=/i.test(line)) return x;
+        var lang = attr(line, "tvg-language").toLowerCase();
+        if (/^[a-z]{2,12}$/.test(lang)) x.iptvLang = lang;
+        var genre = attr(line, "tvg-genre"), plot = attr(line, "tvg-description"), bg = attr(line, "tvg-backdrop");
+        if (genre) x.genre = genre.slice(0, 120);
+        if (plot && plots.left > 0) { x.plot = plot.slice(0, 480); plots.left -= x.plot.length; }
+        if (/^https?:\/\//i.test(bg)) x.backdrop = bg;
+        x.year = x.year || yearOf(attr(line, "tvg-year"));
+        var rating = parseFloat(attr(line, "tvg-rating"));
+        if (rating > 0 && rating <= 10) x.rating = rating;
+        return x;
+    }
     function parseM3U(text, src, progress) {
+        var plots = { left: TV.SMALL ? 500000 : 2000000 };
         return new Promise(function (resolve, reject) {
             if (!/#EXTM3U|#EXTINF/i.test(String(text).slice(0, 4096))) { reject(new Error(T("This address does not give an M3U playlist."))); return; }
             var lines = String(text).split(/\r?\n/), i = 0, n = lines.length;
@@ -274,7 +305,7 @@
                     if (l.charCodeAt(0) === 35) {                         // '#'
                         if (/^#EXTINF/i.test(l)) {
                             var title = afterComma(l);
-                            cur = { title: title.trim() || attr(l, "tvg-name"), id: attr(l, "tvg-id"), logo: attr(l, "tvg-logo"), group: attr(l, "group-title"),
+                            cur = { line: l, title: title.trim() || attr(l, "tvg-name"), id: attr(l, "tvg-id"), logo: attr(l, "tvg-logo"), group: attr(l, "group-title"),
                                     chno: attr(l, "tvg-chno"), type: attr(l, "tvg-type"), catchup: attr(l, "catchup-days") || attr(l, "tvg-rec") || attr(l, "timeshift") || head.days,
                                     cx: attr(l, "catchup") || attr(l, "catchup-type") || head.cx, cs: attr(l, "catchup-source") || head.cs };
                             grp = "";
@@ -299,15 +330,15 @@
                                               cx: cur.cx || undefined, cs: cur.cs || undefined });
                     } else if (kind === "movie") {
                         var t = S.title(cur.title);
-                        out.movies.items.push({ id: src.id + "|" + hash(url), src: src.id, kind: "movie", url: url, name: cur.title, title: t.title, year: t.year,
-                                                poster: cur.logo, cat: cat("movie", group), rating: 0, added: out.movies.items.length });
+                        out.movies.items.push(playlistFields({ id: src.id + "|" + hash(url), src: src.id, kind: "movie", url: url, name: cur.title, title: t.title, year: t.year,
+                                                poster: cur.logo, cat: cat("movie", group), rating: 0, added: out.movies.items.length }, cur.line, plots));
                     } else {
                         var ep = S.episode(cur.title), cid = cat("series", group), sk = cid + "|" + S.fold(ep.show);
                         var show = shows[sk];
                         if (!show) {
                             var tt = S.title(ep.show);
                             show = shows[sk] = { id: src.id + "|" + hash(sk), src: src.id, kind: "series", name: ep.show, title: tt.title, year: tt.year, poster: cur.logo, cat: cid, rating: 0, added: out.series.items.length, eps: [] };
-                            out.series.items.push(show);
+                            out.series.items.push(playlistFields(show, cur.line, plots));
                         }
                         show.eps.push({ id: src.id + "|" + hash(url), season: ep.season, episode: ep.episode, name: cur.title, url: url, image: cur.logo });
                     }
@@ -476,8 +507,8 @@
     var FIELDS = {
         live: ["id", "sid", "url", "num", "name", "raw", "q", "key", "logo", "cat", "epg", "arch", "cx", "cs"],
         // srvDone (watched on your Jellyfin or Emby server) last: the other sources' rows end before it, no bigger
-        movies: ["id", "sid", "url", "name", "title", "year", "poster", "cat", "rating", "added", "ext", "srvDone", "tmdb"],
-        series: ["id", "seriesId", "name", "title", "year", "poster", "cat", "rating", "added", "backdrop", "eps"]
+        movies: ["id", "sid", "url", "name", "title", "year", "poster", "cat", "rating", "added", "ext", "srvDone", "tmdb", "backdrop", "genre", "iptvLang", "plot"],
+        series: ["id", "seriesId", "name", "title", "year", "poster", "cat", "rating", "added", "backdrop", "eps", "genre", "iptvLang", "plot"]
     };
     var PICS = { logo: 1, poster: 1, backdrop: 1 };
     function pack(part, kind, srcId) {

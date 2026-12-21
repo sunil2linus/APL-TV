@@ -13,12 +13,14 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t;
 
     /* ---------- backdrop ---------- */
-    var bgFlip = false, bgUrl = "", bgTimer = null;
+    var bgFlip = false, bgUrl = "", bgTimer = null, bgPoster = false;
     TV.bg = function (url, mode) {
-        url = TV.sized(url, "w1280");
+        url = TV.sized(url, mode === "poster" ? "w342" : "w1280");
         var b = TV.$("bg");
         b.classList.toggle("is-dark", mode === "dark");
-        if (url === bgUrl) return;
+        var poster = mode === "poster";
+        if (url === bgUrl && poster === bgPoster) return;
+        bgPoster = poster;
         bgUrl = url;
         TV.uncalm(bgTimer);
         if (!url) {
@@ -36,6 +38,7 @@
                     TV.calm(function () {
                         if (bgUrl !== url) return;
                         if (TV.mark) TV.mark("bg");
+                        a.classList.toggle("is-poster-bg", bgPoster);
                         a.style.backgroundImage = TV.cssUrl(url);
                         a.classList.add("is-on"); o.classList.remove("is-on");
                         bgFlip = !bgFlip;

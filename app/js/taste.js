@@ -186,7 +186,7 @@
     function popularity(r) { return Math.min(1, Math.log(1 + Math.max(0, r.pop || 0)) / Math.log(151)); }
     function novelty(k, d) { return hash(k + "/" + d + "/" + hash(k)) / 4294967296; }
 
-    function hero(rows, taste, refFor, previous) {
+    function hero(rows, taste, refFor, previous, allowPoster) {
         var today = day(), stored = TV.load("auraHeroDays", {}) || {}, prior = stored.day === today ? stored.prior : stored.ids;
         var seen = {}, blocked = {}, pool = [], selected = [], genres = {}, langs = {}, eligible = {};
         var year = new Date().getFullYear();
@@ -210,7 +210,7 @@
             rows.forEach(function (row) {
                 if (!row.hero) return;
                 (row.all || row.items || []).forEach(function (x) {
-                    if (x && x.backdrop && !x.srvDone) live[x.id] = x;
+                    if (x && (x.backdrop || (allowPoster && x.poster)) && !x.srvDone) live[x.id] = x;
                 });
             });
             if (previous.every(function (x) { return live[x.id] && !blocked[key(x)] && !blocked["@" + x.id]; })) {
@@ -218,7 +218,7 @@
             }
         }
         function consider(x) {
-            if (!x || !x.backdrop || x.srvDone || blocked["@" + x.id]) return;
+            if (!x || (!x.backdrop && !(allowPoster && x.poster)) || x.srvDone || blocked["@" + x.id]) return;
             var k = key(x);
             if (seen[k] || blocked[k]) return;
             seen[k] = true;
@@ -226,7 +226,7 @@
             var f = taste.facts(x), affinity = taste.affinity(f), q = TV.stremio && TV.stremio.badge && f.id ? TV.stremio.badge(x.kind, f.id) : "";
             var date = Date.parse(r.d || x.released || ""), fresh = isFinite(date) ? Math.max(0, Math.min(1, 1 - (Date.now() - date) / (730 * DAY))) : 0.4;
             var quality = /4K|2160|UHD/i.test(q || x.name) ? 10 : /1080|FHD/i.test(q || x.name) ? 7 : 4;
-            var art = /w1280|original/.test(x.backdrop) ? 15 : 10;
+            var art = /w1280|original/.test(x.backdrop) ? 15 : (x.backdrop ? 10 : 2);
             var score = 25 * popularity(r) + 20 * vote(r) + 20 * affinity + 15 * fresh + art + quality;
             if (prior && prior.indexOf(k) >= 0) score -= 25;
             var a = { k:k, x:x, score:score, f:f, recent:!y || y >= year - 2, match:affinity,

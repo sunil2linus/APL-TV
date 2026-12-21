@@ -10,11 +10,12 @@ for(const dev of ['tv','land']){
   const release={body:'Aura TV 1.5.0.12 for Android',assets:[{name:'aura-tv-android.apk',size:1234,state:'uploaded'}]};
   window.fetch=async url=>({ok:true,status:200,text:async()=>JSON.stringify(url.includes('/releases/tags/') ? release : {version:TV.VERSION,platforms:{android:{package:'1.5.0.12'}}})});
   TV.setPref('packageNeeded','');
-  TV.shell.go('settings',true);await sleep(500);
-  const before=!!byText('Install the New App Package');
+  APLAndroid.installApkUpdate=undefined;TV.settings.openUpdates();await sleep(500);
+  const before=!!byText('Update Available');
   byText('Check for Updates')._srowRun();await sleep(1200);
-  const after=!!byText('Install the New App Package'),note=notes.at(-1);
-  byText('Install the New App Package')._srowRun();await sleep(600);
+  const after=!!byText('Update Available'),note=document.querySelector('#alert.is-open .upd__ver')?.textContent;
+  // No native installer on this old Android fixture. Update opens the download dialog.
+  __aplKey('keydown',TV.KEY.ENTER,false);__aplKey('keyup',TV.KEY.ENTER,false);await sleep(600);
   const box=document.querySelector('.alert.is-open .alert__box')||document.querySelector('#alert.is-open .alert__box');
   const b=box&&box.getBoundingClientRect(),btns=[...(box?box.querySelectorAll('.alert__btn'):[])].map(x=>{const q=x.getBoundingClientRect();return {t:x.textContent,inView:q.bottom<=innerHeight&&q.top>=0}});
   __aplKey('keydown',TV.KEY.BACK,false);__aplKey('keyup',TV.KEY.BACK,false);await sleep(300);

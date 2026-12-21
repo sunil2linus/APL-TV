@@ -12,18 +12,23 @@ for(const dev of ['tv','port','land']){
   window.fetch=async url=>{await sleep(delay);return {ok:true,status:200,text:async()=>JSON.stringify(url.includes('/releases/tags/') ? release : {version:TV.VERSION,platforms:{android:{package:'1.5.0.12'}}})}};
   // U2: the 1.5.0.15 updater left packageNotified = the package wanted; an automatic check still tells
   TV.setPref('packageNotified','1.5.0.12');TV.setPref('packageNeeded','');
-  await TV.updater.check(false);const told=notes.some(n=>/1\.5\.0\.12/.test(n));notes.length=0;
+  await TV.updater.check(false);await sleep(950);
+  const told=/1\.5\.0\.12/.test(document.querySelector('#alert.is-open .upd__ver')?.textContent||'');
+  __aplKey('keydown',TV.KEY.BACK,false);__aplKey('keyup',TV.KEY.BACK,false);await sleep(300);
+  APLAndroid.version=()=>'1.5.0.12';await TV.updater.check(true);notes.length=0;
+  APLAndroid.version=()=>'1.5.0.4';
   // U3: a slow check, one Down before it answers: the same row keeps the focus
   TV.setPref('packageNeeded','');
-  TV.shell.go('settings',true);await sleep(500);
+  TV.settings.openUpdates();await sleep(500);
   const ci=rows().findIndex(e=>lab(e)==='Check for Updates');
   const nav=document.querySelector('#v-settings .srow')&&document.querySelector('#v-settings .slist, #v-settings [class*=list]');
   delay=900;rows()[ci]._srowRun();
-  const lst=rows()[0].parentNode;lst._sNav.setTiles(rows(),ci);lst._sNav.move&&0;
-  __aplKey('keydown',TV.KEY.DOWN,false);__aplKey('keyup',TV.KEY.DOWN,false);await sleep(150);
+  const lst=rows()[0].parentNode;lst._sNav.setTiles(rows(),ci);
+  __aplKey('keydown',TV.KEY.UP,false);__aplKey('keyup',TV.KEY.UP,false);await sleep(150);
   const fb=lst._sNav.index,before=lab(rows()[fb]);
   await sleep(1400);
-  const lst2=rows()[0].parentNode,after=lab(rows()[lst2._sNav.index]),installRow=rows().some(e=>lab(e)==='Install the New App Package');
+  const lst2=rows()[0].parentNode,after=lab(rows()[lst2._sNav.index]),installRow=rows().some(e=>lab(e)==='Update Available');
+  __aplKey('keydown',TV.KEY.BACK,false);__aplKey('keyup',TV.KEY.BACK,false);await sleep(300);
   // U1: the package dialog on a phone
   let dlg=null;
   if(dev!=='tv'){

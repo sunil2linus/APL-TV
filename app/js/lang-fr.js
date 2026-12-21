@@ -927,6 +927,7 @@ window.TV_LANG_FR = {
     "Picture Size": "Format de l'image",
     "How movies, series and channels fill the screen. Also in the player, third button at the top right.": "Comment les films, séries et chaînes remplissent l'écran. Aussi dans le lecteur, troisième bouton en haut à droite.",
     "Default Order": "Ordre par défaut",
+    "No matching titles in your playlist. Check your Home languages and genres.": "Aucun titre correspondant dans votre playlist. Vérifiez les langues et genres de votre accueil.",
     "Recently Added": "Ajoutés récemment",
     "A to Z": "De A à Z",
     "Year, Newest First": "Année, les plus récents d'abord",

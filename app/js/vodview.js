@@ -68,7 +68,7 @@
                         var pc = strips[zone].cards[strips[zone].index];
                         if (pc) pc.classList.remove("is-focused");
                     }
-                    if (zone !== -1 && visible && featured[heroIndex]) TV.bg(featured[heroIndex].backdrop || "");   // the hero's picture again
+                    if (zone !== -1 && visible && featured[heroIndex]) heroBackground(featured[heroIndex]);   // the hero's picture again
                     zone = -1;
                     page.classList.remove("is-rows");
                     if (info) info.style.display = "none";
@@ -265,7 +265,7 @@
             var vote = it.wVote || it.rating || (m && m.rating) || 0;
             if (vote) bits.push("<span>\u2605 " + esc((+vote).toFixed(1)) + "</span>");
             if (m && m.imdb && TV.meta && TV.meta.imdbBadge) bits.push(TV.meta.imdbBadge(m.imdb));
-            var gs = (m && m.genres && m.genres.length) ? m.genres : (it._genres || []);
+            var gs = (m && m.genres && m.genres.length) ? m.genres : (it._genres || (it.genre ? [it.genre] : []));
             if (gs.length) bits.push("<span>" + esc(gs.slice(0, 3).join(", ")) + "</span>");
             var html = bits.join("<span class='dot'></span>");
             if (q) html += " <span style='display:inline-block;margin-left:14px;padding:2px 12px;border:2px solid rgba(255,255,255,0.55);border-radius:8px;font-size:20px;font-weight:700;color:#fff'>" + esc(q) + "</span>";
@@ -293,7 +293,7 @@
                 var current = s.items[i];
                 if (!current || (current.item || current) !== it) return;
                 var nx = s.items[i + offsets.shift()];
-                nx = nx && !nx.seeAll && !nx.diag ? (nx.item || nx) : null;
+                nx = nx && !nx.seeAll && !nx.diag && !nx.channel ? (nx.item || nx) : null;
                 if (nx && nx !== it && !(TV.meta.known && TV.meta.known(nx))) {
                     TV.meta.lookup(nx, nx.tmdb || (nx._ref && nx._ref.id) || undefined);
                 }
@@ -307,7 +307,8 @@
             box._afterSwipe = null;
             stopPlotScroll(box);
             if (box._mTimer) { clearTimeout(box._mTimer); box._mTimer = null; }
-            var cached = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
+            var guide = it.channel && TV.epg.now(it.channel), now = guide && guide.cur;
+            var cached = !it.channel && TV.meta && TV.meta.known ? TV.meta.known(it) : null;
             var initPlot = String((cached && cached.overview) || it._plot || it.plot || (it._ref && it._ref.ov) || "").trim();
             var revision = box._revision = (box._revision || 0) + 1;
             var selected = still;
@@ -329,8 +330,12 @@
             var hadContent = !fresh && !!prev._tEl.textContent;
             var nextIdx = hadContent ? (1 - box._cur) : box._cur;
             var slot = box._slots[nextIdx];
-            slot._tEl.textContent = it.title || it.name || "";
-            slot._mEl.innerHTML = metaHtml(it, cached);
+            slot._tEl.textContent = (now && now[2]) || it.title || it.name || "";
+            if (it.channel) {
+                box._program = now && now[0];
+                slot._mEl.textContent = now ? it.channel.name + " · " + TV.hhmm(now[0]) + " – " + TV.hhmm(now[1]) : T("Live TV");
+                initPlot = (now && now[3]) || (guide && guide.next && (TV.hhmm(guide.next[0]) + " · " + guide.next[2])) || "";
+            } else slot._mEl.innerHTML = metaHtml(it, cached);
             slot._pEl.textContent = initPlot;
             if (nextIdx !== box._cur) {
                 prev.classList.remove("is-cur");
@@ -338,6 +343,8 @@
                 box._cur = nextIdx;
             }
             startPlotScroll(box, still, slot);
+            // Local Home already has provider fields. Resolve full details only on open.
+            if (it.channel || (cfg.id === "home" && !it.virtual && !TV.meta.enabled())) return;
             var lastM = cached;
             function paintMeta() {
                 if (!still()) return;
@@ -400,6 +407,10 @@
         }
 
         /* ---------- the hero ---------- */
+        function heroBackground(it) {
+            var poster = !it.backdrop && it.poster;
+            TV.bg(it.backdrop || poster || "", poster ? "poster" : "");
+        }
         function drawHero(item) {
             var heroKeep = heroNav && heroNav.index === 1 ? 1 : 0;     // the next featured title keeps Play or More Info in focus
             heroEl.innerHTML = "";
@@ -409,7 +420,7 @@
             // its logo, when seen before, straight away; else the name waits unseen a moment for it (no name-then-logo swap)
             var title = el("div", "hero__title", esc(item.title || item.name)), seen = TV.logoSeen || (TV.logoSeen = {});
             if (cachedHero && cachedHero.logo && seen[cachedHero.logo]) { title = el("img", "hero__logo"); title.src = cachedHero.logo; }
-            else if (!cachedHero || cachedHero.logo) { title.classList.add("is-waiting"); setTimeout(function () { title.classList.remove("is-waiting"); }, 900); }
+            else if (TV.meta.enabled() && (!cachedHero || cachedHero.logo)) { title.classList.add("is-waiting"); setTimeout(function () { title.classList.remove("is-waiting"); }, 900); }
             heroEl.appendChild(title);
             var metaEl = el("div", "hero__meta", metaHtml(item, cachedHero));
             heroEl.appendChild(metaEl);
@@ -428,7 +439,8 @@
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], heroKeep);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
-            if (visible && zone === -1) TV.bg(item.backdrop || "");
+            if (visible && zone === -1) heroBackground(item);
+            if (!TV.meta.enabled()) return;
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
                 metaEl.innerHTML = metaHtml(item, m);
@@ -521,7 +533,7 @@
                 "<div style='font-size:34px;font-weight:700'>See All</div><div class='card__seeall' style='font-size:22px;opacity:0.7;margin-top:10px'>" + esc(seeAllText(it)) + "</div></div>";
             return c;
         }
-        function empty(text) {
+        function empty(text, playlist) {
             heroEl.innerHTML = ""; heroEl.style.display = "none"; featured = []; heroNav = null; emptyNav = null;
             var e = el("div", "empty");
             e.style.top = "260px";
@@ -529,9 +541,9 @@
             var actions = [];
             // a phone or tablet: the same plain pills in one column, none of them lit up as if chosen already
             var touchUi = !!(TV.touchOn && TV.touchOn());
-            if (TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !touchUi && !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
-            if (TV.settings && TV.settings.openDebrid && TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys) actions.push({ label: "Service Provider", primary: false, run: TV.settings.openDebrid });
-            if (TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
+            if (!playlist && TV.settings && TV.settings.openTmdb) actions.push({ label: "Add TMDB Key", primary: !touchUi && !(TV.meta && TV.meta.enabled && TV.meta.enabled()), run: TV.settings.openTmdb });
+            if (!playlist && TV.settings && TV.settings.openDebrid && TV.ANDROID && global.APLAndroid && global.APLAndroid.setDebridKeys) actions.push({ label: "Service Provider", primary: false, run: TV.settings.openDebrid });
+            if (!playlist && TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
             if (TV.settings && TV.settings.openHomeConfig) {
                 var customize = { label: T("Customize Home"), run: TV.settings.openHomeConfig };
                 if (cfg.id === "home" && TV.homeConfig && !TV.homeConfig.get().languages.length) actions.unshift(customize);
@@ -572,7 +584,7 @@
             rowCache = {}; strips = []; page._stripTops = null; emptyNav = null;
             var all = [];
             rows.forEach(function (l) { if (l.kind !== "wide") all = all.concat(l.items || []); });
-            if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { rowsEl.innerHTML = ""; heroSig = ""; empty(d.empty || T("Loading…")); return; }
+            if (!all.length && !rows.some(function (l) { return (l.items || []).length; })) { rowsEl.innerHTML = ""; heroSig = ""; empty(d.empty || T("Loading…"), d.playlist); return; }
             var today = TV.taste.day();
             var current = featured[heroIndex];
             featured = cfg.hero ? cfg.hero(rows, heroDay === today ? featured : []) :
@@ -787,11 +799,12 @@
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
-            if (zone === -1 && featured[heroIndex] && visible) TV.bg(featured[heroIndex].backdrop || "");
+            if (zone === -1 && featured[heroIndex] && visible) heroBackground(featured[heroIndex]);
             else if (zone >= 0 && visible) TV.bg("");            // the rows: the calm backdrop (bgSoon)
         }
         function activate(it) {
             if (!it) return;
+            if (it.channel) { TV.live.play(it.channel, it.channels); return; }
             if (it.diag) { openDiag(); return; }
             if (it.seeAll) { openGrid(it); return; }
             if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
@@ -1521,6 +1534,19 @@
                 if (visible && !grid && TV.topNav() === TV.shell.screen) render();
             } else if (!SKIP_EVT[what]) changed();
         });
+        // Reuse the existing guide. Home never starts a per-channel lookup.
+        function refreshChannels() {
+            if (!visible || grid || !strips.length) return;
+            strips.forEach(function (s) {
+                if (s.items[0] && s.items[0].channel) s.cards.forEach(function (c) { if (c && c._update) c._update(); });
+            });
+            var it = zone >= 0 && strips[zone] && strips[zone].current();
+            if (it && it.channel && info) {
+                var n = TV.epg.now(it.channel);
+                if (info._program !== (n && n.cur && n.cur[0])) { infoOf = null; showInfo(it); }
+            }
+        }
+        if (cfg.id === "home" && TV.epg && TV.epg.onUpdate) TV.epg.onUpdate(refreshChannels);
         var homeCfgSub = false;
         function bindHomeConfig() {
             if (!homeCfgSub && TV.homeConfig && TV.homeConfig.onChange) {
@@ -1660,10 +1686,10 @@
                 }
                 if (strips[zone]) { if (strips[zone].flushTapQueue) strips[zone].flushTapQueue(); activate(strips[zone].current()); }
             },
-            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag; },
+            canHold: function () { var c = zone >= 0 && strips[zone] && strips[zone].current(); return !!c && !c.seeAll && !c.diag && !c.channel; },
             longOk: function () {
                 var it = strips[zone] && strips[zone].current();
-                if (it && !it.seeAll && !it.diag) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
+                if (it && !it.seeAll && !it.diag && !it.channel) TV.titleMenu(it.item || it, function () { dirty = true; if (visible) render(); }, { continueRow: !!it.item && !it.newEp });
             },
             refresh: function () { if (cfg.refresh) cfg.refresh(changed); }
         };

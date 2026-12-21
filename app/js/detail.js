@@ -120,9 +120,11 @@
             var tmdbId = 0;
             if (it.kind === "movie" && info && info.info) {
                 tmdbId = parseInt(info.info.tmdb_id, 10) || 0;
-                it._plot = info.info.plot || info.info.description || "";
+                it._plot = info.info.plot || info.info.description || it._plot || "";
                 it._dur = parseInt(info.info.duration_secs, 10) || 0;
-                if (!it.backdrop && info.info.backdrop_path && info.info.backdrop_path[0]) { it.backdrop = info.info.backdrop_path[0]; setBg(it.backdrop); }
+                var still = info.info.backdrop_path;
+                if (Array.isArray(still)) still = still[0];
+                if (!it.backdrop && typeof still === "string" && /^https?:\/\//i.test(still)) { it.backdrop = still; setBg(still); }
             }
             if (it.kind === "series" && info) {
                 seasons = info.seasons || {};
@@ -290,6 +292,32 @@
         if (node._h !== html) { node._h = html; node.innerHTML = html; }
         node.style.display = html ? "" : "none";
     }
+    // Keep already visible badges mounted when certificates, runtime or seasons arrive.
+    function putMetadata(node, bits) {
+        if (TV.touchOn && TV.touchOn()) { put(node, bits.join("<span class='dot'></span>")); return; }
+        var prev = node._bits || [], next = [], hold = document.createElement("div");
+        bits.forEach(function (html, i) {
+            var old = prev[i], bit;
+            if (old && old.html === html) bit = old;
+            else {
+                hold.innerHTML = html;
+                bit = { html: html, el: hold.firstElementChild, sep: i ? el("span", "dot") : null };
+                if (old) node.replaceChild(bit.el, old.el);
+                else {
+                    if (bit.sep) node.appendChild(bit.sep);
+                    node.appendChild(bit.el);
+                }
+                if (old) bit.sep = old.sep;
+            }
+            next.push(bit);
+        });
+        for (var i = bits.length; i < prev.length; i++) {
+            if (prev[i].sep) node.removeChild(prev[i].sep);
+            node.removeChild(prev[i].el);
+        }
+        node._bits = next;
+        node.style.display = bits.length ? "" : "none";
+    }
     function makePage() {
         inner.innerHTML = "";
         pg = { main: el("div", "detail__main"), title: null, meta: el("div", "detail__meta"), tag: el("div", "detail__tagline"), desc: el("div", "detail__desc"),
@@ -326,17 +354,20 @@
         pg.title = tn;
         var bits = [];
         var age = TV.meta.certBadge(certInfo);
-        if (age) bits.push(age);
+        var touch = TV.touchOn && TV.touchOn();
+        if (age && touch) bits.push(age);
         if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
         else if (it.rating) bits.push("<span>★ " + TV.meta.fmt(it.rating) + "</span>");
         if (m.year || it.year) bits.push("<span>" + (m.year || it.year) + "</span>");
         if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.join(", ")) + "</span>");
+        else if (it.genre) bits.push("<span>" + esc(it.genre) + "</span>");
         if (it.kind === "movie" && (m.runtime || it._dur)) bits.push("<span>" + esc(TV.runtime(m.runtime || Math.round(it._dur / 60))) + "</span>");
         if (it.kind === "series" && (seasonKeys.length || m.seasons)) { var n = seasonKeys.length || m.seasons; bits.push("<span>" + esc(n > 1 ? T("{n} seasons", { n: n }) : T("1 season")) + "</span>"); }
         var cat = D.catOf(it);
         if (cat.tag) bits.push("<span class='badge'>" + esc(cat.tag) + "</span>");
         if (it.kind === "movie" && D.watched(it)) bits.push("<span class='detail__seen'>" + TV.icon("check", 24) + esc(T("Watched")) + "</span>");
-        put(pg.meta, bits.join("<span class='dot'></span>"));
+        if (age && !touch) bits.push(age);
+        putMetadata(pg.meta, bits);
         put(pg.tag, m.tagline ? esc(m.tagline) : "");
         put(pg.desc, esc(m.overview || it._plot || it.plot || (meta === null ? "" : T("No description available."))));
         pg.desc.style.display = "";
