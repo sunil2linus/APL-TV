@@ -25,7 +25,11 @@ jobs:
       - name: ExoPlayer SDR routing and recovery
         run: node tools/test-exo-sdr.js && node tools/test-provider-denial.js && node tools/test-ui-recovery.js && python3 tools/test-tone.py
       - name: iOS bridge and staging check
-        run: node tools/test-ios-bridge.js && python3 -m pip install --quiet pillow && python3 tools/make-ios.py --release
+        run: |
+          node tools/test-ios-bridge.js
+          python3 -m pip install --quiet pillow
+          npm ci --prefix tools/ios-pairing --ignore-scripts --no-audit --no-fund
+          python3 tools/make-ios.py --release
 
   android-compile:
     runs-on: ubuntu-24.04

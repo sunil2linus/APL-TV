@@ -26,6 +26,7 @@ android/app/src/main/res/drawable/banner.png
 *.keystore
 
 tools/ios-pairing/node_modules/
+tools/__pycache__/
 
 # iOS: made by tools/make-ios.py and xcodegen at each build
 ios/AuraTV/WebAssets/
