@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.74",
+ "version": "1.5.0.75",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Add Skip Intro/Recap/Credits (IntroDB) in player and opt-in Streaming Service & Collection Home rows during setup or Settings",
+ "notes": "Aura TV 1.5.0.75: add iPhone & iPad (iOS) app with KSPlayer, on-device debrid/scrapers, safe-area layout, and unified Android/iOS OTA updates",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -14,6 +14,11 @@
    "reinstall": "1.0.3",
    "package": "1.5.0.73",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+  },
+  "ios": {
+   "reinstall": "1.0.3",
+   "package": "1.5.0.75",
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
   }
  },
  "scripts": [

@@ -1,0 +1,570 @@
+import UIKit
+import AVFoundation
+import MediaPlayer
+import KSPlayer
+
+/// Native video engine wrapping KSPlayer (FFmpeg / KSMEPlayer + VideoToolbox hardware decoding)
+/// behind Aura TV's AVPlay-compatible JS event contract (__aplEvent / __aplSync).
+final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
+    private let container: UIView
+    private weak var eventHandler: ((String, String?) -> Void)?
+    private weak var statePusher: (([String: Any]) -> Void)?
+
+    private var playerLayer: KSPlayerLayer?
+    private var currentURL: URL?
+    private var pendingURL: String?
+    private var pendingUserAgent: String?
+    private var pendingStartMs: Int64 = 0
+    private var wantPlay = false
+    private var prepared = false
+    private var suspended = false
+    private var wasPlaying = false
+    private var isFullScreenRect = true
+    private var lastRect: (x: Double, y: Double, w: Double, h: Double) = (0, 0, 1920, 1080)
+    private var fillMode = false
+    private var audioDelayMs = 0
+    private var subtitlesEnabled = true
+
+    private var durationMs: Double = 0
+    private var positionMs: Double = 0
+    private var pendingSeekId = 0
+    private var lastSummary = ""
+    private var currentTitle = "Aura TV"
+
+    private var audioTracks: [MediaPlayerTrack] = []
+    private var textTracks: [MediaPlayerTrack] = []
+    private var videoTracks: [MediaPlayerTrack] = []
+    private var videoOverride = -1
+
+    private var tracksJson = "[]"
+    private var currentJson = "[]"
+    private var videoJson = "{}"
+    private var statsJson = "{}"
+
+    private var remoteConfigured = false
+    private var statsTimer: Timer?
+
+    init(container: UIView,
+         onEvent: @escaping (String, String?) -> Void,
+         onSyncState: @escaping ([String: Any]) -> Void) {
+        self.container = container
+        self.eventHandler = onEvent
+        self.statePusher = onSyncState
+        super.init()
+        configureAudioSession()
+        setupRemoteCommands()
+    }
+
+    private func configureAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(.playback, mode: .moviePlayback, options: [.allowAirPlay, .allowBluetoothA2DP])
+            try session.setActive(true)
+        } catch {
+            VodTrace.log("AUDIO", "session setup err: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - AVPlay Bridge Commands
+
+    func setPendingURL(_ urlStr: String) {
+        pendingURL = urlStr
+        pendingUserAgent = nil
+        pendingStartMs = 0
+    }
+
+    func prepare() {
+        guard let urlStr = pendingURL, let url = URL(string: urlStr) else {
+            emit("error", "\"INVALID_URL\"")
+            return
+        }
+        pendingURL = nil
+        openInternal(url: url)
+    }
+
+    private func openInternal(url: URL) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.teardownLayer()
+            self.configureAudioSession()
+
+            self.currentURL = url
+            self.prepared = false
+            self.wantPlay = true
+            self.durationMs = 0
+            self.positionMs = 0
+            self.lastSummary = ""
+            self.videoOverride = -1
+            self.audioTracks = []
+            self.textTracks = []
+            self.videoTracks = []
+            self.tracksJson = "[]"
+            self.currentJson = "[]"
+            self.videoJson = "{}"
+            self.statsJson = "{}"
+            self.pushMirror()
+
+            KSOptions.firstPlayerType = KSMEPlayer.self
+            KSOptions.secondPlayerType = KSAVPlayer.self
+            KSOptions.isAutoPlay = false
+            KSOptions.canStartPictureInPictureAutomaticallyFromInline = false
+
+            let options = KSOptions()
+            options.hardwareDecode = true
+            options.isAutoPlay = false
+            options.startPlayTime = self.pendingStartMs > 0 ? Double(self.pendingStartMs) / 1000.0 : 0
+            options.userAgent = self.pendingUserAgent ?? "Aura TV (iOS)"
+            options.display = .plane
+            if let ua = self.pendingUserAgent, !ua.isEmpty {
+                options.appendHeader(["User-Agent": ua])
+            }
+
+            VodTrace.log("KSP", "open startMs=\(self.pendingStartMs)")
+            let layer = KSPlayerLayer(url: url, options: options, delegate: self)
+            self.playerLayer = layer
+            self.container.isHidden = false
+            if let pView = layer.player.view {
+                pView.frame = self.container.bounds
+                pView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                pView.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
+                self.container.addSubview(pView)
+            }
+            self.applyLayout(viewportW: self.container.superview?.bounds.width ?? 1920,
+                             viewportH: self.container.superview?.bounds.height ?? 1080)
+            self.setIdleDisabled(true)
+            self.startStatsTimer()
+            self.updateNowPlaying()
+        }
+    }
+
+    func play() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.wantPlay = true
+            self.playerLayer?.play()
+            self.setIdleDisabled(true)
+            self.updateNowPlaying()
+        }
+    }
+
+    func pause() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.wantPlay = false
+            self.playerLayer?.pause()
+            self.setIdleDisabled(false)
+            self.updateNowPlaying()
+        }
+    }
+
+    func stop() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.wantPlay = false
+            self.playerLayer?.pause()
+            self.setIdleDisabled(false)
+            self.updateNowPlaying()
+        }
+    }
+
+    func close() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.pendingURL = nil
+            self.wantPlay = false
+            self.prepared = false
+            self.currentURL = nil
+            self.teardownLayer()
+            self.container.isHidden = true
+            self.durationMs = 0
+            self.positionMs = 0
+            self.tracksJson = "[]"
+            self.currentJson = "[]"
+            self.videoJson = "{}"
+            self.statsJson = "{}"
+            self.pushMirror()
+            self.setIdleDisabled(false)
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        }
+    }
+
+    func seek(ms: Double, id: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let layer = self.playerLayer else { return }
+            let clampedSec = max(0, ms / 1000.0)
+            self.pendingSeekId = id
+            self.positionMs = clampedSec * 1000.0
+            self.pushMirror()
+            layer.seek(time: clampedSec, autoPlay: self.wantPlay) { [weak self] _ in
+                guard let self = self else { return }
+                let doneId = self.pendingSeekId
+                self.pendingSeekId = 0
+                if doneId != 0 {
+                    self.emit("seeked", String(doneId))
+                }
+                self.updateNowPlaying()
+            }
+        }
+    }
+
+    func setRect(x: Double, y: Double, w: Double, h: Double) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.lastRect = (x, y, w, h)
+            self.isFullScreenRect = (x <= 1 && y <= 1 && w >= 1919 && h >= 1079)
+            let parentBounds = self.container.superview?.bounds ?? .zero
+            self.applyLayout(viewportW: parentBounds.width, viewportH: parentBounds.height)
+        }
+    }
+
+    func applyLayout(viewportW: CGFloat, viewportH: CGFloat) {
+        guard viewportW > 0 && viewportH > 0 else { return }
+        if isFullScreenRect {
+            container.frame = CGRect(x: 0, y: 0, width: viewportW, height: viewportH)
+        } else {
+            let sx = viewportW / 1920.0
+            let sy = viewportH / 1080.0
+            container.frame = CGRect(
+                x: CGFloat(lastRect.x) * sx,
+                y: CGFloat(lastRect.y) * sy,
+                width: CGFloat(lastRect.w) * sx,
+                height: CGFloat(lastRect.h) * sy
+            )
+        }
+        playerLayer?.player.view?.frame = container.bounds
+    }
+
+    func setDisplayMethod(_ method: String) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.fillMode = method.contains("FULL_SCREEN")
+            self.playerLayer?.player.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
+            self.playerLayer?.player.view?.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
+        }
+    }
+
+    func setProperty(key: String, value: String) {
+        switch key {
+        case "AURA_START_MS":
+            pendingStartMs = max(0, Int64(value.trimmingCharacters(in: .whitespaces)) ?? 0)
+        case "USER_AGENT":
+            pendingUserAgent = value.isEmpty ? nil : value
+        default:
+            break
+        }
+    }
+
+    func selectTrack(type: String, index: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let player = self.playerLayer?.player else { return }
+            if type == "AUDIO", index >= 0 && index < self.audioTracks.count {
+                player.select(track: self.audioTracks[index])
+            } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
+                self.subtitlesEnabled = true
+                player.select(track: self.textTracks[index])
+            }
+            self.refreshTracks()
+        }
+    }
+
+    func selectVideo(index: Int) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let player = self.playerLayer?.player else { return }
+            if index >= 0 && index < self.videoTracks.count {
+                self.videoOverride = index
+                player.select(track: self.videoTracks[index])
+            } else {
+                self.videoOverride = -1
+            }
+            self.refreshTracks()
+        }
+    }
+
+    func setSubtitles(on: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.subtitlesEnabled = on
+            if !on {
+                self.emit("subtitle", "\"\"")
+            }
+        }
+    }
+
+    func setAudioDelay(ms: Int) {
+        audioDelayMs = max(-2000, min(2000, ms))
+    }
+
+    func suspend() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let layer = self.playerLayer, !self.suspended else { return }
+            self.suspended = true
+            self.wasPlaying = self.wantPlay
+            layer.pause()
+        }
+    }
+
+    func restore() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, let layer = self.playerLayer, self.suspended else { return }
+            self.suspended = false
+            if self.wasPlaying { layer.play() }
+        }
+    }
+
+    func release() {
+        teardownLayer()
+        setIdleDisabled(false)
+    }
+
+    // MARK: - KSPlayerLayerDelegate
+
+    func player(layer: KSPlayerLayer, state: KSPlayerState) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, layer === self.playerLayer else { return }
+            switch state {
+            case .buffering:
+                self.emit("buffering", "true")
+            case .readyToPlay:
+                let dur = layer.player.duration
+                self.durationMs = (dur.isFinite && dur > 0) ? dur * 1000.0 : 0
+                self.refreshTracks()
+                if !self.prepared {
+                    self.prepared = true
+                    VodTrace.log("KSP", "ready durMs=\(Int(self.durationMs))")
+                    self.pushMirror()
+                    self.emit("prepared", nil)
+                    if self.wantPlay { layer.play() }
+                }
+                self.emit("buffering", "false")
+                self.updateNowPlaying()
+            case .bufferFinished:
+                self.emit("buffering", "false")
+            case .playedToTheEnd:
+                self.emit("ended", nil)
+                self.setIdleDisabled(false)
+            case .paused:
+                self.updateNowPlaying()
+            case .error:
+                self.emit("error", "\"PLAYBACK_ERROR\"")
+                self.setIdleDisabled(false)
+            default:
+                break
+            }
+        }
+    }
+
+    func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, layer === self.playerLayer else { return }
+            if totalTime.isFinite && totalTime > 0 {
+                self.durationMs = totalTime * 1000.0
+            }
+            if currentTime.isFinite && currentTime >= 0 {
+                self.positionMs = currentTime * 1000.0
+                self.pushMirror()
+                self.emit("time", String(Int64(self.positionMs)))
+            }
+        }
+    }
+
+    func player(layer: KSPlayerLayer, finish error: Error?) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, layer === self.playerLayer else { return }
+            if let error = error {
+                VodTrace.log("KSP", "finish error: \(error.localizedDescription)")
+                let quoted = VodTrace.jsonString([error.localizedDescription])
+                let inner = String(quoted.dropFirst().dropLast())
+                self.emit("error", inner)
+            } else {
+                self.emit("ended", nil)
+            }
+            self.setIdleDisabled(false)
+        }
+    }
+
+    func player(layer: KSPlayerLayer, bufferedCount: Int, consumeTime: TimeInterval) {
+        // Required KSPlayerLayerDelegate conformance (no-op)
+    }
+
+    // MARK: - Track & Stats Serialization (AVPlay Schema)
+
+    private func refreshTracks() {
+        guard let player = playerLayer?.player else { return }
+        audioTracks = player.tracks(mediaType: .audio)
+        textTracks = player.tracks(mediaType: .subtitle)
+        videoTracks = player.tracks(mediaType: .video)
+
+        var all: [[String: Any]] = []
+        var cur: [[String: Any]] = []
+        var vids: [[String: Any]] = []
+        var summaryParts: [String] = []
+
+        for (i, t) in videoTracks.enumerated() {
+            let sz = t.naturalSize
+            vids.append([
+                "index": i,
+                "w": Int(sz.width),
+                "h": Int(sz.height),
+                "bitrate": Int(t.bitRate)
+            ])
+            summaryParts.append("video \(Int(sz.width))x\(Int(sz.height)) \(t.name)")
+            if t.isEnabled {
+                let extra: [String: Any] = [
+                    "Width": Int(sz.width),
+                    "Height": Int(sz.height),
+                    "FrameRate": t.nominalFrameRate > 0 ? String(Int(t.nominalFrameRate.rounded())) : "",
+                    "Bit_rate": t.bitRate > 0 ? String(Int(t.bitRate)) : "",
+                    "fourCC": t.name
+                ]
+                cur.append(["index": 0, "type": "VIDEO", "extra_info": VodTrace.jsonString(extra)])
+            }
+        }
+
+        for (i, t) in audioTracks.enumerated() {
+            let extra: [String: Any] = [
+                "language": t.language ?? "",
+                "fourCC": t.name,
+                "label": t.name,
+                "channels": ""
+            ]
+            let entry: [String: Any] = ["index": i, "type": "AUDIO", "extra_info": VodTrace.jsonString(extra)]
+            all.append(entry)
+            if t.isEnabled { cur.append(entry) }
+            summaryParts.append("audio \(t.language ?? "") \(t.name)")
+        }
+
+        for (i, t) in textTracks.enumerated() {
+            let extra: [String: Any] = [
+                "language": t.language ?? "",
+                "label": t.name,
+                "fourCC": "sub"
+            ]
+            let entry: [String: Any] = ["index": i, "type": "TEXT", "extra_info": VodTrace.jsonString(extra)]
+            all.append(entry)
+            if t.isEnabled { cur.append(entry) }
+            summaryParts.append("text \(t.language ?? "") \(t.name)")
+        }
+
+        tracksJson = VodTrace.jsonString(all)
+        currentJson = VodTrace.jsonString(cur)
+        videoJson = VodTrace.jsonString(["override": videoOverride, "list": vids])
+        pushMirror()
+
+        let sum = summaryParts.joined(separator: ", ")
+        if !sum.isEmpty && sum != lastSummary {
+            lastSummary = sum
+            let infoPayload = VodTrace.jsonString(["tracks": String(sum.prefix(600)), "noAudio": ""])
+            emit("info", infoPayload)
+        }
+    }
+
+    private func refreshStats() {
+        guard let layer = playerLayer else { return }
+        let player = layer.player
+        var s: [String: Any] = [:]
+        if let v = videoTracks.first(where: { $0.isEnabled }) ?? videoTracks.first {
+            s["w"] = Int(v.naturalSize.width)
+            s["h"] = Int(v.naturalSize.height)
+            if v.nominalFrameRate > 0 { s["fps"] = Double(v.nominalFrameRate) }
+            s["vcodec"] = v.name
+            if v.bitRate > 0 { s["vbitrate"] = Int(v.bitRate) }
+        }
+        if let a = audioTracks.first(where: { $0.isEnabled }) ?? audioTracks.first {
+            s["acodec"] = a.name
+            if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
+        }
+        let dyn = player.dynamicInfo
+        let bufSec = max(0, player.playableTime - player.currentPlaybackTime)
+        s["buffered"] = bufSec
+        if dyn.bytesRead > 0 && dyn.displayFPS > 0 {
+            s["bandwidth"] = Int64(dyn.bytesRead)
+        }
+        if dyn.droppedVideoFrameCount > 0 { s["dropped"] = Int(dyn.droppedVideoFrameCount) }
+        statsJson = VodTrace.jsonString(s)
+        pushMirror()
+    }
+
+    private func startStatsTimer() {
+        statsTimer?.invalidate()
+        statsTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            self?.refreshStats()
+        }
+    }
+
+    private func teardownLayer() {
+        statsTimer?.invalidate()
+        statsTimer = nil
+        if let layer = playerLayer {
+            layer.pause()
+            layer.player.view?.removeFromSuperview()
+            layer.prepareToDeinit()
+            playerLayer = nil
+        }
+    }
+
+    // MARK: - Lock Screen / Control Center (MPNowPlayingInfoCenter)
+
+    private func setupRemoteCommands() {
+        guard !remoteConfigured else { return }
+        remoteConfigured = true
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
+        cc.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        cc.togglePlayPauseCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            if self.wantPlay { self.pause() } else { self.play() }
+            return .success
+        }
+        cc.skipForwardCommand.preferredIntervals = [10]
+        cc.skipForwardCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.seek(ms: self.positionMs + 10_000, id: 0)
+            return .success
+        }
+        cc.skipBackwardCommand.preferredIntervals = [10]
+        cc.skipBackwardCommand.addTarget { [weak self] _ in
+            guard let self = self else { return .commandFailed }
+            self.seek(ms: max(0, self.positionMs - 10_000), id: 0)
+            return .success
+        }
+        cc.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let self = self, let posEv = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            self.seek(ms: posEv.positionTime * 1000.0, id: 0)
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard currentURL != nil else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: currentTitle,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: positionMs / 1000.0,
+            MPNowPlayingInfoPropertyPlaybackRate: wantPlay ? 1.0 : 0.0
+        ]
+        if durationMs > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = durationMs / 1000.0
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    private func setIdleDisabled(_ on: Bool) {
+        DispatchQueue.main.async {
+            UIApplication.shared.isIdleTimerDisabled = on
+        }
+    }
+
+    private func pushMirror() {
+        statePusher?([
+            "duration": durationMs,
+            "position": positionMs,
+            "tracks": tracksJson,
+            "current": currentJson,
+            "videoTracks": videoJson,
+            "stats": statsJson
+        ])
+    }
+
+    private func emit(_ name: String, _ arg: String?) {
+        eventHandler?(name, arg)
+    }
+}

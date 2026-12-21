@@ -12,9 +12,10 @@
     /* Where APL TV runs: a Samsung screen (Tizen), an LG TV (webOS), or the PC preview */
     TV.TIZEN = !!global.tizen;
     TV.WEBOS = !TV.TIZEN && !!(global.PalmSystem || global.PalmServiceBridge || global.webOSSystem);
-    TV.ANDROID = !TV.TIZEN && !TV.WEBOS && !!global.APLAndroid;      // the Android app (android/), js/android.js
+    TV.IOS = !TV.TIZEN && !TV.WEBOS && !!(global.APLAndroid && global.APLAndroid.platform && global.APLAndroid.platform() === "ios");
+    TV.ANDROID = !TV.TIZEN && !TV.WEBOS && !!global.APLAndroid;      // the Android app (android/) and iOS wrapper (ios/), js/android.js
     TV.PREVIEW = !TV.TIZEN && !TV.WEBOS && !TV.ANDROID;
-    TV.PLATFORM = TV.TIZEN ? "tizen" : TV.WEBOS ? "webos" : TV.ANDROID ? "android" : "preview";
+    TV.PLATFORM = TV.TIZEN ? "tizen" : TV.WEBOS ? "webos" : TV.IOS ? "ios" : TV.ANDROID ? "android" : "preview";
     /* A device with little memory (a Fire TV Stick has 1 GB for everything, 0.2 free while a channel plays): the page
        was stopped by Android when the playlist's refresh came on top of the video and the guides. TV.LOW_RAM is what the
        device says; TV.SMALL (below, with Settings > Display > Light Mode) keeps the heavy work away from playback
@@ -26,7 +27,8 @@
         try {
             /* Android's own "low-RAM device" counts too (a crash report: a Hisense of 1.8 GB that Android calls low-RAM,
                closed during a movie with Light Mode off) */
-            if (TV.ANDROID && global.APLAndroid.memory) { var m = JSON.parse(global.APLAndroid.memory() || "{}"); TV.RAM_MB = m.total || 0; return (TV.RAM_MB > 0 && TV.RAM_MB < 1600) || m.small === true; }
+            if (TV.ANDROID && global.APLAndroid.memory) { var m = JSON.parse(global.APLAndroid.memory() || "{}"); TV.RAM_MB = m.total || 0; if (TV.IOS) return false; return (TV.RAM_MB > 0 && TV.RAM_MB < 1600) || m.small === true; }
+            if (TV.IOS) return false;
             // an older Android package: the browser's own figure, rounded down (1 = 1 to 2 GB)
             var dm = global.navigator.deviceMemory;
             if (TV.ANDROID && dm) { TV.RAM_MB = dm * 1024; return dm <= 1; }
@@ -35,6 +37,10 @@
     })();
     TV.SMALL = TV.LOW_RAM;          // until Settings are read (below)
     if (TV.PREVIEW) { document.body.classList.add("is-preview"); document.documentElement.style.background = "#000"; }
+    if (TV.IOS) {
+        document.documentElement.classList.add("is-ios");
+        if (document.body) document.body.classList.add("is-ios");
+    }
     if (TV.WEBOS) {
         document.documentElement.classList.add("is-webos");
         var avObj = document.getElementById("av");          // Samsung's video plane: nothing to do on LG
@@ -171,7 +177,7 @@
     try { TV.FIRETV = TV.ANDROID && /^amazon\b/i.test(global.APLAndroid.model ? global.APLAndroid.model() : ""); } catch (e) {}
     if (TV.FIRETV) DEFAULTS.liveFormat = "m3u8";
     /* Light Mode (Settings > Display): Automatic (the device's memory, TV.LOW_RAM), On (a TV that lags with 2 GB), Off */
-    TV.SMALL = TV.ANDROID && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.LOW_RAM));
+    TV.SMALL = TV.ANDROID && !TV.IOS && (TV.pref("lightMode") === "on" || (TV.pref("lightMode") !== "off" && TV.LOW_RAM));
     try { if (TV.ANDROID && global.APLAndroid.light) global.APLAndroid.light(TV.SMALL); } catch (e) {}     // Helper.java, Player.java
     // css/tv2.css: Light Mode keeps the plain white ring on the focused cover; other devices get the Apple TV lift
     try { if (document.body) document.body.classList.toggle("is-light", !!TV.SMALL); } catch (e) {}
@@ -490,7 +496,7 @@
     var hostUa = null;
     function hostKey(url) { var m = String(url || "").match(/^https?:\/\/([^\/?#]+)/i); return m ? m[1].toLowerCase() : ""; }
     function uaMap() { if (!hostUa) hostUa = TV.load("hostUA", {}) || {}; return hostUa; }
-    function helperUa() { return "APL TV/" + (TV.VERSION || "1") + " (" + (TV.WEBOS ? "webOS" : TV.ANDROID ? "Android" : "Tizen") + ")"; }
+    function helperUa() { return "APL TV/" + (TV.VERSION || "1") + " (" + (TV.WEBOS ? "webOS" : TV.IOS ? "iOS" : TV.ANDROID ? "Android" : "Tizen") + ")"; }
     // a name you gave in the playlist's settings comes first (TV.data.uaOfHost), then the one that worked before
     TV.uaFor = function (url) { var h = hostKey(url); return (h && TV.data && TV.data.uaOfHost && TV.data.uaOfHost(h)) || (h && uaMap()[h]) || ""; };
     function rememberUa(url, ua) {
@@ -814,13 +820,21 @@
 
     TV.exit = function () {
         if (TV.blackbox) TV.blackbox.end("quit");      // left on purpose: no "Oops" at the next start
-        if (TV.WEBOS) { try { global.close(); } catch (e) {} return; }
+        if (TV.IOS) {
+        document.documentElement.classList.add("is-ios");
+        if (document.body) document.body.classList.add("is-ios");
+    }
+    if (TV.WEBOS) { try { global.close(); } catch (e) {} return; }
         if (TV.ANDROID) { try { global.APLAndroid.exit(); } catch (e) {} return; }
         try { global.tizen.application.getCurrentApplication().exit(); } catch (e) { TV.toast("Exit (preview)"); }
     };
     TV.hide = function () {
         if (TV.ANDROID) { try { global.APLAndroid.background(); } catch (e) { TV.exit(); } return; }
-        if (TV.WEBOS) {
+        if (TV.IOS) {
+        document.documentElement.classList.add("is-ios");
+        if (document.body) document.body.classList.add("is-ios");
+    }
+    if (TV.WEBOS) {
             var S = global.webOSSystem || global.PalmSystem;
             try { S.platformBack(); } catch (e) { TV.exit(); }
             return;

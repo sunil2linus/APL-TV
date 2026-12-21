@@ -24,3 +24,10 @@ android/app/src/main/res/drawable/banner.png
 *.apk
 *.jks
 *.keystore
+
+# iOS: made by tools/make-ios.py and xcodegen at each build
+ios/AuraTV/WebAssets/
+ios/AuraTV.xcodeproj/
+ios/build/
+ios/AuraTV/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
+*.ipa

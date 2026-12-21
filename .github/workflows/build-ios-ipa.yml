@@ -1,0 +1,61 @@
+name: Aura TV iOS IPA
+
+# Builds the unsigned Aura TV iPhone / iPad IPA (iOS 15+, arm64) for SideStore / AltStore / Sideloadly
+# and publishes it to the "aura-tv-ios-latest" GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [aura-tv]
+    paths:
+      - "ios/**"
+      - "app/service/service.js"
+      - "tools/make-ios.py"
+      - ".github/workflows/build-ios-ipa.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Pillow and XcodeGen
+        run: |
+          python3 -m pip install --quiet pillow
+          which xcodegen >/dev/null 2>&1 || brew install xcodegen
+          xcodebuild -version
+
+      - name: Run shared web and iOS bridge checks
+        run: |
+          python3 tools/check.py
+          node tools/test-ios-bridge.js
+
+      - name: Build Aura TV iOS IPA (unsigned)
+        run: python3 tools/make-ios.py --release --build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-tv-ios
+          path: |
+            dist/aura-tv-ios.ipa
+            dist/SHA256SUMS-ipa.txt
+
+      - name: GitHub Release "aura-tv-ios-latest"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(sed -n 's/.*<widget[^>]* version="\([^"]*\)".*/\1/p' app/config.xml).$(cat app/fork-version.txt)"
+          if ! gh release view aura-tv-ios-latest > /dev/null 2>&1; then
+            gh release create aura-tv-ios-latest --title "Aura TV for iPhone & iPad" --notes "Aura TV iOS unsigned IPA for SideStore, AltStore, and Sideloadly (wraps the same app/ web bundle with KSPlayer & on-device debrid/scrapers)."
+          fi
+          gh release upload aura-tv-ios-latest dist/aura-tv-ios.ipa --clobber
+          gh release edit aura-tv-ios-latest --notes "Aura TV $version for iPhone & iPad (iOS 15+, unsigned IPA for SideStore / AltStore / Sideloadly). Built from $GITHUB_SHA."

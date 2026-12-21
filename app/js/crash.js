@@ -62,7 +62,7 @@
         return "";
     }
     function apk() { try { return TV.ANDROID && global.APLAndroid && global.APLAndroid.version ? global.APLAndroid.version() || "" : ""; } catch (e) { return ""; } }
-    function platform() { return TV.ANDROID ? "android" : TV.WEBOS ? "webos" : TV.TIZEN ? "tizen" : "preview"; }
+    function platform() { return TV.IOS ? "ios" : TV.ANDROID ? "android" : TV.WEBOS ? "webos" : TV.TIZEN ? "tizen" : "preview"; }
     function os() { return String(navigator.userAgent || "").replace(/\s+APLTV-Android$/, "").slice(0, 160); }
 
     /* What happened last time, or null when APL TV left normally */

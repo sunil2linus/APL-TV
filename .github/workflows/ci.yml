@@ -24,6 +24,8 @@ jobs:
         run: node tools/test-vod.js && node tools/test-api-reads.js && node tools/test-taste.js && node tools/test-iptv-home.js && node tools/test-netspeed.js
       - name: ExoPlayer SDR routing and recovery
         run: node tools/test-exo-sdr.js && node tools/test-provider-denial.js && node tools/test-ui-recovery.js && python3 tools/test-tone.py
+      - name: iOS bridge and staging check
+        run: node tools/test-ios-bridge.js && python3 -m pip install --quiet pillow && python3 tools/make-ios.py --release
 
   android-compile:
     runs-on: ubuntu-24.04

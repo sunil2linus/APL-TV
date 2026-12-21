@@ -300,7 +300,7 @@
         playbackRows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
         playbackRows.push(toggleRow(T("Skip Intro"), "skipIntro", T("Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.")));
         var engine = "media3";
-        if (TV.ANDROID) {
+        if (TV.ANDROID && !TV.IOS) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
             engine = canSdr && TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3";
             playbackRows.push({
@@ -465,7 +465,7 @@
             });
         }
         var LIGHT = [["auto", T("Automatic")], ["on", T("On")], ["off", T("Off")]], ram = TV.RAM_MB ? (TV.RAM_MB / 1024).toFixed(1).replace(".", TV.lang === "en" ? "." : ",") + " " + T("GB") : "";
-        if (TV.ANDROID) displayRows.push({ label: T("Light Mode"), acc: "chevron",
+        if (TV.ANDROID && !TV.IOS) displayRows.push({ label: T("Light Mode"), acc: "chevron",
             value: TV.pref("lightMode") === "on" ? T("On") : TV.pref("lightMode") === "off" ? T("Off") : T("Automatic") + " · " + (TV.LOW_RAM ? T("On") : T("Off")),
             desc: T("For a TV or a stick with little memory, or one that lags: Home with 2 catalogs, smaller covers, the playlist refreshed only when nothing plays, the TV guide and the animations off. Automatic: on with 1 GB of memory, off with 2 GB or more.") +
                   (ram ? " " + T("This screen: {ram}.", { ram: ram }) : "") + " " + T("APL TV restarts to apply it."),
@@ -510,7 +510,7 @@
                 icon: "download",
                 acc: "chevron",
                 action: true,
-                value: availUpd.version + (availUpd.kind === "apk" ? " · APK" : " · OTA"),
+                value: availUpd.version + (availUpd.kind === "apk" ? (TV.IOS ? " · IPA" : " · APK") : " · OTA"),
                 desc: availUpd.notes || T("A new update is ready to download and install. Your playlists and settings stay."),
                 run: function () { TV.updater.promptUpdate(true); }
             });
@@ -519,7 +519,7 @@
         updateRows.push({ label: T("Check for Updates"), icon: "refresh", run: function () { if (TV.updater) TV.updater.check(true); } });
         if (TV.ANDROID && TV.updater && TV.updater.packageNeeded && TV.updater.packageNeeded() && !(availUpd && availUpd.kind === "apk")) {
             updateRows.push({ label: T("Install the New App Package"), icon: "star", acc: "chevron",
-                value: TV.updater.packageNeeded(), desc: T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
+                value: TV.updater.packageNeeded(), desc: TV.IOS ? T("Package {v} is installed. Some changes only come with the new .ipa.", { v: apkVersion() }) : T("Package {v} is installed. Some changes only come with the new .apk.", { v: apkVersion() }),
                 run: function () { TV.updater.promptUpdate ? TV.updater.promptUpdate(true) : TV.updater.showPackage(); } });
         }
         if (TV.updater && TV.updater.fromBundle()) updateRows.push({ label: T("Back to the Installed Version"), value: TV.updater.installed(), acc: "chevron",

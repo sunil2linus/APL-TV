@@ -700,7 +700,7 @@
     }
     function stats() {
         if (!cur) return null;
-        var s = { format: formatOf(cur.url), engine: TV.ANDROID ? "ExoPlayer" : useAv ? "Samsung AVPlay" : TV.WEBOS ? "LG webOS" : "HTML5" };
+        var s = { format: formatOf(cur.url), engine: TV.IOS ? "KSPlayer" : TV.ANDROID ? "ExoPlayer" : useAv ? "Samsung AVPlay" : TV.WEBOS ? "LG webOS" : "HTML5" };
         var B = global.APLAndroid;
         // the Android app from 1.0.11 tells everything (the connection, the buffer, the lost frames)
         if (TV.ANDROID && B && typeof B.stats === "function") {

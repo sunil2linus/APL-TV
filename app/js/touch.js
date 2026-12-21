@@ -1135,9 +1135,51 @@
         }
     }, false);
 
-    /* ---------- Adaptive Mobile Viewport & Portrait Chrome (Bottom Bar + Side Drawer) ---------- */
-    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null, mProfile = null, mUpdate = null;
+    /* ---------- Adaptive Mobile Viewport, Safe Areas & Portrait Chrome (Bottom Bar + Side Drawer) ---------- */
+    var mTop = null, mBot = null, mDrawer = null, mScrim = null, mTitle = null, mProfile = null, mUpdate = null, mBack = null, backObs = null;
     var drawerOpen = false;
+    var OVERLAY_IDS = ["detail", "person", "match", "sfav", "sheet"];
+    function hasBackOverlay() {
+        for (var i = 0; i < OVERLAY_IDS.length; i++) {
+            var ov = TV.$(OVERLAY_IDS[i]);
+            if (ov && (ov.classList.contains("is-open") || ov.classList.contains("is-on"))) return true;
+        }
+        return !!(document.querySelector && (document.querySelector(".view.is-on .wgrid") || document.querySelector(".view.is-on .wdiag")));
+    }
+    function syncBackBtn() {
+        if (!mBack || !document.body || !document.body.classList.contains("is-ios")) return;
+        var osdEl = TV.$("osd");
+        var osdShown = !!(osdEl && osdEl.classList.contains("is-on") && osdEl.classList.contains("is-shown"));
+        var menuOpen = !!((TV.$("menu") && TV.$("menu").classList.contains("is-open")) || (TV.$("alert") && TV.$("alert").classList.contains("is-open")));
+        var show = !drawerOpen && !menuOpen && (osdShown || hasBackOverlay());
+        mBack.classList.toggle("is-on", show);
+    }
+    function ensureBackBtn() {
+        if (mBack || !document.body || !document.body.classList.contains("is-ios")) return;
+        mBack = document.createElement("div");
+        mBack.className = "mback";
+        mBack.setAttribute("role", "button");
+        mBack.setAttribute("aria-label", TV.t ? TV.t("Back") : "Back");
+        mBack.innerHTML = "<svg viewBox='0 0 24 24' width='34' height='34' fill='none' stroke='currentColor' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'><polyline points='15 18 9 12 15 6'/></svg>";
+        mBack.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            if (TV.sound && TV.sound.back) TV.sound.back();
+            sendKey(K.RETURN);
+            setTimeout(syncBackBtn, 60);
+        });
+        document.body.appendChild(mBack);
+        if (global.MutationObserver && !backObs) {
+            backObs = new MutationObserver(syncBackBtn);
+            var obsIds = OVERLAY_IDS.concat(["osd", "menu", "alert"]);
+            for (var i = 0; i < obsIds.length; i++) {
+                var node = TV.$(obsIds[i]);
+                if (node) backObs.observe(node, { attributes: true, attributeFilter: ["class"] });
+            }
+            var viewsEl = TV.$("views");
+            if (viewsEl) backObs.observe(viewsEl, { childList: true, subtree: true });
+        }
+        syncBackBtn();
+    }
     var ICON_MENU = "<svg viewBox='0 0 24 24' width='34' height='34' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='4' y1='6' x2='20' y2='6'/><line x1='4' y1='12' x2='20' y2='12'/><line x1='4' y1='18' x2='20' y2='18'/></svg>";
     var ICON_CLOSE = "<svg viewBox='0 0 24 24' width='32' height='32' fill='none' stroke='currentColor' stroke-width='2.4' stroke-linecap='round'><line x1='6' y1='6' x2='18' y2='18'/><line x1='18' y1='6' x2='6' y2='18'/></svg>";
     var ICON_HOME = "<svg viewBox='0 0 24 24' width='30' height='30' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'><path d='M3 10.5L12 3l9 7.5'/><path d='M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5'/></svg>";
@@ -1162,6 +1204,7 @@
         mDrawer.classList.add("is-open");
         if (mScrim) mScrim.classList.add("is-open");
         if (TV.pushNav) TV.pushNav(drawerNav);
+        syncBackBtn();
     }
     function closeDrawer() {
         if (!drawerOpen) return;
@@ -1169,6 +1212,7 @@
         if (mDrawer) mDrawer.classList.remove("is-open");
         if (mScrim) mScrim.classList.remove("is-open");
         if (TV.popNav) TV.popNav(drawerNav);
+        syncBackBtn();
     }
 
     function ensureMobileChrome() {
@@ -1275,6 +1319,7 @@
             var hasUpd = !!(TV.updater && TV.updater.available && TV.updater.available());
             mUpdate.style.display = hasUpd ? "" : "none";
         }
+        syncBackBtn();
         if (mBot) {
             var items = mBot.querySelectorAll(".mbot__item");
             for (var j = 0; j < items.length; j++) {
@@ -1307,7 +1352,7 @@
         }
     }
 
-    function applyViewport(sw, sh, mobile) {
+    function applyViewport(sw, sh, mobile, insets) {
         var html = document.documentElement, body = document.body;
         if (!html || !body) return;
         var isMob = !!mobile;
@@ -1332,8 +1377,16 @@
                 w = Math.max(1200, Math.round(780 * sw / sh));
             }
         }
+        if (html.style && html.style.setProperty) {
+            var scale = (isMob && sw > 0) ? (w / sw) : 1;
+            var ins = insets && typeof insets === "object" ? insets : null;
+            html.style.setProperty("--sat", ins ? Math.round((+ins.t || 0) * scale) + "px" : "0px");
+            html.style.setProperty("--sab", ins ? Math.round((+ins.b || 0) * scale) + "px" : "0px");
+            html.style.setProperty("--sal", ins ? Math.round((+ins.l || 0) * scale) + "px" : "0px");
+            html.style.setProperty("--sar", ins ? Math.round((+ins.r || 0) * scale) + "px" : "0px");
+        }
         if (meta) {
-            var content = "width=" + w + ", height=" + h + ", user-scalable=no";
+            var content = "width=" + w + ", height=" + h + ", user-scalable=no" + (TV.IOS ? ", viewport-fit=cover" : "");
             if (meta.getAttribute("content") !== content) meta.setAttribute("content", content);
         }
         if (orientChanged && document.querySelectorAll) {
@@ -1352,7 +1405,9 @@
         }
         if (isMob) {
             ensureMobileChrome();
+            ensureBackBtn();
             syncMobileNav();
+            syncBackBtn();
         }
         // The layout's size changed (a rotation, split screen): a glide in progress stops, and each screen that keeps
         // measured sizes (See All's line step, the seek bar's width…) measures again once the new layout is drawn
@@ -1373,17 +1428,24 @@
     var layoutKey = "";
     TV.onLayout = TV.onLayout || [];
 
-    // Left-edge swipe right: opens portrait side drawer when browsing, or Live TV channel picker in fullscreen
-    var edgeStartX = -1, edgeStartY = -1;
+    // Left-edge swipe right: iOS swipe-back on overlays, portrait side drawer when browsing, or Live TV channel picker in fullscreen
+    var edgeStartX = -1, edgeStartY = -1, edgeKind = "";
     document.addEventListener("touchstart", function (ev) {
-        if (!document.body || !ev.touches || ev.touches.length !== 1) { edgeStartX = -1; return; }
+        if (!document.body || !ev.touches || ev.touches.length !== 1) { edgeStartX = -1; edgeKind = ""; return; }
         var inFsLive = document.body.classList.contains("is-fullscreen") && TV.$("osd") && TV.$("osd").classList.contains("is-on") && !TV.$("osd").classList.contains("osd--vod");
+        var inIosBack = TV.IOS && !document.body.classList.contains("is-fullscreen") && !drawerOpen && hasBackOverlay();
         var inPortBrowse = document.body.classList.contains("is-portrait") && !document.body.classList.contains("is-fullscreen") && !drawerOpen;
-        if ((inPortBrowse || inFsLive) && ev.touches[0].clientX <= 64) {
+        if (inIosBack && ev.touches[0].clientX <= 48) {
             edgeStartX = ev.touches[0].clientX;
             edgeStartY = ev.touches[0].clientY;
+            edgeKind = "back";
+        } else if ((inPortBrowse || inFsLive) && ev.touches[0].clientX <= 64) {
+            edgeStartX = ev.touches[0].clientX;
+            edgeStartY = ev.touches[0].clientY;
+            edgeKind = inFsLive ? "live" : "drawer";
         } else {
             edgeStartX = -1;
+            edgeKind = "";
         }
     }, { passive: true });
     document.addEventListener("touchmove", function (ev) {
@@ -1391,8 +1453,14 @@
         var dx = ev.touches[0].clientX - edgeStartX;
         var dy = Math.abs(ev.touches[0].clientY - edgeStartY);
         if (dx > 56 && dx > dy * 1.4) {
+            var kind = edgeKind;
             edgeStartX = -1;
-            if (document.body && document.body.classList.contains("is-fullscreen")) {
+            edgeKind = "";
+            if (kind === "back") {
+                if (TV.sound && TV.sound.back) TV.sound.back();
+                sendKey(K.RETURN);
+                setTimeout(syncBackBtn, 60);
+            } else if (kind === "live") {
                 if (TV.osd && TV.osd.openList) TV.osd.openList();
             } else {
                 openDrawer();
@@ -1434,7 +1502,7 @@
     try {
         if (global.APLAndroid && global.APLAndroid.viewportInfo) {
             var vp = JSON.parse(global.APLAndroid.viewportInfo() || "{}");
-            if (vp && vp.w > 0 && vp.h > 0) applyViewport(vp.w, vp.h, !!vp.mobile);
+            if (vp && vp.w > 0 && vp.h > 0) applyViewport(vp.w, vp.h, !!vp.mobile, vp.insets || null);
         }
     } catch (e) {}
 })(window);

@@ -1222,5 +1222,11 @@ window.TV_LANG_FR = {
     "Skipped intro": "Intro passée",
     "Skipped recap": "Résumé passé",
     "Skipped credits": "Générique passé",
-    "Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.": "Affiche un bouton Passer l'intro, le résumé ou le générique pendant les épisodes via IntroDB."
+    "Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.": "Affiche un bouton Passer l'intro, le résumé ou le générique pendant les épisodes via IntroDB.",
+    "Back": "Retour",
+    "IPA Update": "Mise à jour IPA",
+    "The iOS download is not confirmed yet. Check again later.": "Le téléchargement iOS n'est pas encore confirmé. Réessaie plus tard.",
+    "Package {v} is installed. Some changes only come with the new .ipa.": "Le paquet {v} est installé. Certains changements arrivent uniquement avec le nouveau .ipa.",
+    "Install the app package {v} (.ipa) once for its own changes: Settings › Updates.": "Installe une fois le paquet {v} (.ipa) pour ses propres changements : Réglages › Mises à jour.",
+    "Package {have} is installed. Download aura-tv-ios.ipa {v} and install it over this one. Your playlists and settings stay.": "Le paquet {have} est installé. Télécharge aura-tv-ios.ipa {v} et installe-le par-dessus celui-ci. Tes listes et réglages restent."
 };

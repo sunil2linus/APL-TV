@@ -17,7 +17,7 @@
     var PAGE = 2000, MAX_ITEMS = 60000;
 
     function deviceId() { var d = TV.load("deviceId", ""); if (!d) { d = "apltv-" + TV.uid(); TV.save("deviceId", d); } return d; }
-    function platform() { return TV.ANDROID ? "Android TV" : TV.WEBOS ? "LG webOS" : TV.TIZEN ? "Samsung Tizen" : "Web"; }
+    function platform() { return TV.IOS ? "iOS" : TV.ANDROID ? "Android TV" : TV.WEBOS ? "LG webOS" : TV.TIZEN ? "Samsung Tizen" : "Web"; }
     function src0(id) { return TV.data.sources().filter(function (s) { return s.id === id; })[0]; }
     function save(src, patch) { Object.keys(patch).forEach(function (k) { src[k] = patch[k]; }); TV.data.updateSource(src.id, patch); }
     function catOf(srcId, id, name, kind) {

@@ -23,8 +23,10 @@
     var avail = null;           // { kind: "apk"|"ota", version, notes, apkUrl, manifest, baseUrl, loader }
     var modal = null;           // active Update/Skip dialog state
     var promptTimer = null;
-    var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/aura-tv-latest";
-    var DEFAULT_APK = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/download/aura-tv-latest/aura-tv-android.apk";
+    var RELEASE_TAG = TV.IOS ? "aura-tv-ios-latest" : "aura-tv-latest";
+    var PKG_ASSET = TV.IOS ? "aura-tv-ios.ipa" : "aura-tv-android.apk";
+    var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/" + RELEASE_TAG;
+    var DEFAULT_APK = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/download/" + RELEASE_TAG + "/" + PKG_ASSET;
 
     function raw() { return global.TV_UPDATE_RAW || U.RAW; }      // a test build may point elsewhere (dev.local.js)
     function el(tag, cls, html) { return TV.el(tag, cls, html); }
@@ -98,7 +100,7 @@
             var v = result.version, pkgNeed = result.available;
             var mine = (v && v.platforms && v.platforms[TV.PLATFORM]) || {};
             var notes = cleanNotes((mine && mine.notes) || (v && v.notes) || "");
-            var apkUrl = (v && v.platforms && v.platforms.android && v.platforms.android.apkUrl) || DEFAULT_APK;
+            var apkUrl = TV.IOS ? ((mine && mine.ipaUrl) || DEFAULT_APK) : ((v && v.platforms && v.platforms.android && v.platforms.android.apkUrl) || DEFAULT_APK);
 
             // 1. Verified Android APK update takes top priority (bundles latest native + web code together)
             if (pkgNeed) {
@@ -119,7 +121,7 @@
                 avail = null;
                 notifyUi();
                 if (pkgNeed === null) {
-                    if (manual) TV.toast(T("The Android download is not confirmed yet. Check again later."));
+                    if (manual) TV.toast(TV.IOS ? T("The iOS download is not confirmed yet. Check again later.") : T("The Android download is not confirmed yet. Check again later."));
                 } else if (manual && pkgUnknown) {
                     TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
                 } else if (manual) {
@@ -220,7 +222,7 @@
             "<div class='upd__icon'>" + TV.icon("download", 34) + "</div>" +
             "<div class='upd__titles'>" +
                 "<div class='upd__title'>" + esc(T("Update Available")) + "</div>" +
-                "<div class='upd__ver'><span class='upd__badge'>" + esc(isApk ? T("APK Update") : T("OTA Update")) + "</span>" +
+                "<div class='upd__ver'><span class='upd__badge'>" + esc(isApk ? (TV.IOS ? T("IPA Update") : T("APK Update")) : T("OTA Update")) + "</span>" +
                     "<span>v" + esc(curVer) + " → v" + esc(info.version) + "</span></div>" +
             "</div>";
         box.appendChild(head);
@@ -422,13 +424,13 @@
     function packageNeed(v) {
         pkgUnknown = false;
         if (!TV.ANDROID || !v) return "";
-        var want = (v.platforms && v.platforms.android && v.platforms.android["package"]) || "";
+        var want = (v.platforms && v.platforms[TV.PLATFORM] && v.platforms[TV.PLATFORM]["package"]) || "";
         var have = installedPackage();
         if (want && (!have || !/^\d+(\.\d+)*$/.test(have))) { pkgUnknown = true; TV.log("update: app package version unreadable (" + have + ")"); }
         if (!want || !have || !/^\d+(\.\d+)*$/.test(have)) { setNeed(""); return ""; }
         return U.cmp(want, have) > 0 ? want : "";
     }
-    // The OTA can land before the signed APK. Confirm the public asset once per
+    // The OTA can land before the signed package. Confirm the public asset once per
     // package level. A missing or unreachable release must not block the web UI.
     function packageAvailable(v) {
         var need = packageNeed(v);
@@ -436,11 +438,11 @@
         if (TV.pref("packageVerified") === need) { setNeed(need); return Promise.resolve(need); }
         setNeed("");
         var timer, deadline = new Promise(function (resolve) { timer = setTimeout(function () { resolve(false); }, 4000); });
-        var url = "https://api.github.com/repos/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tags/aura-tv-latest";
+        var url = "https://api.github.com/repos/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tags/" + RELEASE_TAG;
         var ready = getText(url).then(function (text) {
             var release = JSON.parse(text), version = /^Aura TV (\d+(?:\.\d+)+)\s/.exec(release.body || "");
             return !!(version && U.cmp(version[1], need) >= 0 && (release.assets || []).some(function (a) {
-                return a.name === "aura-tv-android.apk" && a.state === "uploaded" && a.size > 0;
+                return a.name === PKG_ASSET && a.state === "uploaded" && a.size > 0;
             }));
         }).catch(function () { return false; });
         return Promise.race([ready, deadline]).then(function (ok) {
@@ -454,7 +456,8 @@
     function setNeed(p) { if ((TV.pref("packageNeeded") || "") !== p) TV.setPref("packageNeeded", p); }
     function minimum(need) { return T("{v} or newer", { v: need || "?" }); }
     function packageToast(need) {
-        TV.toast(T("Install the app package {v} (.apk) once for its own changes: Settings › Updates.", { v: minimum(need) }));
+        TV.toast(TV.IOS ? T("Install the app package {v} (.ipa) once for its own changes: Settings › Updates.", { v: minimum(need) })
+                        : T("Install the app package {v} (.apk) once for its own changes: Settings › Updates.", { v: minimum(need) }));
     }
     function packageNeeded() {
         var p = TV.pref("packageNeeded") || "", h = installedPackage();
@@ -499,7 +502,8 @@
             buttons.push({ label: T("Later") });
             var dismiss = TV.alert({ boxClass: o.qr ? "package package--code" : "package", title: T("Install the New App Package"),
                        message: (o.failed ? T("The page didn't open here. Copy the link into your browser, or scan the code with another phone.") + " " : "") +
-                                T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) }),
+                                (TV.IOS ? T("Package {have} is installed. Download aura-tv-ios.ipa {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })
+                                        : T("Package {have} is installed. Download aura-tv-android.apk {v} and install it over this one. Your playlists and settings stay.", { have: have, v: minimum(need) })),
                        node: link, buttons: buttons, focus: 0 });
             return;
         }
