@@ -1215,5 +1215,12 @@ window.TV_LANG_FR = {
     "Enable “Install unknown apps” for Aura TV in Android settings, then return here.": "Active « Installer des applis inconnues » pour Aura TV dans les réglages Android, puis reviens ici.",
     "Installing…": "Installation…",
     "Opening Android installer… Tap Install to update.": "Ouverture de l'installateur Android… Appuie sur Installer pour mettre à jour.",
-    "Download Link": "Lien de téléchargement"
+    "Download Link": "Lien de téléchargement",
+    "Skip Intro": "Passer l'intro",
+    "Skip Recap": "Passer le résumé",
+    "Skip Credits": "Passer le générique",
+    "Skipped intro": "Intro passée",
+    "Skipped recap": "Résumé passé",
+    "Skipped credits": "Générique passé",
+    "Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.": "Affiche un bouton Passer l'intro, le résumé ou le générique pendant les épisodes via IntroDB."
 };

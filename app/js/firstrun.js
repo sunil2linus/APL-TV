@@ -54,7 +54,9 @@
         var hc = TV.homeConfig;
         if (!hc) return "";
         var c = hc.get() || {};
-        return (c.categories || c.languages || []).map(function (x) { return x.kind === "genre" ? hc.genreName(x.id) : hc.langName(x.code); }).join(" · ");
+        return (c.categories || c.languages || []).map(function (x) {
+            return hc.categoryLabel ? hc.categoryLabel(x) : (x.kind === "genre" ? hc.genreName(x.id) : hc.langName(x.code));
+        }).filter(Boolean).join(" · ");
     }
     function sourcesSummary() {
         return D.sources().filter(function (s) { return s.type !== "free"; }).map(function (s) { return s.name; }).join(" · ");
@@ -152,7 +154,7 @@
             onCancel: function () { draw(); } });
     }
     function hasLanguages() {
-        return !!(TV.homeConfig && TV.homeConfig.get().languages.length);
+        return !!(TV.homeConfig && TV.homeConfig.get().categories.length);
     }
     function finishHome() {
         if (TV.homeConfig && !TV.load("auraHomeConfig", null)) TV.save("auraHomeConfig", TV.homeConfig.get());

@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.73",
+ "version": "1.5.0.74",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "IPTV Home with local movie and series discovery, live channels, personalized picks and poster heroes. Smoother TV detail ratings.",
+ "notes": "Add Skip Intro/Recap/Credits (IntroDB) in player and opt-in Streaming Service & Collection Home rows during setup or Settings",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

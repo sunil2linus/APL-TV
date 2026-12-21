@@ -18,8 +18,9 @@
     "use strict";
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, K = TV.KEY;
-    var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, errBox, subsBox, popEl, nextEl, rateEl;
+    var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, skipPill, errBox, subsBox, popEl, nextEl, rateEl;
     var stepDownAction = null, bufTimer = null, lastSeekAt = 0;
+    var introCache = {}, skipSegs = [], skipCur = null, skipDismissed = {}, skipGen = 0;
     var mode = null, open = false, hideTimer = null, clockTimer = null;
     var ch = null, ctx = [], prevCh = null, onClose = null, onZap = null, vlist = null, zapTimer = null;
     var vod = null;            // { item, ep, prev, next, title, sub, resumeKey, art }
@@ -48,11 +49,17 @@
             ev.stopPropagation();
             stepDownAction();
         });
+        skipPill = el("div", "osd__skippill");
+        skipPill.addEventListener("click", function (ev) {
+            if (!skipCur) return;
+            ev.stopPropagation();
+            doSkipSegment();
+        });
         errBox = el("div", "osd__err glass");
         popEl = el("div", "osd__pop");
         nextEl = el("div", "osd__nextcard");
         rateEl = el("div", "osd__rate");
-        [shade, subsBox, bar, list, clock, numBox, stateBox, bufPill, errBox, popEl, nextEl, rateEl].forEach(function (n) { root.appendChild(n); });
+        [shade, subsBox, bar, list, clock, numBox, stateBox, bufPill, skipPill, errBox, popEl, nextEl, rateEl].forEach(function (n) { root.appendChild(n); });
         list.appendChild(el("div", "osd__listhead"));
         listClip = el("div", "osd__listclip");
         list.appendChild(listClip);
@@ -115,7 +122,10 @@
         tickClock(); clearInterval(clockTimer);
         var ticks = 0;
         clockTimer = setInterval(function () {
-            if (mode === "vod" && vod) checkNextCard();
+            if (mode === "vod" && vod) {
+                checkNextCard();
+                checkSkipPill(TV.player.position ? TV.player.position() : 0);
+            }
             if (pop && pop.kind === "info") refreshPop();
             watchQualities();
             if (tsh) tsTick();
@@ -130,6 +140,7 @@
         open = false;
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer); clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
+        clearSkipPill(true);
         rateOpen = false;
         if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
         scrub = null; closePop(true);
@@ -1620,10 +1631,102 @@
         stepDownAction = null;
         if (bufPill) { bufPill.classList.remove("is-on"); bufPill.textContent = ""; }
     }
+    /* ---------- Skip Intro / Recap / Credits (IntroDB public API) ---------- */
+    var INTRODB = "https://api.introdb.app/segments";
+    function parseIntroSegments(j) {
+        if (!j || typeof j !== "object") return [];
+        var defs = [
+            { key: "recap", label: "Skip Recap", done: "Skipped recap" },
+            { key: "intro", label: "Skip Intro", done: "Skipped intro" },
+            { key: "outro", label: "Skip Credits", done: "Skipped credits" }
+        ];
+        var out = [];
+        for (var i = 0; i < defs.length; i++) {
+            var d = defs[i], seg = j[d.key];
+            if (!seg || typeof seg !== "object") continue;
+            var s = typeof seg.start_sec === "number" ? seg.start_sec : (typeof seg.start_ms === "number" ? seg.start_ms / 1000 : NaN);
+            var e = typeof seg.end_sec === "number" ? seg.end_sec : (typeof seg.end_ms === "number" ? seg.end_ms / 1000 : NaN);
+            if (!isNaN(s) && !isNaN(e) && s >= 0 && e - s >= 3) {
+                out.push({ kind: d.key, label: d.label, done: d.done, start: s, end: e });
+            }
+        }
+        return out;
+    }
+    function hideSkipPill() {
+        skipCur = null;
+        if (skipPill) { skipPill.classList.remove("is-on"); skipPill.innerHTML = ""; }
+    }
+    function clearSkipPill(resetAll) {
+        hideSkipPill();
+        if (resetAll) {
+            skipGen++;
+            skipSegs = [];
+            skipDismissed = {};
+        }
+    }
+    function fetchSkipSegments(o) {
+        clearSkipPill(true);
+        if (!o || !o.ep || !(o.ep.season > 0) || !(o.ep.episode > 0) || TV.pref("skipIntro") === false) return;
+        var gen = skipGen, s = +o.ep.season, e = +o.ep.episode;
+        subIds().then(function (ids) {
+            if (gen !== skipGen || vod !== o || !ids || !ids.imdb) return;
+            var cacheKey = ids.imdb + ":" + s + ":" + e;
+            if (Object.prototype.hasOwnProperty.call(introCache, cacheKey)) {
+                skipSegs = introCache[cacheKey];
+                checkSkipPill(TV.player.position ? TV.player.position() : 0);
+                return;
+            }
+            var url = INTRODB + "?imdb_id=" + encodeURIComponent(ids.imdb) + "&season=" + s + "&episode=" + e;
+            TV.fetchJSON(url).then(function (j) {
+                var segs = parseIntroSegments(j);
+                introCache[cacheKey] = segs;
+                if (gen !== skipGen || vod !== o) return;
+                skipSegs = segs;
+                if (segs.length) TV.log("introdb: " + cacheKey + " " + segs.map(function (x) { return x.kind + "=" + Math.round(x.start) + "-" + Math.round(x.end) + "s"; }).join(" "));
+                checkSkipPill(TV.player.position ? TV.player.position() : 0);
+            }, function () {
+                introCache[cacheKey] = [];
+            });
+        }, function () {});
+    }
+    function checkSkipPill(posSec) {
+        if (!open || mode !== "vod" || !vod || !skipSegs.length || TV.pref("skipIntro") === false || scrub || pop || rateOpen || nextShown || (bufPill && bufPill.classList.contains("is-on"))) {
+            if (skipCur) hideSkipPill();
+            return;
+        }
+        var p = typeof posSec === "number" ? posSec : 0;
+        var hit = null;
+        for (var i = 0; i < skipSegs.length; i++) {
+            var seg = skipSegs[i];
+            if (skipDismissed[seg.kind] && p < seg.start - 2) delete skipDismissed[seg.kind];
+            if (skipDismissed[seg.kind]) continue;
+            if (p >= seg.start && p < seg.end - 1.5) { hit = seg; break; }
+        }
+        if (!hit) { if (skipCur) hideSkipPill(); return; }
+        if (skipCur && skipCur.kind === hit.kind && skipPill && skipPill.classList.contains("is-on")) return;
+        skipCur = hit;
+        if (!skipPill) return;
+        var isTouch = !!(document.body && document.body.classList.contains("is-touch"));
+        skipPill.innerHTML = TV.icon("fwd10", 24) + "<span>" + esc(T(hit.label)) + "</span>" + (isTouch ? "" : "<small>OK</small>");
+        skipPill.classList.add("is-on");
+    }
+    function doSkipSegment() {
+        if (!skipCur || mode !== "vod" || !vod) return;
+        var seg = skipCur;
+        skipDismissed[seg.kind] = 1;
+        hideSkipPill();
+        var dur = TV.player.duration ? TV.player.duration() : 0;
+        var target = dur > 0 ? Math.min(seg.end, Math.max(0, dur - 1)) : seg.end;
+        lastSeekAt = Date.now();
+        TV.sound.select();
+        TV.player.seekTo(target);
+        TV.toast(T(seg.done));
+    }
     /* ---------- movies and episodes ---------- */
     function vodPlay(o) {
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false; ownLines = [];
         clearBufPill();
+        clearSkipPill(true);
         if (TV.stremio) {
             if (o.streamText) {
                 if (TV.stremio.noteStreamMeta) TV.stremio.noteStreamMeta(o.url, o.streamText);
@@ -1654,6 +1757,7 @@
             } catch (eLog) {}
         }
         openOsd("vod");
+        fetchSkipSegments(o);
         var start = o.start || 0;
         stateBox.classList.add("is-on");
         var usingAlt = null, playedFrames = 0, lastPosMs = -1, placeholderTries = 0, triedPlaceholder = {}, stremioRetries = 0, bufStalls = [];
@@ -1760,6 +1864,7 @@
             onTime: function (ms) {
                 stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
                 var curMs = typeof ms === "number" ? ms : -1;
+                if (curMs >= 0) checkSkipPill(curMs / 1000);
                 if (curMs > 0 && curMs > lastPosMs) {
                     lastPosMs = curMs;
                     if (++playedFrames >= 3) popts.quickFail = false;
@@ -2309,6 +2414,7 @@
         }
         if (TV.isBack(code)) {
             if (scrub) { cancelSeek(); return; }
+            if (skipCur && !shown) { skipDismissed[skipCur.kind] = 1; hideSkipPill(); return; }
             if (shown && TV.player.state() !== "PAUSED") { hideBar(); return; }
             finish();
         }
@@ -2348,6 +2454,7 @@
             }
             if (rateOpen) { actRate(rateIndex); return; }
             if (mode === "vod" && stepDownAction && bufPill && bufPill.classList.contains("is-on")) { stepDownAction(); return; }
+            if (mode === "vod" && skipCur && zone === "track" && !scrub && skipPill && skipPill.classList.contains("is-on")) { doSkipSegment(); return; }
             if (zone === "next") { goEpisode(vod.next); return; }
             if (zone === "icons") { openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }
             if (zone === "tabs") {
@@ -2395,7 +2502,8 @@
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
-        toneAction: toneAction, touchOutside: touchOutside, hasPop: function () { return !!pop; }
+        toneAction: toneAction, touchOutside: touchOutside, hasPop: function () { return !!pop; },
+        parseIntroSegments: parseIntroSegments
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs, releaseMatchScore: releaseMatchScore, correlateVad: correlateVad };
     TV.langs = { name: function (c) { return LANG_NAMES[c] || c; }, list: ["fr", "en", "es", "de", "it", "pt", "ar", "tr", "nl", "ru", "ja", "ko", "zh", "hi", "pl", "te", "ta", "kn", "ml"] };   // fork: Telugu, Tamil, Kannada, Malayalam

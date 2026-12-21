@@ -68,10 +68,10 @@
         if (TV.homeConfig) {
             var hc = TV.homeConfig, hcCfg = hc.get() || {};
             var hcSummary = (hcCfg.categories || hcCfg.languages || []).map(function (c) {
-                return c.kind === "genre" ? hc.genreName(c.id) : hc.langName(c.code);
-            }).join(", ");
+                return hc.categoryLabel ? hc.categoryLabel(c) : (c.kind === "genre" ? hc.genreName(c.id) : hc.langName(c.code));
+            }).filter(Boolean).join(", ");
             generalRows.push({ label: "Home Languages & Genres", icon: "star", acc: "chevron", value: hcSummary || T("Not set"),
-                desc: "Add languages and genre categories (like Horror, Thriller, Action), choose Movies or Series, and sort their order.",
+                desc: "Add languages, genres, streaming services and collections, choose Movies or Series, and sort their order.",
                 run: function () { push(homeConfigPage()); } });
         }
         var LANGUAGES = [["auto", T("Automatic")], ["en", "English"], ["fr", "Français"], ["es", "Español"], ["it", "Italiano"], ["pl", "Polski"]];
@@ -298,6 +298,7 @@
             desc: T("How movies, series and channels fill the screen. Also in the player, third button at the top right."),
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
         playbackRows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
+        playbackRows.push(toggleRow(T("Skip Intro"), "skipIntro", T("Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.")));
         var engine = "media3";
         if (TV.ANDROID) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
@@ -591,13 +592,13 @@
         var page = homeConfigPage();
         page.profileSetup = true;
         page.rebuild = profileHomePage;
-        var configured = TV.homeConfig && TV.homeConfig.get().languages.length;
+        var configured = TV.homeConfig && TV.homeConfig.get().categories.length;
         var finish = { label: configured ? T("Done") : T("Skip"), value: TV.profiles.active().name, run: finishProfile };
         if (configured) page.rows.unshift(finish);
         else {
             var addIdx = -1;
             for (var ri = 0; ri < page.rows.length; ri++) {
-                if (page.rows[ri].label === "+ Add Language") { addIdx = ri; break; }
+                if (page.rows[ri].label && page.rows[ri].label.indexOf("+ Add ") === 0) addIdx = ri;
             }
             if (addIdx >= 0) page.rows.splice(addIdx + 1, 0, finish);
             else page.rows.unshift(finish);
@@ -622,6 +623,43 @@
         var cfg = hc.get() || {}, cats = cfg.categories || [], langs = cfg.languages || [], rows = [];
         rows.push({ section: "Home Categories (in display order)" });
         cats.forEach(function (c, idx) {
+            if (c.kind === "service") {
+                var sName = (hc.serviceName && hc.serviceName(c.id)) || ("Service " + c.id);
+                rows.push({
+                    label: (idx + 1) + ". " + sName + " (Streaming)",
+                    value: hcTypeLabel(c.type || "both"),
+                    acc: "chevron",
+                    desc: "Reorder this streaming service row anywhere on Home, choose Movies or Series, or remove it.",
+                    run: function () {
+                        var items = [];
+                        if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.move(idx, -1); redraw(); } });
+                        if (idx < cats.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
+                        items.push({ label: "Movies & Series", check: !c.type || c.type === "both", run: function () { hc.setServiceType(c.id, "both"); redraw(); } });
+                        items.push({ label: "Movies Only", check: c.type === "movies", run: function () { hc.setServiceType(c.id, "movies"); redraw(); } });
+                        items.push({ label: "Series Only", check: c.type === "series", run: function () { hc.setServiceType(c.id, "series"); redraw(); } });
+                        items.push({ label: "Remove Service", icon: "trash", danger: true, run: function () { hc.removeService(c.id); redraw(); } });
+                        TV.menu(sName, items);
+                    }
+                });
+                return;
+            }
+            if (c.kind === "collection") {
+                var cName = (hc.collectionName && hc.collectionName(c.id)) || c.id;
+                rows.push({
+                    label: (idx + 1) + ". " + cName + " (Collection)",
+                    value: "Movies",
+                    acc: "chevron",
+                    desc: "Reorder this collection anywhere on Home, or remove it.",
+                    run: function () {
+                        var items = [];
+                        if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.move(idx, -1); redraw(); } });
+                        if (idx < cats.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
+                        items.push({ label: "Remove Collection", icon: "trash", danger: true, run: function () { hc.removeCollection(c.id); redraw(); } });
+                        TV.menu(cName, items);
+                    }
+                });
+                return;
+            }
             if (c.kind === "genre") {
                 var gName = hc.genreName(c.id) || ("Genre " + c.id);
                 rows.push({
@@ -695,6 +733,37 @@
                 if (!avail.length) { TV.toast("All genre categories are already added"); return; }
                 TV.menu("Add Genre Category", avail.map(function (g) {
                     return { label: g.name, run: function () { hc.addGenreCategory(g.id); redraw(); } };
+                }));
+            }
+        });
+        if (hc.SERVICES && hc.SERVICES.length) rows.push({
+            label: "+ Add Streaming Service",
+            icon: "plus",
+            acc: "chevron",
+            desc: "Optionally add a streaming service row (Netflix, Prime Video, Disney+, Apple TV+, Max and more) to Home. Requires a TMDB key.",
+            run: function () {
+                var used = {};
+                cats.forEach(function (c) { if (c.kind === "service") used[c.id] = true; });
+                var avail = hc.SERVICES.filter(function (s) { return !used[s.id]; });
+                if (!avail.length) { TV.toast("All streaming services are already added"); return; }
+                TV.menu("Add Streaming Service", avail.map(function (s) {
+                    return { label: s.name, run: function () { hc.addService(s.id); redraw(); } };
+                }));
+            }
+        });
+        if (hc.COLLECTIONS && hc.COLLECTIONS.length) rows.push({
+            label: "+ Add Collection",
+            icon: "plus",
+            acc: "chevron",
+            desc: "Optionally add a movie collection or studio saga row (Marvel Studios, Star Wars, Pixar, Lord of the Rings, A24 and more) to Home. Requires a TMDB key.",
+            run: function () {
+                var kids = !!(TV.profiles && TV.profiles.isKids && TV.profiles.isKids());
+                var used = {};
+                cats.forEach(function (c) { if (c.kind === "collection") used[c.id] = true; });
+                var avail = hc.COLLECTIONS.filter(function (col) { return !used[col.id] && (!kids || col.kids); });
+                if (!avail.length) { TV.toast("All collections are already added"); return; }
+                TV.menu("Add Collection", avail.map(function (col) {
+                    return { label: col.name, run: function () { hc.addCollection(col.id); redraw(); } };
                 }));
             }
         });

@@ -66,13 +66,57 @@
     var GENRE_MAP = {};
     GENRES.forEach(function (g) { GENRE_MAP[g.id] = g; });
 
-    // Content languages are opt-in for both adult and Kids profiles.
+    // Opt-in streaming services (TMDB watch providers) and curated collections/sagas.
+    // Never added by default: users choose which ones to add in First-Time Setup, New Profile, or Settings.
+    var SERVICES = [
+        { id: 8, name: "Netflix" },
+        { id: 9, name: "Prime Video", altIds: "9|119" },
+        { id: 337, name: "Disney+" },
+        { id: 350, name: "Apple TV+" },
+        { id: 1899, name: "Max" },
+        { id: 15, name: "Hulu" },
+        { id: 531, name: "Paramount+" },
+        { id: 386, name: "Peacock" },
+        { id: 283, name: "Crunchyroll" },
+        { id: 11, name: "MUBI" }
+    ];
+    var SERVICE_MAP = {};
+    SERVICES.forEach(function (s) { SERVICE_MAP[s.id] = s; });
+
+    var COLLECTIONS = [
+        { id: "mcu", name: "Marvel Studios", company: "420" },
+        { id: "dc", name: "DC Universe", company: "9993|128064" },
+        { id: "starwars", name: "Star Wars", collections: [10], kids: true },
+        { id: "lotr", name: "Lord of the Rings & Hobbit", collections: [119, 121938] },
+        { id: "hp", name: "Harry Potter", collections: [1241], kids: true },
+        { id: "bond", name: "James Bond (007)", collections: [645] },
+        { id: "pixar", name: "Pixar", company: "3", kids: true },
+        { id: "ghibli", name: "Studio Ghibli", company: "10342", kids: true },
+        { id: "dreamworks", name: "DreamWorks Animation", company: "521", kids: true },
+        { id: "a24", name: "A24", company: "41077" },
+        { id: "fast", name: "Fast & Furious", collections: [9485] },
+        { id: "mi", name: "Mission: Impossible", collections: [87359] },
+        { id: "jurassic", name: "Jurassic Park & World", collections: [328] },
+        { id: "johnwick", name: "John Wick", collections: [404609] }
+    ];
+    var COLLECTION_MAP = {};
+    COLLECTIONS.forEach(function (c) { COLLECTION_MAP[c.id] = c; });
+
+    function watchRegion() {
+        var loc = String(TV.locale || "en-US");
+        var m = /[-_]([A-Za-z]{2})$/.exec(loc);
+        return m ? m[1].toUpperCase() : "US";
+    }
+
+    // Content languages, streaming services and collections are all opt-in for both adult and Kids profiles.
     var DEFAULT = { categories: [], showMyList: true, showRecommended: true };
     function kidsOn() { return !!(TV.profiles && TV.profiles.isKids()); }
     function pk(k) { return TV.profileKey ? TV.profileKey(k) : k; }
 
     function cloneCat(c) {
         if (c.kind === "genre") return { kind: "genre", id: c.id, type: c.type || "both" };
+        if (c.kind === "service") return { kind: "service", id: c.id, type: c.type || "both" };
+        if (c.kind === "collection") return { kind: "collection", id: c.id };
         return { kind: "lang", code: c.code, type: c.type || "both", genres: (c.genres || []).slice() };
     }
     function cloneConfig(c) {
@@ -87,7 +131,7 @@
 
     function normalizeConfig(raw) {
         if (!raw || typeof raw !== "object") return cloneConfig(DEFAULT);
-        var seenLang = {}, seenGenre = {}, cats = [];
+        var seenLang = {}, seenGenre = {}, seenSvc = {}, seenCol = {}, cats = [];
         function addLang(l) {
             if (!l || !l.code || !LANG_MAP[l.code] || seenLang[l.code]) return;
             seenLang[l.code] = 1;
@@ -109,10 +153,25 @@
             var gtp = (g && (g.type === "movies" || g.type === "series" || g.type === "both")) ? g.type : "both";
             cats.push({ kind: "genre", id: gid, type: gtp });
         }
+        function addService(s) {
+            var sid = typeof s === "object" && s ? +s.id : +s;
+            if (!SERVICE_MAP[sid] || seenSvc[sid]) return;
+            seenSvc[sid] = 1;
+            var stp = (s && (s.type === "movies" || s.type === "series" || s.type === "both")) ? s.type : "both";
+            cats.push({ kind: "service", id: sid, type: stp });
+        }
+        function addCollection(col) {
+            var cid = typeof col === "object" && col ? String(col.id || "") : String(col || "");
+            if (!COLLECTION_MAP[cid] || seenCol[cid]) return;
+            seenCol[cid] = 1;
+            cats.push({ kind: "collection", id: cid });
+        }
         if (Array.isArray(raw.categories)) {
             raw.categories.forEach(function (c) {
                 if (!c || typeof c !== "object") return;
                 if (c.kind === "genre") addGenre(c);
+                else if (c.kind === "service") addService(c);
+                else if (c.kind === "collection") addCollection(c);
                 else addLang(c);
             });
         } else if (Array.isArray(raw.languages)) {
@@ -151,7 +210,7 @@
     function findLangEntry(cfg, code) {
         var list = cfg.categories || cfg.languages || [];
         for (var i = 0; i < list.length; i++) {
-            if (list[i].kind !== "genre" && list[i].code === code) return list[i];
+            if (list[i].kind === "lang" && list[i].code === code) return list[i];
         }
         return null;
     }
@@ -162,10 +221,26 @@
         }
         return null;
     }
+    function findServiceEntry(cfg, sid) {
+        var id = +sid, list = cfg.categories || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].kind === "service" && list[i].id === id) return list[i];
+        }
+        return null;
+    }
+    function findCollectionEntry(cfg, cid) {
+        var id = String(cid || ""), list = cfg.categories || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].kind === "collection" && list[i].id === id) return list[i];
+        }
+        return null;
+    }
 
     TV.homeConfig = {
         LANGUAGES: LANGUAGES,
         GENRES: GENRES,
+        SERVICES: SERVICES,
+        COLLECTIONS: COLLECTIONS,
         DEFAULT: DEFAULT,
         get: getCfg,
         save: saveCfg,
@@ -232,6 +307,39 @@
             entry.type = type;
             return saveCfg(cfg);
         },
+        addService: function (sid) {
+            var id = +sid, cfg = getCfg();
+            if (!SERVICE_MAP[id] || findServiceEntry(cfg, id)) return cfg;
+            cfg.categories.push({ kind: "service", id: id, type: "both" });
+            return saveCfg(cfg);
+        },
+        removeService: function (sid) {
+            var id = +sid, cfg = getCfg();
+            var next = cfg.categories.filter(function (c) { return !(c.kind === "service" && c.id === id); });
+            if (next.length === cfg.categories.length) return cfg;
+            cfg.categories = next;
+            return saveCfg(cfg);
+        },
+        setServiceType: function (sid, type) {
+            if (type !== "both" && type !== "movies" && type !== "series") return getCfg();
+            var cfg = getCfg(), entry = findServiceEntry(cfg, sid);
+            if (!entry || entry.type === type) return cfg;
+            entry.type = type;
+            return saveCfg(cfg);
+        },
+        addCollection: function (cid) {
+            var id = String(cid || ""), cfg = getCfg();
+            if (!COLLECTION_MAP[id] || findCollectionEntry(cfg, id)) return cfg;
+            cfg.categories.push({ kind: "collection", id: id });
+            return saveCfg(cfg);
+        },
+        removeCollection: function (cid) {
+            var id = String(cid || ""), cfg = getCfg();
+            var next = cfg.categories.filter(function (c) { return !(c.kind === "collection" && c.id === id); });
+            if (next.length === cfg.categories.length) return cfg;
+            cfg.categories = next;
+            return saveCfg(cfg);
+        },
         setFlag: function (k, v) {
             var cfg = getCfg();
             cfg[k] = !!v;
@@ -242,6 +350,15 @@
         },
         langName: function (code) { return LANG_MAP[code] || code || ""; },
         genreName: function (id) { return GENRE_MAP[+id] ? GENRE_MAP[+id].name : ""; },
+        serviceName: function (id) { return SERVICE_MAP[+id] ? SERVICE_MAP[+id].name : ""; },
+        collectionName: function (id) { return COLLECTION_MAP[String(id || "")] ? COLLECTION_MAP[String(id || "")].name : ""; },
+        categoryLabel: function (c) {
+            if (!c) return "";
+            if (c.kind === "genre") return GENRE_MAP[+c.id] ? GENRE_MAP[+c.id].name : "";
+            if (c.kind === "service") return SERVICE_MAP[+c.id] ? SERVICE_MAP[+c.id].name : "";
+            if (c.kind === "collection") return COLLECTION_MAP[String(c.id || "")] ? COLLECTION_MAP[String(c.id || "")].name : "";
+            return LANG_MAP[c.code] || c.code || "";
+        },
         firstRunPrompt: function () {
             if (TV.load("auraHomeSetupV1", 0)) return;
             TV.alert({
@@ -496,6 +613,98 @@
 
         (cfg.categories || []).forEach(function (cat) {
             // Every category can contribute. Prefer movies for mixed categories.
+            if (cat.kind === "service") {
+                var sDef = SERVICE_MAP[+cat.id];
+                if (!sDef) return;
+                var stp = cat.type || "both", reg = watchRegion(), prov = sDef.altIds || String(sDef.id);
+                var sKMv = kids ? TV.profiles.kidsDiscover("movies", "en", []) : null;
+                var sKTv = kids ? TV.profiles.kidsDiscover("series", "en", []) : null;
+                var sMvEx = withoutGenresParam(kids ? sKMv.without : [99, 10762, 10764, 10767], []);
+                var sTvEx = withoutGenresParam(kids ? sKTv.without : [99, 10762, 10763, 10764, 10767], []);
+                var sMvExtra = kids ? (sKMv.withParam + sKMv.cert) : "";
+                var sTvExtra = kids ? sKTv.withParam : "";
+                if (stp === "both" || stp === "movies") {
+                    var kSm = KP + "svc_m_" + sDef.id + "_" + reg;
+                    FEEDS.push({
+                        key: kSm, kind: "movies", lang: "", pages: 2,
+                        q: (function (pv, rg, w, ex) {
+                            return function () {
+                                return "sort_by=popularity.desc&with_watch_providers=" + encodeURIComponent(pv)
+                                    + "&watch_region=" + rg + "&vote_count.gte=10&primary_release_date.lte=" + day() + w + ex;
+                            };
+                        })(prov, reg, sMvExtra, sMvEx)
+                    });
+                    ROWDEFS.push({
+                        title: sDef.name + " Movies",
+                        kind: "movies",
+                        feeds: [kSm],
+                        hero: true,
+                        tmdbOnly: true
+                    });
+                }
+                if (stp === "both" || stp === "series") {
+                    var kSs = KP + "svc_s_" + sDef.id + "_" + reg;
+                    FEEDS.push({
+                        key: kSs, kind: "series", lang: "", pages: 2,
+                        q: (function (pv, rg, w, ex) {
+                            return function () {
+                                return "sort_by=popularity.desc&with_watch_providers=" + encodeURIComponent(pv)
+                                    + "&watch_region=" + rg + "&vote_count.gte=10&first_air_date.lte=" + day() + w + ex;
+                            };
+                        })(prov, reg, sTvExtra, sTvEx)
+                    });
+                    ROWDEFS.push({
+                        title: sDef.name + " Series",
+                        kind: "series",
+                        feeds: [kSs],
+                        hero: stp === "series",
+                        tmdbOnly: true
+                    });
+                }
+                return;
+            }
+            if (cat.kind === "collection") {
+                var cDef = COLLECTION_MAP[String(cat.id || "")];
+                if (!cDef || (kids && !cDef.kids)) return;
+                if (cDef.collections && cDef.collections.length) {
+                    var cFeeds = [];
+                    cDef.collections.forEach(function (cid) {
+                        var kCol = KP + "col_" + cDef.id + "_" + cid;
+                        cFeeds.push(kCol);
+                        FEEDS.push({ key: kCol, kind: "movies", lang: "", collectionId: cid, pages: 1 });
+                    });
+                    ROWDEFS.push({
+                        title: cDef.name,
+                        kind: "movies",
+                        feeds: cFeeds,
+                        hero: true,
+                        chronological: true,
+                        tmdbOnly: true
+                    });
+                } else if (cDef.company) {
+                    var kCo = KP + "col_" + cDef.id;
+                    var cKMv = kids ? TV.profiles.kidsDiscover("movies", "en", []) : null;
+                    var cEx = withoutGenresParam(kids ? cKMv.without : [99], []);
+                    var cExtra = kids ? cKMv.cert : "";
+                    FEEDS.push({
+                        key: kCo, kind: "movies", lang: "", pages: 2,
+                        q: (function (co, w, ex) {
+                            return function () {
+                                return "sort_by=popularity.desc&with_companies=" + encodeURIComponent(co)
+                                    + "&vote_count.gte=25&primary_release_date.lte=" + day() + w + ex;
+                            };
+                        })(cDef.company, cExtra, cEx)
+                    });
+                    ROWDEFS.push({
+                        title: cDef.name,
+                        kind: "movies",
+                        feeds: [kCo],
+                        hero: true,
+                        tmdbOnly: true
+                    });
+                }
+                return;
+            }
             if (cat.kind === "genre") {
                 var gDef = GENRE_MAP[cat.id];
                 if (!gDef || !allLangs.length) return;
@@ -669,8 +878,12 @@
     }
 
     function feedUrl(f) {
+        if (f.collectionId) {
+            return API + "/collection/" + f.collectionId + "?language=" + (TV.locale || "en-US");
+        }
         return API + (f.kind === "series" ? "/discover/tv" : "/discover/movie") +
-            "?language=" + (TV.locale || "en-US") + "&include_adult=false&with_original_language=" + f.lang + "&" + f.q();
+            "?language=" + (TV.locale || "en-US") + "&include_adult=false" +
+            (f.lang ? "&with_original_language=" + f.lang : "") + "&" + f.q();
     }
     // Preserve normal feed depth. Light Mode still starts at page one.
     function pageCount(f) { return TV.SMALL ? 1 : (f.pages || 2); }
@@ -696,10 +909,13 @@
     function fetchFeedPage(f, n) {
         var pk = f.key + ":" + n;
         if (inFlightPage[pk]) return inFlightPage[pk];
-        var pr = tmdb(feedUrl(f) + "&page=" + n).then(function (j) {
+        var reqUrl = f.collectionId ? feedUrl(f) : (feedUrl(f) + "&page=" + n);
+        var pr = tmdb(reqUrl).then(function (j) {
             delete inFlightPage[pk];
             if (!j) throw new Error("TMDB did not answer");
+            var isCol = !!f.collectionId;
             if (j.total_pages) totalPagesOf[f.key] = j.total_pages;
+            else if (isCol) totalPagesOf[f.key] = 1;
             donePages[f.key] = donePages[f.key] || {};
             donePages[f.key][n] = 1;
             if (failedPages[f.key]) delete failedPages[f.key][n];
@@ -709,11 +925,12 @@
                 delete lists[f.key];
                 delete replacePageOne[f.key];
             }
-            var added = appendFeedItems(f.key, j.results);
+            var items = isCol ? (j.parts || []) : j.results;
+            var added = appendFeedItems(f.key, items);
             var contig = contiguousDone(f.key);
-            morePage[f.key] = (totalPagesOf[f.key] && contig >= totalPagesOf[f.key]) ? -1 : contig;
+            morePage[f.key] = (isCol || (totalPagesOf[f.key] && contig >= totalPagesOf[f.key])) ? -1 : contig;
             writeCache(f.key, lists[f.key] || [], contig);
-            return { ok: true, added: added, replacing: !!replacing, total: j.total_pages || 0 };
+            return { ok: true, added: added, replacing: !!replacing, total: isCol ? 1 : (j.total_pages || 0) };
         }, function (err) {
             delete inFlightPage[pk];
             failedPages[f.key] = failedPages[f.key] || {};
@@ -1116,7 +1333,7 @@
                 if (l.type === (movie ? "series" : "movies")) return;
                 targets[l.code] = [];
                 ROWDEFS.forEach(function (d, i) {
-                    if (d.kind !== kind || (d.lang && d.lang !== l.code)) return;
+                    if (d.tmdbOnly || d.kind !== kind || (d.lang && d.lang !== l.code)) return;
                     targets[l.code].push({ lists: buckets[i], genres: d.genre ? [d.genre] : l.genres });
                 });
             });
@@ -1265,7 +1482,13 @@
     }
     function rowItems(def, by) {
         var items = blend(def.feeds.map(function (k) { return by[k] || []; }), 2000);
-        if (def.byDate) items = byDateDesc(items);
+        if (def.chronological) {
+            items = items.map(function (x, i) { return { x: x, d: dateOf(x), i: i }; })
+                .sort(function (a, b) { return (a.d || 9e15) - (b.d || 9e15) || a.i - b.i; })
+                .map(function (o) { return o.x; });
+        } else if (def.byDate) {
+            items = byDateDesc(items);
+        }
         if (def.iptv) items = mergeLatest(iptvRow("movies", def.lang), items, 2000);
         if (def.kind !== "series") items = watchedMoviesLast(items);
         return items;
@@ -1718,7 +1941,8 @@
 
                     var anyList = feedsSnap.some(function (f) { return (lists[f.key] || []).length; });
                     var emptyMsg;
-                    if (!cfg.languages.length) emptyMsg = T("Choose the languages and genres you want on Home. You can change them later in Settings.");
+                    if (!cfg.categories.length) emptyMsg = T("Choose the languages and genres you want on Home. You can change them later in Settings.");
+                    else if (local && !cfg.languages.length) emptyMsg = "Add your TMDB key in Settings to see Streaming Services and Collections.";
                     else if (local) emptyMsg = D.sources().some(function (src) { return !src.off && (src.type === "xtream" || src.type === "m3u"); }) ?
                         T("No matching titles in your playlist. Check your Home languages and genres.") : T("Add a Playlist");
                     else if (!anyList) emptyMsg = feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.";

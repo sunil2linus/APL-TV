@@ -1238,5 +1238,12 @@ window.TV_LANG_PL = {
     "Enable “Install unknown apps” for Aura TV in Android settings, then return here.": "Włącz „Instalowanie nieznanych aplikacji” dla Aura TV w ustawieniach Androida, a potem wróć tutaj.",
     "Installing…": "Instalowanie…",
     "Opening Android installer… Tap Install to update.": "Otwieranie instalatora Androida… Wybierz Zainstaluj, aby zaktualizować.",
-    "Download Link": "Link do pobrania"
+    "Download Link": "Link do pobrania",
+    "Skip Intro": "Pomiń czołówkę",
+    "Skip Recap": "Pomiń skrót",
+    "Skip Credits": "Pomiń napisy",
+    "Skipped intro": "Pominięto czołówkę",
+    "Skipped recap": "Pominięto skrót",
+    "Skipped credits": "Pominięto napisy",
+    "Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.": "Pokazuje przycisk Pomiń czołówkę, skrót lub napisy podczas odcinków seriali z użyciem IntroDB."
 };

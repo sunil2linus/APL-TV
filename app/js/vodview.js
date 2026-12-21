@@ -546,7 +546,7 @@
             if (!playlist && TV.settings && TV.settings.openAddPlaylist) actions.push({ label: "Add Playlist", primary: false, run: TV.settings.openAddPlaylist });
             if (TV.settings && TV.settings.openHomeConfig) {
                 var customize = { label: T("Customize Home"), run: TV.settings.openHomeConfig };
-                if (cfg.id === "home" && TV.homeConfig && !TV.homeConfig.get().languages.length) actions.unshift(customize);
+                if (cfg.id === "home" && TV.homeConfig && !TV.homeConfig.get().categories.length) actions.unshift(customize);
                 else actions.push(customize);
             }
             if (actions.length) {
