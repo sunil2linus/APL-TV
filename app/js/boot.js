@@ -18,7 +18,7 @@
     "use strict";
 
     var LOADER = 1;
-    var REPO = "sunil2linus/APL-TV";   // fork: Aura TV OTA updates come from the aura-tv branch
+    var REPO = "sunil2linus/Aura-TV";   // fork: Aura TV OTA updates come from the aura-tv branch
     var BRANCH = "aura-tv";
     var BUILD = global.TV_BUILD || { version: "0", scripts: [], styles: [] };
     var RAW = "https://raw.githubusercontent.com/" + REPO + "/" + BRANCH + "/app/";

@@ -7,11 +7,18 @@ on:
   push:
     branches: [aura-tv]
     paths:
+      # Keep the rolling APK current even when only the web interface changes.
+      - "app/fork-version.txt"
+      - "app/config.xml"
       - "android/**"
       - "app/service/service.js"
       - "tools/make-android.py"
       - "tools/build-sdr-window.py"
       - ".github/workflows/build-android-apk.yml"
+
+concurrency:
+  group: aura-android-release
+  cancel-in-progress: true
 
 permissions:
   contents: write

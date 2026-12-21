@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.78",
+ "version": "1.5.0.79",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "The seek dot now follows playback and dragging. Mobile tabs close movie and series details on Android and iOS.",
+ "notes": "Android now offers the latest full release in one update and opens the installer automatically when the download finishes.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,13 +12,16 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.77",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.79",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
    "package": "1.5.0.78",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
+   "off": true,
+   "notes": "The seek dot now follows playback and dragging. Mobile tabs close movie and series details."
   }
  },
  "scripts": [

@@ -52,7 +52,7 @@ for(const dev of ['tv','port','land']){
  ck(dev+' U3: the focused row stays when the Install row comes',r.installRow&&r.before&&r.before===r.after,{before:r.before,after:r.after,installRow:r.installRow});
  if(r.dlg){
   const d=r.dlg;
-  ck(dev+' U1: an old package: no dead button, the link on screen, selectable, Copy and Code',!d.first.btns.includes('Open the Download Page')&&d.first.btns.includes('Copy the Link')&&d.first.btns.includes('Show the Code')&&/github\.com\/sunil2linus\/APL-TV\/releases/.test(d.first.url||'')&&d.first.sel==='text',d.first);
+  ck(dev+' U1: an old package: no dead button, the link on screen, selectable, Copy and Code',!d.first.btns.includes('Open the Download Page')&&d.first.btns.includes('Copy the Link')&&d.first.btns.includes('Show the Code')&&/github\.com\/sunil2linus\/Aura-TV\/releases/.test(d.first.url||'')&&d.first.sel==='text',d.first);
   ck(dev+' U1: a page-opening package: the button; refused: the dialog stays with the link',d.b2[0]==='Open the Download Page'&&d.after2.open&&/releases/.test(d.after2.url||'')&&/didn't open/.test(d.after2.msg||'')&&d.opened.some(u=>/releases\/tag\/aura-tv-latest/.test(u)),d);
  }
  await ctx.close();

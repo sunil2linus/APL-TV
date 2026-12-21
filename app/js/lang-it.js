@@ -1198,6 +1198,8 @@ window.TV_LANG_IT = {
     "Try Again": "Riprova",
     "Restarting…": "Riavvio…",
     "Enable “Install unknown apps” for Aura TV in Android settings, then return here.": "Attiva “Installa app sconosciute” per Aura TV nelle impostazioni Android, poi torna qui.",
+    "Open installer": "Apri programma di installazione",
+    "Download complete. Confirm the update in Android.": "Download completato. Conferma l’aggiornamento in Android.",
     "Installing…": "Installazione…",
     "Opening Android installer… Tap Install to update.": "Apertura programma di installazione Android… Tocca Installa per aggiornare.",
     "Download Link": "Link di download",

@@ -46,8 +46,13 @@ public class MainActivity extends Activity {
     private Helper helper;
     private volatile boolean editing = false;
     private volatile String displayMode = "auto";
-    private volatile boolean apkUpdating = false;
-    private volatile String pendingApkUrl = null;
+    // Serialize permission, download and installer transitions on the activity thread.
+    private boolean apkUpdating, resumed, launchWhenFocused, installerOpen;
+    private String pendingApkUrl;
+    private java.io.File downloadedApk;
+    private final Runnable installerTimeout = () -> {
+        if (installerOpen && resumed && hasWindowFocus()) installerReturned();
+    };
     // What APL TV was opened for (APL Launcher's Top Shelf: resume=<title>, channel=<channel>…), read once by the page
     private volatile String request = "";
 
@@ -96,6 +101,7 @@ public class MainActivity extends Activity {
         VodTrace.log("LIFECYCLE", "onCreate mobile=" + isMobileMode() + " sdk=" + Build.VERSION.SDK_INT);
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
         cleanupUpdateCache();
+        if (state != null) pendingApkUrl = state.getString("pendingApkUrl");
         displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
         if (!isMobileMode()) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
@@ -253,7 +259,10 @@ public class MainActivity extends Activity {
     @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) applyFullscreen();
+        if (hasFocus) {
+            applyFullscreen();
+            launchInstallerIfReady();
+        }
     }
 
     private static final String PAGE = "file:///android_asset/app/index.html";
@@ -980,7 +989,14 @@ public class MainActivity extends Activity {
             openUnknownSourcesSettings();
         }
         @JavascriptInterface public void installApkUpdate(String urlStr) {
-            downloadAndInstallApk(urlStr);
+            runOnUiThread(() -> downloadAndInstallApk(urlStr));
+        }
+        @JavascriptInterface public void reopenApkInstaller() {
+            runOnUiThread(() -> {
+                if (apkUpdating || installerOpen) return;
+                launchWhenFocused = true;
+                launchInstallerIfReady();
+            });
         }
     }
 
@@ -1025,16 +1041,17 @@ public class MainActivity extends Activity {
                 Intent permIntent = new Intent(
                         android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                         android.net.Uri.parse("package:" + getPackageName()));
-                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(permIntent);
             } catch (Throwable t) {
                 try {
                     Intent fallback = new Intent(
                             android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             android.net.Uri.parse("package:" + getPackageName()));
-                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(fallback);
-                } catch (Throwable ignored) {}
+                } catch (Throwable ignored) {
+                    pendingApkUrl = null;
+                    emitUpdateState("error", 0, 0, 0, "Cannot open installation permission settings");
+                }
             }
         });
     }
@@ -1051,7 +1068,7 @@ public class MainActivity extends Activity {
     }
 
     private void downloadAndInstallApk(final String urlStr) {
-        if (apkUpdating) return;
+        if (apkUpdating || launchWhenFocused || installerOpen || isDestroyed() || isFinishing()) return;
         if (!isAllowedApkUrl(urlStr)) {
             emitUpdateState("error", 0, 0, 0, "Invalid update URL");
             return;
@@ -1063,7 +1080,9 @@ public class MainActivity extends Activity {
             return;
         }
         pendingApkUrl = null;
+        downloadedApk = null;
         apkUpdating = true;
+        VodTrace.log("UPDATE", "APK download started");
         emitUpdateState("downloading", 0, 0, 0, "");
         new Thread(() -> {
             java.io.File partFile = null;
@@ -1082,6 +1101,7 @@ public class MainActivity extends Activity {
                 for (int hop = 0; hop < 6; hop++) {
                     if (!isAllowedApkUrl(curUrl)) throw new java.io.IOException("Untrusted redirect URL");
                     conn = (java.net.HttpURLConnection) new java.net.URL(curUrl).openConnection();
+                    conn.setUseCaches(false);
                     conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15000);
                     conn.setReadTimeout(30000);
@@ -1128,6 +1148,7 @@ public class MainActivity extends Activity {
                     }
                     out.getFD().sync();
                 }
+                if (total > 0 && total != loaded) throw new java.io.IOException("Incomplete APK download");
                 if (loaded < 100000 || headRead < 2 || head[0] != 'P' || head[1] != 'K') {
                     throw new java.io.IOException("Downloaded file is not a valid APK");
                 }
@@ -1135,32 +1156,75 @@ public class MainActivity extends Activity {
                     throw new java.io.IOException("Could not finalize update file");
                 }
                 partFile = null;
-                emitUpdateState("installing", 100, loaded, total > 0 ? total : loaded, "");
-                final java.io.File readyApk = apkFile;
+                android.content.pm.PackageInfo pkg = getPackageManager().getPackageArchiveInfo(apkFile.getPath(), 0);
+                if (pkg == null || !getPackageName().equals(pkg.packageName)) {
+                    throw new java.io.IOException("Downloaded package is not Aura TV");
+                }
+                if (pkg.versionCode <= getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) {
+                    throw new java.io.IOException("The newer APK is not available yet. Check again shortly.");
+                }
+                VodTrace.log("UPDATE", "APK downloaded " + pkg.versionName + " bytes=" + loaded);
                 runOnUiThread(() -> {
-                    try {
-                        android.net.Uri apkUri = androidx.core.content.FileProvider.getUriForFile(
-                                MainActivity.this, getPackageName() + ".fileprovider", readyApk);
-                        Intent install = new Intent(Intent.ACTION_VIEW)
-                                .setDataAndType(apkUri, "application/vnd.android.package-archive")
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-                        startActivity(install);
-                    } catch (Throwable t) {
-                        emitUpdateState("error", 0, 0, 0, t.getMessage() != null ? t.getMessage() : "Could not open installer");
-                    }
+                    apkUpdating = false;
+                    if (isDestroyed() || isFinishing()) return;
+                    downloadedApk = apkFile;
+                    launchWhenFocused = true;
+                    emitUpdateState("installing", 100, apkFile.length(), apkFile.length(), "");
+                    launchInstallerIfReady();
                 });
             } catch (Throwable t) {
                 if (partFile != null && partFile.exists()) //noinspection ResultOfMethodCallIgnored
                     partFile.delete();
-                emitUpdateState("error", 0, 0, 0, t.getMessage() != null ? t.getMessage() : "Download failed");
+                runOnUiThread(() -> {
+                    apkUpdating = false;
+                    if (!isDestroyed()) emitUpdateState("error", 0, 0, 0,
+                            t.getMessage() != null ? t.getMessage() : "Download failed");
+                });
             } finally {
                 if (conn != null) try { conn.disconnect(); } catch (Throwable ignored) {}
-                apkUpdating = false;
             }
         }, "aura-apk-update").start();
     }
 
+    private void launchInstallerIfReady() {
+        // Downloads can finish while Settings, another app or the lock screen has focus.
+        if (!launchWhenFocused || !resumed || !hasWindowFocus() || isFinishing() || isDestroyed()) return;
+        launchWhenFocused = false;
+        if (downloadedApk == null || !downloadedApk.isFile()) {
+            emitUpdateState("error", 0, 0, 0, "Update file missing. Download again.");
+            return;
+        }
+        try {
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(
+                    this, getPackageName() + ".fileprovider", downloadedApk);
+            Intent install = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            installerOpen = true;
+            VodTrace.log("UPDATE", "Opening Android installer");
+            startActivity(install);
+            // Some Android versions can decline a launch without throwing an exception.
+            getWindow().getDecorView().postDelayed(installerTimeout, 3000);
+        } catch (Exception e) {
+            installerOpen = false;
+            emitUpdateState("error", 0, 0, 0, "Could not open Android installer");
+        }
+    }
+
+    private void installerReturned() {
+        installerOpen = false;
+        getWindow().getDecorView().removeCallbacks(installerTimeout);
+        // Cancellation or a blocked launch leaves the APK available for a local retry.
+        emitUpdateState("ready", 100, 0, 0, "");
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        if (pendingApkUrl != null) state.putString("pendingApkUrl", pendingApkUrl);
+    }
+
     @Override protected void onPause() {
+        resumed = false;
         super.onPause();
         VodTrace.log("LIFECYCLE", "onPause");
         if (web == null) return;
@@ -1171,11 +1235,15 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         VodTrace.log("LIFECYCLE", "onResume");
+        resumed = true;
+        if (installerOpen) installerReturned();
         String retryUrl = pendingApkUrl;
-        if (retryUrl != null && canRequestInstalls()) {
-            pendingApkUrl = null;
-            downloadAndInstallApk(retryUrl);
+        pendingApkUrl = null;
+        if (retryUrl != null) {
+            if (canRequestInstalls()) downloadAndInstallApk(retryUrl);
+            else emitUpdateState("permission", 0, 0, 0, "");
         }
+        launchInstallerIfReady();
     }
     @Override protected void onStop() { super.onStop(); visible = false; VodTrace.log("LIFECYCLE", "onStop"); if (player != null) player.suspend(); }
     @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); }
@@ -1191,6 +1259,7 @@ public class MainActivity extends Activity {
         CatalogService.stop(getApplicationContext());
         if (helper != null) helper.stop();
         if (player != null) player.release();
+        getWindow().getDecorView().removeCallbacks(installerTimeout);
         if (web != null) { web.removeJavascriptInterface("APLAndroid"); web.destroy(); }
         super.onDestroy();
     }

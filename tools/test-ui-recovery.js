@@ -81,7 +81,7 @@ async function packages() {
     const need = '1.5.0.20';
     const TV = {ANDROID:true, PLATFORM:'android', pref:k=>prefs[k], setPref:(k,v)=>prefs[k]=v,
         t:(s,values)=>s.replace(/\{(\w+)\}/g, (_,key)=>values[key]), toast:s=>messages.push(s)};
-    const ctx = {TV, TV_UPDATE:{running:'1.5.0.23',cmp}, TV_UPDATE_RAW:'fixture/', APLAndroid:{version:()=>'1.5.0.12'},
+    const ctx = {TV, TV_UPDATE:{running:'1.5.0.12',cmp}, TV_UPDATE_RAW:'fixture/', APLAndroid:{version:()=>'1.5.0.12'},
         setTimeout(fn, ms) { if (ms !== 30000) return setTimeout(fn, ms); }, clearTimeout, setInterval(){}, fetch:async url=>{
             if (url.includes('/releases/tags/')) {
                 calls++;
@@ -95,16 +95,18 @@ async function packages() {
     const apk = {name:'aura-tv-android.apk', state:'uploaded', size:1234};
     const body = 'Aura TV 1.5.0.23 for Android';
     for (release of [null, {body:'Aura TV 1.5.0.12 for Android', assets:[apk]},
+        {body:'Aura TV 1.5.0.20 for Android', assets:[apk]},
         {body,assets:[]}, {body,assets:[{...apk,state:'new'}]}, {body,assets:[{...apk,size:0}]}]) {
         await TV.updater.check(true);
         assert.equal(TV.updater.packageNeeded(), '');
+        assert.equal(TV.updater.available(), null, 'wait for the complete APK instead of offering an intermediate update');
         assert.match(messages.at(-1), /not confirmed/);
         assert.equal(prefs.packageToldV2, undefined);
     }
     release = {body,assets:[apk]};
     await TV.updater.check(false);
-    assert.equal(TV.updater.packageNeeded(), need);
-    assert.match(messages.at(-1), /1\.5\.0\.20 or newer/);
+    assert.equal(TV.updater.packageNeeded(), '1.5.0.23');
+    assert.match(messages.at(-1), /1\.5\.0\.23 or newer/);
     const before = [calls,messages.length];
     await TV.updater.check(false);
     assert.deepEqual([calls,messages.length], before, 'no repeat request or reminder');

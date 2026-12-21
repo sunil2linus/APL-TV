@@ -23,12 +23,14 @@
     var avail = null;           // { kind: "apk"|"ota", version, notes, apkUrl, manifest, baseUrl, loader }
     var modal = null;           // active Update/Skip dialog state
     var promptTimer = null;
+    var apkStatus = null;       // persists while the progress dialog is hidden
+    var REPO = !U.REPO || U.REPO === "sunil2linus/APL-TV" ? "sunil2linus/Aura-TV" : U.REPO;
     var RELEASE_TAG = TV.IOS ? "aura-tv-ios-latest" : "aura-tv-latest";
     var PKG_ASSET = TV.IOS ? "aura-tv-ios.ipa" : "aura-tv-android.apk";
-    var RELEASE = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tag/" + RELEASE_TAG;
-    var DEFAULT_APK = "https://github.com/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/download/" + RELEASE_TAG + "/" + PKG_ASSET;
+    var RELEASE = "https://github.com/" + REPO + "/releases/tag/" + RELEASE_TAG;
+    var DEFAULT_APK = "https://github.com/" + REPO + "/releases/download/" + RELEASE_TAG + "/" + PKG_ASSET;
 
-    function raw() { return global.TV_UPDATE_RAW || U.RAW; }      // a test build may point elsewhere (dev.local.js)
+    function raw() { return global.TV_UPDATE_RAW || (U.RAW || "").replace("/sunil2linus/APL-TV/", "/sunil2linus/Aura-TV/"); }      // a test build may point elsewhere (dev.local.js)
     function el(tag, cls, html) { return TV.el(tag, cls, html); }
     function esc(s) { return TV.esc(s); }
     function cleanNotes(s) { return String(s || "").replace(/^(?:Aura|APL) TV [\d.]+:\s*/i, "").trim(); }
@@ -61,14 +63,14 @@
 
     /* On manual check, resolve latest commit SHA via GitHub API to bypass raw.githubusercontent.com's 5-min Fastly cache */
     function resolveBase(manual) {
-        if (!manual || global.TV_UPDATE_RAW || !U.REPO || !U.BRANCH) return Promise.resolve(raw());
-        return global.fetch("https://api.github.com/repos/" + U.REPO + "/commits/" + U.BRANCH + "?t=" + Date.now(), {
+        if (!manual || global.TV_UPDATE_RAW || !REPO || !U.BRANCH) return Promise.resolve(raw());
+        return global.fetch("https://api.github.com/repos/" + REPO + "/commits/" + U.BRANCH + "?t=" + Date.now(), {
             cache: "no-store",
             headers: { "Accept": "application/vnd.github.sha" }
         }).then(function (r) { return r.ok ? r.text() : ""; })
           .then(function (sha) {
               sha = String(sha || "").trim();
-              return /^[0-9a-f]{40}$/i.test(sha) ? "https://raw.githubusercontent.com/" + U.REPO + "/" + sha + "/app/" : raw();
+              return /^[0-9a-f]{40}$/i.test(sha) ? "https://raw.githubusercontent.com/" + REPO + "/" + sha + "/app/" : raw();
           }, function () { return raw(); });
     }
 
@@ -82,6 +84,11 @@
 
     /* manual: asked from Settings (messages shown) */
     function check(manual) {
+        if (apkStatus && (apkStatus.event.state === "downloading" ||
+                (apkStatus.event.state === "installing" && global.APLAndroid.reopenApkInstaller))) {
+            if (manual) promptUpdate(true);
+            return Promise.resolve();
+        }
         if (busy) return Promise.resolve();
         if (TV.PREVIEW) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
         if (!manual && TV.isWifi && !TV.isWifi()) return Promise.resolve();
@@ -117,7 +124,8 @@
             }
 
             // 2. Check for a newer web OTA bundle
-            if (!v || !v.version || U.cmp(v.version, U.running) <= 0) {
+            // Wait for the matching native build instead of offering two consecutive updates.
+            if ((pkgNeed === null && !TV.IOS) || !v || !v.version || U.cmp(v.version, U.running) <= 0) {
                 avail = null;
                 notifyUi();
                 if (pkgNeed === null) {
@@ -207,6 +215,7 @@
             if (manual) check(true);
             return;
         }
+        if (modal && modal.downloading) return;
         if (modal && modal.close) modal.close();
 
         var root = TV.$("alert");
@@ -282,13 +291,16 @@
             if (state.downloading) return;
             if (isApk) {
                 if (canDirectApk()) {
-                    state.downloading = true;
-                    btnUpdate.textContent = T("Downloading update…");
-                    btnSkip.textContent = T("Hide");
-                    setProgress(2, T("Downloading update…"), "0%", false);
                     try {
-                        global.APLAndroid.installApkUpdate(info.apkUrl || DEFAULT_APK);
+                        if (state.retryInstaller && global.APLAndroid.reopenApkInstaller) {
+                            global.__aplUpdateState({ state: "installing" });
+                            global.APLAndroid.reopenApkInstaller();
+                        } else {
+                            global.__aplUpdateState({ state: "downloading" });
+                            global.APLAndroid.installApkUpdate(info.apkUrl || DEFAULT_APK);
+                        }
                     } catch (e) {
+                        apkStatus = null;
                         state.downloading = false;
                         btnUpdate.textContent = T("Try Again");
                         setProgress(0, (e && e.message) || "Download failed", "", true);
@@ -327,6 +339,7 @@
         btnSkip._menuNav = nav; btnSkip._menuIdx = 1;
         TV.pushNav(nav);
         nav.setTiles(state.tiles, 0);
+        if (isApk && apkStatus && apkStatus.version === info.version) renderApkStatus(apkStatus.event);
     }
 
     function runOtaUpdate(info, state, setProgress) {
@@ -375,10 +388,17 @@
     /* Native Android APK download & install progress callback (MainActivity.java) */
     global.__aplUpdateState = function (st) {
         if (!st || !st.state) return;
+        var info = modal ? modal.info : avail;
+        if (!info || info.kind !== "apk") return;
+        apkStatus = st.state === "error" ? null : { version: info.version, event: st };
         if (!modal) {
             if (st.state === "error") TV.toast(T("Update failed: {error}. Try again later.", { error: st.error || T("no network") }));
             return;
         }
+        renderApkStatus(st);
+    };
+    function renderApkStatus(st) {
+        modal.retryInstaller = false;
         if (st.state === "permission") {
             modal.downloading = false;
             modal.btnUpdate.textContent = T("Update");
@@ -395,8 +415,17 @@
             modal.setProgress(st.pct || 0, T("Downloading update…"), right, false);
             return;
         }
-        if (st.state === "installing") {
+        if (st.state === "ready") {
             modal.downloading = false;
+            modal.retryInstaller = true;
+            modal.btnUpdate.textContent = T("Open installer");
+            modal.btnSkip.textContent = T("Later");
+            modal.setProgress(100, T("Download complete. Confirm the update in Android."), "100%", false);
+            return;
+        }
+        if (st.state === "installing") {
+            // The previous native bridge does not report when the installer returns.
+            modal.downloading = !!global.APLAndroid.reopenApkInstaller;
             modal.btnUpdate.textContent = T("Installing…");
             modal.btnSkip.textContent = T("Hide");
             modal.setProgress(100, T("Opening Android installer… Tap Install to update."), "100%", false);
@@ -415,7 +444,7 @@
                 modal.nav.setTiles(modal.tiles, 0);
             }
         }
-    };
+    }
 
     /* Android: the app package installed (APLAndroid.version(), the APK's versionName) against the one the newest
        version wants ("package" in version.json's android part: the last version that changed android/). */
@@ -428,17 +457,19 @@
         var have = installedPackage();
         if (want && (!have || !/^\d+(\.\d+)*$/.test(have))) { pkgUnknown = true; TV.log("update: app package version unreadable (" + have + ")"); }
         if (!want || !have || !/^\d+(\.\d+)*$/.test(have)) { setNeed(""); return ""; }
-        return U.cmp(want, have) > 0 ? want : "";
+        if (U.cmp(want, have) <= 0) return "";
+        // The Android release always includes the latest web assets. iOS has its own schedule.
+        return !TV.IOS && v.version && U.cmp(v.version, want) > 0 ? v.version : want;
     }
-    // The OTA can land before the signed package. Confirm the public asset once per
-    // package level. A missing or unreachable release must not block the web UI.
+    // A manifest can land before its matching APK. Check the published release
+    // before prompting and cache only successful checks for this version.
     function packageAvailable(v) {
         var need = packageNeed(v);
         if (!need) { setNeed(""); return Promise.resolve(""); }
         if (TV.pref("packageVerified") === need) { setNeed(need); return Promise.resolve(need); }
         setNeed("");
         var timer, deadline = new Promise(function (resolve) { timer = setTimeout(function () { resolve(false); }, 4000); });
-        var url = "https://api.github.com/repos/" + (U.REPO || "sunil2linus/APL-TV") + "/releases/tags/" + RELEASE_TAG;
+        var url = "https://api.github.com/repos/" + REPO + "/releases/tags/" + RELEASE_TAG;
         var ready = getText(url).then(function (text) {
             var release = JSON.parse(text), version = /^Aura TV (\d+(?:\.\d+)+)\s/.exec(release.body || "");
             return !!(version && U.cmp(version[1], need) >= 0 && (release.assets || []).some(function (a) {
