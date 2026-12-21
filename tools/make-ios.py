@@ -1,5 +1,6 @@
 """Builds Aura TV for iOS (iPhone and iPad): an unsigned .ipa (for SideStore, AltStore, Sideloadly, or resigning).
 
+    npm ci --prefix tools/ios-pairing --ignore-scripts  (once, before staging)
     python tools/make-ios.py --release            stages web assets, helper pages, app icon, and stamps Info.plist
     python tools/make-ios.py --release --build    also runs xcodegen + xcodebuild and packages dist/aura-tv-ios.ipa (macOS)
     python tools/make-ios.py --dev                includes js/dev.local.js and js/keys.local.js (personal builds only)
@@ -93,6 +94,12 @@ def stage_helper_pages():
         "process.exit(0);"
     )
     subprocess.check_call(["node", "-e", js, os.path.join(APP_DIR, "service", "service.js"), helper_dir])
+    pairing = os.path.join(ROOT, "tools", "ios-pairing")
+    bundle = subprocess.check_output([
+        "node", "-e", "process.stdout.write(require('esbuild').buildSync({entryPoints:['seal.js'],"
+        "bundle:true,minify:true,write:false,target:'safari15'}).outputFiles[0].text)"
+    ], cwd=pairing, encoding="utf-8")
+    license_text = open(os.path.join(pairing, "node_modules", "@noble", "ciphers", "LICENSE"), encoding="utf-8").read()
     for name in (
         "phone-en.html", "phone-fr.html", "phone-pl.html", "phone-it.html",
         "edit-en.html", "edit-fr.html", "edit-pl.html", "edit-it.html",
@@ -100,6 +107,15 @@ def stage_helper_pages():
         text = open(os.path.join(helper_dir, name), encoding="utf-8").read()
         if '"__APLTV_TOKEN__"' not in text:
             sys.exit(name + ": the code placeholder is missing, update tools/make-ios.py")
+        if name.startswith("phone-"):
+            if text.count("x.send(JSON.stringify(b))") != 1 or "<script>var K=" not in text:
+                sys.exit("Unexpected phone form. Refusing to publish an unprotected form.")
+            text = text.replace("<script>var K=", "<script>/*" + license_text + "*/\n" + bundle + "</script><script>var K=")
+            text = text.replace("x.send(JSON.stringify(b))", "try{x.send(window.sealSubmission(b))}"
+                                "catch(e){$('go').disabled=false;$('msg').textContent='Scan the QR code again or enter details on the device.'}")
+            with open(os.path.join(helper_dir, name), "w", encoding="utf-8", newline="\n") as out:
+                out.write(text)
+    subprocess.check_call(["node", os.path.join(pairing, "test.cjs")])
 
 
 def generate_app_icon():

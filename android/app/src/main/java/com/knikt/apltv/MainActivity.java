@@ -946,16 +946,19 @@ public class MainActivity extends Activity {
                 }
                 org.json.JSONObject saved = VodTrace.saveReportToDownloads(MainActivity.this, report, "AuraTV-diag");
                 String fname = saved.optString("filename", "AuraTV-diag.txt");
-                boolean shared = share && VodTrace.shareFileUri(MainActivity.this, saved.optString("uri", ""), fname);
+                boolean pending = share && VodTrace.shareFileUri(MainActivity.this, saved.optString("uri", ""), fname, () -> {
+                    if (web != null) web.evaluateJavascript("window.__auraShareFailed && window.__auraShareFailed()", null);
+                });
                 org.json.JSONObject pub = new org.json.JSONObject();
-                if (!shared && helper != null) {
+                if (!share && helper != null) {
                     helper.start();
                     pub = helper.publishDiagLog(report, fname);
                 }
                 org.json.JSONObject out = new org.json.JSONObject();
                 out.put("ok", true);
                 out.put("saved", saved.optBoolean("ok", false));
-                out.put("shared", shared);
+                out.put("shared", false);
+                out.put("sharePending", pending);
                 out.put("path", saved.optString("path", ""));
                 out.put("filename", fname);
                 out.put("bytes", report.length);

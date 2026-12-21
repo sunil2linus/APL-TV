@@ -239,7 +239,7 @@
             q.token = s.token;
             var base = s.urls && s.urls[0];
             if (!base) throw new Error(T("The screen is not on a network."));
-            var url = base + (base.indexOf("?") >= 0 ? "&" : "?") + "mode=" + mode;
+            var url = base + (base.indexOf("?") >= 0 ? "&" : "?") + "mode=" + mode + (s.pairingKey ? "#" + s.pairingKey : "");
             q.box.innerHTML = "";
             q.box.appendChild(TV.qr.canvas(url, 236));
             q.state.innerHTML = "<i></i>" + esc(T("Code: {code}", { code: s.token }));

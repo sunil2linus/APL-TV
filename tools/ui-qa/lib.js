@@ -7,13 +7,13 @@ r.writeHead(200,{'Content-Type':types[path.extname(f)]||'application/octet-strea
 const FIX=fs.readFileSync(__dirname+'/fixture.js','utf8'), BR=fs.readFileSync(__dirname+'/bridge.js','utf8');
 const sizes={tv:[1920,1080],port:[720,1600],land:[1733,780],tablet:[1536,2048]};
 let browser;
-async function open(dev,{fresh=false}={}){
+async function open(dev,{fresh=false,ios=false}={}){
   serve();browser=browser||await chromium.launch();
   const [w,h]=sizes[dev];
   const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:dev!=='tv',hasTouch:dev!=='tv'});
   const page=await ctx.newPage();
   page.on('pageerror',e=>console.log('[pageerror]',dev,e.message));
-  await page.addInitScript('window.__DEV='+JSON.stringify(dev)+';window.__fresh='+fresh+';'+BR);
+  await page.addInitScript('window.__DEV='+JSON.stringify(dev)+';window.__fresh='+fresh+';'+BR+(ios?'window.APLAndroid.platform=()=>"ios";':''));
   await page.route('**/*',async r=>{const u=r.request().url();
     if(!u.startsWith('http://127.0.0.1:'+PORT))return r.abort();
     if(/\/js\/app\.js/.test(u)){const body=FIX+'\n'+fs.readFileSync(APP+'/js/app.js','utf8');return r.fulfill({contentType:'application/javascript',body});}

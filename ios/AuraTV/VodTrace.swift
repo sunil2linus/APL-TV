@@ -192,15 +192,20 @@ enum VodTrace {
         }
     }
 
-    static func shareFile(_ fileURL: URL, presenter: UIViewController?) {
-        guard let vc = presenter else { return }
+    static func shareFile(_ fileURL: URL, presenter: UIViewController?, failed: (() -> Void)? = nil) {
         DispatchQueue.main.async {
+            guard let vc = presenter, vc.viewIfLoaded?.window != nil, vc.presentedViewController == nil,
+                  !vc.isBeingDismissed else { failed?(); return }
             let ac = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
             if let pop = ac.popoverPresentationController {
                 pop.sourceView = vc.view
                 pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
             }
+            ac.completionWithItemsHandler = { _, _, _, error in
+                if error != nil { DispatchQueue.main.async { failed?() } }
+            }
             vc.present(ac, animated: true)
+            if ac.presentingViewController == nil { failed?() }
         }
     }
 

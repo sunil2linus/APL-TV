@@ -67,7 +67,7 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             global.APLAndroid = {
                 platform: function () { return "ios"; },
                 model: function () { return S.model || "Apple iPhone"; },
-                version: function () { return S.version || "1.5.0.75"; },
+                version: function () { return S.version || ""; },
                 canUhd: function () { return !!S.canUhd; },
                 isTv: function () { return false; },
                 isMobile: function () { return !!S.isMobile; },
@@ -170,8 +170,15 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
 
     // MARK: - Async Message Handler
 
+    static func trusted(_ frame: WKFrameInfo) -> Bool {
+        let origin = frame.securityOrigin
+        let base = HelperServer.shared.appBaseURL
+        return frame.isMainFrame && origin.protocol == "http" && origin.host == base.host
+            && origin.port == base.port
+    }
+
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.name == Self.handlerName,
+        guard message.webView === webView, Self.trusted(message.frameInfo), message.name == Self.handlerName,
               let body = message.body as? [String: Any],
               let op = body["op"] as? String else { return }
         let args = (body["args"] as? [Any]) ?? []
@@ -255,7 +262,9 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
         case "setDebridKeys":
             let rd = args.count > 0 ? (args[0] as? String) : nil
             let tb = args.count > 1 ? (args[1] as? String) : nil
-            DebridClient.setKeys(rd: rd, tb: tb)
+            if !DebridClient.setKeys(rd: rd, tb: tb) {
+                eval("window.TV && TV.toast('Could not update the Keychain. Unlock the device and try again.', true)")
+            }
             pushSync(["debridStatus": DebridClient.statusJson()])
         case "setScrapersEnabled":
             DebridClient.setScrapersEnabled((args.first as? Bool) ?? true)
@@ -349,20 +358,23 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
                 return VodTrace.jsonString(out)
             }
             let saved = VodTrace.saveReport(report, prefix: "AuraTV-diag")
-            var shared = false
+            var pending = false
             if share, saved.ok, let fileURL = saved.url {
-                VodTrace.shareFile(fileURL, presenter: controller)
-                shared = true
+                VodTrace.shareFile(fileURL, presenter: controller) { [weak self] in
+                    self?.eval("window.__auraShareFailed && window.__auraShareFailed()")
+                }
+                pending = true
             }
             var pub: [String: Any] = [:]
-            if !shared {
+            if !share {
                 HelperServer.shared.ensureRunning()
                 pub = HelperServer.shared.publishDiagLog(data: report, filename: saved.filename)
             }
             let out: [String: Any] = [
                 "ok": true,
                 "saved": saved.ok,
-                "shared": shared,
+                "shared": false,
+                "sharePending": pending,
                 "path": saved.path,
                 "filename": saved.filename,
                 "bytes": report.count,

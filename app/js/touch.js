@@ -1164,7 +1164,7 @@
         mBack.addEventListener("click", function (ev) {
             ev.stopPropagation();
             if (TV.sound && TV.sound.back) TV.sound.back();
-            sendKey(K.RETURN);
+            if (!(TV.osd && TV.osd.touchBack && TV.osd.touchBack())) sendKey(K.RETURN);
             setTimeout(syncBackBtn, 60);
         });
         document.body.appendChild(mBack);
@@ -1378,6 +1378,8 @@
             }
         }
         if (html.style && html.style.setProperty) {
+            // Keep the virtual aspect ratio when the minimum tablet width wins.
+            if (TV.IOS && isMobLand && sw > 0) h = Math.round(w * sh / sw);
             var scale = (isMob && sw > 0) ? (w / sw) : 1;
             var ins = insets && typeof insets === "object" ? insets : null;
             html.style.setProperty("--sat", ins ? Math.round((+ins.t || 0) * scale) + "px" : "0px");
@@ -1474,7 +1476,7 @@
         if (touchDragged || !document.body || !document.body.classList.contains("is-fullscreen")) return;
         var osdEl = TV.$("osd");
         if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("osd--vod")) return;
-        if (closest(ev.target, ".osd__bar, .osd__pop, .osd__nextcard")) return;
+        if (closest(ev.target, ".osd__bar, .osd__pop, .osd__nextcard, .mback, .osd__skippill")) return;
         var t = ev.changedTouches && ev.changedTouches[0];
         if (!t) return;
         var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;

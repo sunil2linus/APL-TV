@@ -570,7 +570,7 @@
                 { id: "audio", label: T("Audio & Subtitles"), icon: "speaker", desc: T("Preferred audio tracks, AV sync delay and subtitle appearance."), rows: audioRows },
                 { id: "livetv", label: T("Live TV & Guide"), icon: "tv", desc: T("Live TV preview, timeshift, channel sorting and XMLTV guides."), rows: liveRows },
                 { id: "display", label: T("Display & Content"), icon: "aspect", desc: T("Display mode, Light Mode, OLED protection and content filters."), rows: displayRows },
-                { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
+                { id: "updates", label: T("Updates"), icon: "download", badge: !!availUpd, desc: TV.IOS ? "Check for app and IPA updates, or roll back to the installed version." : T("Check for app and APK updates, or roll back to the installed version."), rows: updateRows },
                 { id: "about", label: T("About & Diagnostics"), icon: "info", desc: T("App version, playback diagnostic logs, crash reports and credits."), rows: aboutRows }
             ]
         };
@@ -1173,7 +1173,7 @@
             jsVersion: runVer,
             apkVersion: apkVersion(),
             variant: global.TV_VARIANT || "official",
-            vodPlayer: TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3",
+            vodPlayer: TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3",
             sdr4kMode: TV.pref("sdr4kMode") === "4k" ? "4k" : "layout",
             sdrColorMode: (TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709",
             sdrScene: TV.pref("sdrScene") || "auto",
@@ -1215,6 +1215,11 @@
     }
     function runDiagExport(opts) {
         try {
+            // Older Android bridges ignore both flags and publish even a view-only request.
+            if (opts && (opts.share || opts.viewOnly) && TV.ANDROID && !TV.IOS &&
+                    global.TV_UPDATE && global.TV_UPDATE.cmp(apkVersion(), "1.5.0.76") < 0) {
+                return { ok: false, error: "Update the Android app package first." };
+            }
             var meta = collectDiagMeta();
             if (opts && opts.share) meta.share = true;
             if (opts && opts.viewOnly) meta.viewOnly = true;
@@ -1250,13 +1255,14 @@
             TV.toast("Could not export log: " + (res && res.error ? res.error : "unknown error"), true);
             return;
         }
-        if (res.shared) {
-            var kb = res.bytes ? " (" + (res.bytes / 1024).toFixed(1) + " KB)" : "";
-            TV.toast("Diagnostic log ready to share" + kb);
-            return;
-        }
-        showDiagQrAlert(res);
+        if (res.sharePending || res.shared) return;
+        if (res.urls && res.urls.length) showDiagQrAlert(res);
+        else global.__auraShareFailed();
     }
+    global.__auraShareFailed = function () {
+        TV.toast("Sharing failed. Choose Download to share by QR code.", true);
+        openDiagLogMenu();
+    };
     function openDiagLogMenu() {
         var items = [];
         if (isMobileDiag()) {
@@ -1802,6 +1808,7 @@
             var baseLink = s.urls && s.urls[0];
             if (!baseLink) throw new Error(T("The screen is not on a network."));
             var link = keyMode ? baseLink + (baseLink.indexOf("?") >= 0 ? "&" : "?") + "mode=" + encodeURIComponent(keyMode) : baseLink;
+            if (s.pairingKey) link += "#" + s.pairingKey;
             box.innerHTML = "";
             box.appendChild(TV.qr.canvas(link, 400));
             url.textContent = baseLink.replace(/\?.*$/, "");

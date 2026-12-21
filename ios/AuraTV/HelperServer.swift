@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 /// Embedded HTTP/1.1 helper server on 0.0.0.0:8765 (fallback 8766..8769).
 /// Serves bundled WebAssets (/app/*) at a stable Secure Context origin for WKWebView,
@@ -29,6 +30,8 @@ final class HelperServer {
 
     // Session / edit / diag state
     private var sessionToken: String?
+    private var pairingKey: SymmetricKey?
+    private var acceptedNonces = Set<Data>()
     private var sessionAt: Int64 = 0
     private var sessionWrong = 0
     private var pendingItems: [[String: Any]] = []
@@ -64,6 +67,8 @@ final class HelperServer {
     private struct ImdbTable { let at: Int64; let ids: [Int32]; let ratings: [UInt8] }
     private var imdbTable: ImdbTable?
     private let imdbLock = NSLock()
+    private let imdbLoads = DispatchQueue(label: "com.sunil2linus.auratv.ratings")
+    private var imdbGeneration: UInt64 = 0
 
     // Timeshift recorder
     private final class TsSeg { let n: Int; let t: Int64; var bytes: Int64 = 0; let url: URL; var done = false
@@ -80,33 +85,14 @@ final class HelperServer {
     private let tsLock = NSLock()
     private var tsRec: TsRec?
 
-    // URLSession with optional insecure TLS bypass for self-signed IPTV panels
-    private final class InsecureSessionDelegate: NSObject, URLSessionDelegate {
-        func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                        completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-            if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-               let trust = challenge.protectionSpace.serverTrust {
-                completionHandler(.useCredential, URLCredential(trust: trust))
-            } else {
-                completionHandler(.performDefaultHandling, nil)
-            }
-        }
-    }
-    private lazy var secureSession: URLSession = {
+    // All outbound HTTPS requests use the platform trust evaluation.
+    private let secureSession: URLSession = {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 60
         cfg.timeoutIntervalForResource = 240
         cfg.httpShouldSetCookies = false
         return URLSession(configuration: cfg)
     }()
-    private lazy var insecureSession: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 60
-        cfg.timeoutIntervalForResource = 240
-        cfg.httpShouldSetCookies = false
-        return URLSession(configuration: cfg, delegate: InsecureSessionDelegate(), delegateQueue: nil)
-    }()
-
     private init() {
         signal(SIGPIPE, SIG_IGN)
     }
@@ -159,7 +145,7 @@ final class HelperServer {
         guard fd >= 0 else {
             stateLock.unlock()
             VodTrace.log("HELPER", "failed to bind ports 8765-8769")
-            return boundPort
+            return 0
         }
         listenFd = fd
         boundPort = chosen
@@ -191,6 +177,7 @@ final class HelperServer {
         let dropped = before - epgCache.count
         stateLock.unlock()
         imdbLock.lock()
+        imdbGeneration &+= 1
         imdbTable = nil
         imdbLock.unlock()
         log("memory: \(why), \(dropped) guide(s) let go")
@@ -366,17 +353,15 @@ final class HelperServer {
     // MARK: - Router
 
     private func originOk(_ req: Req) -> Bool {
-        guard let o = req.origin, !o.isEmpty, o != "null" else { return true }
-        let low = o.lowercased()
-        if low.hasPrefix("file:") || low.hasPrefix("app:") || low.hasPrefix("wgt:") { return true }
-        guard let u = URL(string: o), let host = u.host?.lowercased() else { return false }
-        let port = u.port ?? (low.hasPrefix("https:") ? 443 : 80)
+        guard let o = req.origin, !o.isEmpty else { return true }
+        guard let u = URL(string: o), u.scheme == "http", let host = u.host?.lowercased() else { return false }
+        let port = u.port ?? 80
         return port == Int(boundPort) && (host == "127.0.0.1" || host == "localhost" || lanAddresses().contains(host))
     }
 
     private func isLocal(_ req: Req) -> Bool {
         let a = req.remote.replacingOccurrences(of: "::ffff:", with: "")
-        return a == "127.0.0.1" || a == "::1" || lanAddresses().contains(a)
+        return a == "127.0.0.1" || a == "::1"
     }
 
     private func handle(_ req: Req, fd: Int32) {
@@ -506,18 +491,22 @@ final class HelperServer {
             return
         }
         if p == "/session" && post {
+            let key = SymmetricKey(size: .bits256)
+            let fragment = key.withUnsafeBytes { Data($0).base64EncodedString() }
             let token = newToken()
             let urls = lanAddresses().map { "http://\($0):\(boundPort)/?k=\(token)" }
             stateLock.lock()
+            pairingKey = key
+            acceptedNonces.removeAll()
             sessionToken = token; sessionAt = nowMs(); sessionWrong = 0; pendingItems.removeAll()
             stateLock.unlock()
-            sendJson(fd, req, status: 200, VodTrace.jsonString(["token": token, "urls": urls]))
+            sendJson(fd, req, status: 200, VodTrace.jsonString(["token": token, "urls": urls, "pairingKey": fragment]))
             return
         }
         if p == "/session/close" {
             let k = req.query["k"]
             stateLock.lock()
-            if k == nil || k == sessionToken { sessionToken = nil; pendingItems.removeAll() }
+            if k == nil || k == sessionToken { sessionToken = nil; pairingKey = nil; pendingItems.removeAll() }
             stateLock.unlock()
             sendJson(fd, req, status: 200, "{\"ok\":1}")
             return
@@ -688,7 +677,7 @@ final class HelperServer {
         }
     }
 
-    // MARK: - Outgoing Fetch (with self-signed TLS retry + gzip)
+    // MARK: - Outgoing Fetch
 
     private struct FetchResult {
         let status: Int
@@ -697,8 +686,7 @@ final class HelperServer {
         let data: Data
     }
 
-    private func syncFetch(_ urlStr: String, timeoutSec: TimeInterval, headers: [String: String] = [:],
-                           insecure: Bool = false) throws -> FetchResult {
+    private func syncFetch(_ urlStr: String, timeoutSec: TimeInterval, headers: [String: String] = [:]) throws -> FetchResult {
         guard let url = URL(string: urlStr) else {
             throw NSError(domain: "Helper", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
         }
@@ -708,7 +696,7 @@ final class HelperServer {
         req.setValue("*/*", forHTTPHeaderField: "Accept")
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
 
-        let session = insecure ? insecureSession : secureSession
+        let session = secureSession
         let sem = DispatchSemaphore(value: 0)
         var outData: Data?
         var outResp: URLResponse?
@@ -722,16 +710,7 @@ final class HelperServer {
             task.cancel()
             throw NSError(domain: "Helper", code: -2, userInfo: [NSLocalizedDescriptionKey: "timeout"])
         }
-        if let err = outErr as NSError? {
-            if !insecure && urlStr.lowercased().hasPrefix("https:") && err.domain == NSURLErrorDomain &&
-                [NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
-                 NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid,
-                 NSURLErrorSecureConnectionFailed].contains(err.code) {
-                log("certificate not valid, retried without check")
-                return try syncFetch(urlStr, timeoutSec: timeoutSec, headers: headers, insecure: true)
-            }
-            throw err
-        }
+        if let err = outErr { throw err }
         let http = outResp as? HTTPURLResponse
         var body = outData ?? Data()
         if let gunz = ZlibHelper.gunzip(body) { body = gunz }
@@ -761,7 +740,14 @@ final class HelperServer {
     // MARK: - Phone Setup / Submit
 
     private func handleSubmit(_ req: Req, fd: Int32) {
-        guard let b = parseJSON(req.body), sessionOk(b["k"] as? String) else {
+        stateLock.lock()
+        let key = pairingKey
+        stateLock.unlock()
+        guard let key, let encoded = parseJSON(req.body)?["sealed"] as? String,
+              let bytes = Data(base64Encoded: encoded),
+              let box = try? ChaChaPoly.SealedBox(combined: bytes),
+              let plain = try? ChaChaPoly.open(box, using: key),
+              let b = parseJSON(plain), let token = b["k"] as? String, sessionOk(token) else {
             wrongSessionCode(); sendJson(fd, req, status: 403, "{\"ok\":0}"); return
         }
         var item: [String: Any] = [:]
@@ -788,6 +774,13 @@ final class HelperServer {
             item["pass"] = String(((b["pass"] as? String) ?? "").prefix(200))
         }
         stateLock.lock()
+        // Allow corrections from the same form, but only accept each submission once.
+        guard token == sessionToken, pairingKey == key, acceptedNonces.count < 100,
+              acceptedNonces.insert(Data(bytes.prefix(12))).inserted else {
+            stateLock.unlock()
+            sendJson(fd, req, status: 403, errJson("expired"))
+            return
+        }
         pendingItems.append(item)
         if pendingItems.count > 5 { pendingItems.removeFirst() }
         stateLock.unlock()
@@ -1114,10 +1107,22 @@ final class HelperServer {
     }
 
     private func loadImdb() throws -> ImdbTable {
-        imdbLock.lock()
-        defer { imdbLock.unlock() }
-        if let t = imdbTable, nowMs() - t.at < Self.imdbDayMs { return t }
+        // Serialize refreshes on helper workers. A memory warning only takes the short state lock.
+        try imdbLoads.sync {
+            imdbLock.lock()
+            let generation = imdbGeneration
+            let cached = imdbTable
+            imdbLock.unlock()
+            if let cached, nowMs() - cached.at < Self.imdbDayMs { return cached }
+            let fresh = try readImdb()
+            imdbLock.lock()
+            if generation == imdbGeneration { imdbTable = fresh }
+            imdbLock.unlock()
+            return fresh
+        }
+    }
 
+    private func readImdb() throws -> ImdbTable {
         let cacheDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first!
         let binURL = cacheDir.appendingPathComponent("imdb.bin")
         if let cached = try? Data(contentsOf: binURL), cached.count > 12 {
@@ -1131,7 +1136,6 @@ final class HelperServer {
                     for i in 0..<count { rs[i] = raw[12 + count * 4 + i] }
                 }
                 let t = ImdbTable(at: at, ids: ids, ratings: rs)
-                imdbTable = t
                 return t
             }
         }
@@ -1167,7 +1171,6 @@ final class HelperServer {
         bin.append(contentsOf: rs)
         try? bin.write(to: binURL, options: .atomic)
         let t = ImdbTable(at: now, ids: ids, ratings: rs)
-        imdbTable = t
         return t
     }
 
@@ -1418,7 +1421,7 @@ final class HelperServer {
         return sessionToken != nil && k != nil && k == sessionToken && (nowMs() - sessionAt) < Self.sessionMs
     }
     private func wrongSessionCode() {
-        stateLock.lock(); if sessionToken != nil { sessionWrong += 1; if sessionWrong >= 20 { sessionToken = nil; pendingItems.removeAll() } }; stateLock.unlock()
+        stateLock.lock(); if sessionToken != nil { sessionWrong += 1; if sessionWrong >= 20 { sessionToken = nil; pairingKey = nil; pendingItems.removeAll() } }; stateLock.unlock()
     }
     private func editOk(_ k: String?) -> Bool {
         stateLock.lock(); defer { stateLock.unlock() }

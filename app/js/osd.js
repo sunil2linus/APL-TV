@@ -50,6 +50,11 @@
             stepDownAction();
         });
         skipPill = el("div", "osd__skippill");
+        if (global.ResizeObserver) {
+            var skipObserver = new global.ResizeObserver(positionSkip);
+            skipObserver.observe(bar);
+            skipObserver.observe(root);
+        }
         skipPill.addEventListener("click", function (ev) {
             if (!skipCur) return;
             ev.stopPropagation();
@@ -90,8 +95,17 @@
     function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || zone !== (mode === "live" ? "live" : "track") || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
     function show(ms) {
         root.classList.add("is-shown");
+        positionSkip();
         clearTimeout(hideTimer);
         if (ms !== 0) hideTimer = setTimeout(function () { if (!busy()) root.classList.remove("is-shown"); }, ms || 1500);
+    }
+    function positionSkip() {
+        if (!skipPill || !skipCur || !root.classList.contains("is-shown")) return;
+        // offsetTop ignores the reveal animation, so the pill clears the final bar immediately.
+        var clearance = root.clientHeight - bar.offsetTop + 24;
+        if (clearance > 24 && clearance < root.clientHeight) {
+            skipPill.style.setProperty("--skip-clearance", clearance + "px");
+        }
     }
     function hideBar() { clearTimeout(hideTimer); root.classList.remove("is-shown"); }
     function tickClock() { clock.textContent = TV.hhmm(new Date()); }
@@ -1709,6 +1723,7 @@
         var isTouch = !!(document.body && document.body.classList.contains("is-touch"));
         skipPill.innerHTML = TV.icon("fwd10", 24) + "<span>" + esc(T(hit.label)) + "</span>" + (isTouch ? "" : "<small>OK</small>");
         skipPill.classList.add("is-on");
+        positionSkip();
     }
     function doSkipSegment() {
         if (!skipCur || mode !== "vod" || !vod) return;
@@ -1743,7 +1758,7 @@
                     : /^https?:/i.test(uStr) ? "http" : "other";
                 var metaStr = String(o.streamText || "").replace(/[\r\n]+/g, " ").replace(/(https?|rtsp|rtmp|mms):\/\/\S+/gi, "<url>").trim().slice(0, 140);
                 global.APLAndroid.vodLog("PLAY",
-                    "vodPlayer=" + (TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
+                    "vodPlayer=" + (TV.IOS ? "KSPlayer" : TV.pref("vodPlayer") === "exo_sdr" ? "exo_sdr" : "media3")
                     + " sdr4k=" + (TV.pref("sdr4kMode") === "4k" ? "4k" : "layout")
                     + " sdrWide=" + ((TV.pref("sdrColorMode") === "p3" || TV.pref("sdrColorMode") === "bt2020") ? TV.pref("sdrColorMode") : "bt709")
                     + " sdrWcg=" + (TV.pref("sdrWinColorMode") === "wide" ? "wide" : "default")
@@ -2097,7 +2112,7 @@
     }
     function drawBar() { if (mode === "live") drawLive(); else drawVod(); }
     TV.onLayout = TV.onLayout || [];
-    TV.onLayout.push(function () { if (vb) { vb.w = 0; vb.last.dot = null; if (open && mode === "vod") drawVod(); } });
+    TV.onLayout.push(function () { if (vb) { vb.w = 0; vb.last.dot = null; if (open && mode === "vod") { drawVod(); positionSkip(); } } });
 
     /* ---------- moving in the video: a cursor on the timeline, one jump when you stop ----------
        The picture keeps playing while you choose. Measured on the M8: pausing first made Samsung's player
@@ -2501,6 +2516,13 @@
         live: live, vod: vodPlay, isOpen: function () { return open; }, buffering: buffering, error: error, number: number,
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
+        touchBack: function () {
+            if (!open || TV.topNav() !== screen) return false;
+            if (pop || scrub || rateOpen || zone === "next" || root.classList.contains("has-list")) {
+                screen.key(K.RETURN);
+            } else finish();
+            return true;
+        },
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
         toneAction: toneAction, touchOutside: touchOutside, hasPop: function () { return !!pop; },
         parseIntroSegments: parseIntroSegments

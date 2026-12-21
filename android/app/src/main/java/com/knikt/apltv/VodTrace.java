@@ -356,22 +356,32 @@ final class VodTrace {
                 cv.put(MediaStore.Downloads.MIME_TYPE, "text/plain");
                 cv.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
                 ContentResolver cr = act.getContentResolver();
+                cv.put(MediaStore.Downloads.IS_PENDING, 1);
                 savedUri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                if (savedUri != null) {
+                if (savedUri == null) throw new java.io.IOException("Could not create log");
+                try {
                     try (OutputStream os = cr.openOutputStream(savedUri)) {
-                        if (os != null) os.write(data);
+                        if (os == null) throw new java.io.IOException("Could not open log");
+                        os.write(data);
                     }
+                    cv.clear();
+                    cv.put(MediaStore.Downloads.IS_PENDING, 0);
+                    if (cr.update(savedUri, cv, null, null) != 1) throw new java.io.IOException("Could not save log");
+                } catch (Exception e) {
+                    cr.delete(savedUri, null, null);
+                    throw e;
                 }
             } else {
-                File dir = act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dir != null) {
-                    if (!dir.exists()) dir.mkdirs();
-                    File out = new File(dir, outName);
-                    try (FileOutputStream fos = new FileOutputStream(out, false)) {
-                        fos.write(data);
-                    }
-                    savedLabel = out.getAbsolutePath();
+                File base = act.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (base == null) throw new java.io.IOException("Downloads unavailable");
+                File dir = new File(base, "diagnostics");
+                if (!dir.mkdirs() && !dir.isDirectory()) throw new java.io.IOException("Could not create log folder");
+                File out = new File(dir, outName);
+                try (FileOutputStream fos = new FileOutputStream(out, false)) {
+                    fos.write(data);
                 }
+                savedUri = androidx.core.content.FileProvider.getUriForFile(act, act.getPackageName() + ".fileprovider", out);
+                savedLabel = out.getAbsolutePath();
             }
             res.put("ok", true);
             res.put("filename", outName);
@@ -387,7 +397,7 @@ final class VodTrace {
         return res;
     }
 
-    static boolean shareFileUri(Activity act, String uriStr, String subject) {
+    static boolean shareFileUri(Activity act, String uriStr, String subject, Runnable failed) {
         if (act == null || uriStr == null || uriStr.isEmpty()) return false;
         try {
             final Uri shareUri = Uri.parse(uriStr);
@@ -400,7 +410,7 @@ final class VodTrace {
                     send.putExtra(Intent.EXTRA_STREAM, shareUri);
                     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     act.startActivity(Intent.createChooser(send, "Share Aura TV Diagnostic Log"));
-                } catch (Throwable ignored) {}
+                } catch (Exception e) { failed.run(); }
             });
             return true;
         } catch (Throwable ignored) {

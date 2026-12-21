@@ -23,11 +23,14 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     private var lastRect: (x: Double, y: Double, w: Double, h: Double) = (0, 0, 1920, 1080)
     private var fillMode = false
     private var audioDelayMs = 0
-    private var subtitlesEnabled = true
+    private var subtitlesEnabled = false
+    private let captions = SubtitleModel()
+    private let captionImage = UIImageView()
+    private var terminal = false
+    private var throughputSample: (time: TimeInterval, bytes: Int64)?
 
     private var durationMs: Double = 0
     private var positionMs: Double = 0
-    private var pendingSeekId = 0
     private var lastSummary = ""
     private var currentTitle = "Aura TV"
 
@@ -67,6 +70,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     // MARK: - AVPlay Bridge Commands
 
     func setPendingURL(_ urlStr: String) {
+        // Stop callbacks from the previous item before the next prepare request.
+        playerLayer?.delegate = nil
         pendingURL = urlStr
         pendingUserAgent = nil
         pendingStartMs = 0
@@ -78,15 +83,16 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             return
         }
         pendingURL = nil
-        openInternal(url: url)
+        openInternal(url: url, startMs: pendingStartMs, userAgent: pendingUserAgent)
     }
 
-    private func openInternal(url: URL) {
+    private func openInternal(url: URL, startMs: Int64, userAgent: String?) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.teardownLayer()
             self.configureAudioSession()
 
+            self.terminal = false
             self.currentURL = url
             self.prepared = false
             self.wantPlay = true
@@ -112,14 +118,14 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             options.hardwareDecode = true
             options.registerRemoteControll = false
             options.videoDelay = -Double(self.audioDelayMs) / 1000.0
-            options.startPlayTime = self.pendingStartMs > 0 ? Double(self.pendingStartMs) / 1000.0 : 0
-            options.userAgent = self.pendingUserAgent ?? "Aura TV (iOS)"
+            options.startPlayTime = startMs > 0 ? Double(startMs) / 1000.0 : 0
+            options.userAgent = userAgent ?? "Aura TV (iOS)"
             options.display = .plane
-            if let ua = self.pendingUserAgent, !ua.isEmpty {
+            if let ua = userAgent, !ua.isEmpty {
                 options.appendHeader(["User-Agent": ua])
             }
 
-            VodTrace.log("KSP", "open startMs=\(self.pendingStartMs)")
+            VodTrace.log("KSP", "open startMs=\(startMs)")
             let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
             self.playerLayer = layer
             layer.player.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
@@ -130,6 +136,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 pView.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
                 self.container.addSubview(pView)
             }
+            self.captionImage.contentMode = .scaleAspectFit
+            self.captionImage.isUserInteractionEnabled = false
+            self.container.addSubview(self.captionImage)
             self.applyLayout(viewportW: self.container.superview?.bounds.width ?? 1920,
                              viewportH: self.container.superview?.bounds.height ?? 1080)
             self.setupRemoteCommands()
@@ -144,7 +153,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             self.wantPlay = true
-            self.playerLayer?.play()
+            if !self.suspended { self.playerLayer?.play() }
             self.setIdleDisabled(true)
             self.updateNowPlaying()
         }
@@ -171,9 +180,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     func close() {
+        pendingURL = nil
+        playerLayer?.delegate = nil
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
-            self.pendingURL = nil
             self.wantPlay = false
             self.prepared = false
             self.currentURL = nil
@@ -195,17 +205,17 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let layer = self.playerLayer else { return }
             let clampedSec = max(0, ms / 1000.0)
-            self.pendingSeekId = id
+            let selected = self.captions.selectedSubtitleInfo
+            self.clearCues()
+            self.captions.selectedSubtitleInfo = selected
             self.positionMs = clampedSec * 1000.0
             self.pushMirror()
-            layer.seek(time: clampedSec, autoPlay: self.wantPlay) { [weak self] _ in
-                guard let self = self else { return }
-                let doneId = self.pendingSeekId
-                self.pendingSeekId = 0
-                if doneId != 0 {
-                    self.emit("seeked", String(doneId))
+            layer.seek(time: clampedSec, autoPlay: self.wantPlay && !self.suspended) { [weak self, weak layer] _ in
+                DispatchQueue.main.async {
+                    guard let self, let layer, layer === self.playerLayer, !self.terminal else { return }
+                    if id != 0 { self.emit("seeked", String(id)) }
+                    self.updateNowPlaying()
                 }
-                self.updateNowPlaying()
             }
         }
     }
@@ -235,6 +245,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             )
         }
         playerLayer?.player.view?.frame = container.bounds
+        let bounds = container.bounds
+        captionImage.frame = CGRect(x: bounds.width * 0.05, y: bounds.height * 0.68,
+                                    width: bounds.width * 0.9, height: bounds.height * 0.24)
     }
 
     func setDisplayMethod(_ method: String) {
@@ -266,7 +279,10 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
                 self.subtitlesEnabled = true
                 let track = self.textTracks[index]
+                self.clearCues()
                 track.selectOn(player)
+                self.captions.selectedSubtitleInfo = track as? (any SubtitleInfo)
+                self.renderCues(at: player.currentPlaybackTime)
             }
             self.refreshTracks()
         }
@@ -286,12 +302,29 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
     }
 
+    private func clearCues() {
+        captions.selectedSubtitleInfo = nil
+        _ = captions.subtitle(currentTime: 0)
+        captionImage.image = nil
+        emit("subtitle", "\"\"")
+    }
+
+    private func renderCues(at time: TimeInterval) {
+        guard subtitlesEnabled, time.isFinite, captions.subtitle(currentTime: time) else { return }
+        captionImage.image = captions.parts.compactMap { $0.image }.first
+        let text = captions.parts.compactMap { $0.text?.string }.joined(separator: "\n")
+        let json = VodTrace.jsonString([text])
+        emit("subtitle", String(json.dropFirst().dropLast()))
+    }
+
     func setSubtitles(on: Bool) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
+            guard let self else { return }
             self.subtitlesEnabled = on
             if !on {
-                self.emit("subtitle", "\"\"")
+                self.clearCues()
+                for track in self.textTracks where track.isEnabled { track.isEnabled = false }
+                self.refreshTracks()
             }
         }
     }
@@ -338,7 +371,16 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     @MainActor
     func player(layer: KSPlayerLayer, state: KSPlayerState) {
         guard layer === self.playerLayer else { return }
+        guard !terminal else { return }
         switch state {
+        case .initialized:
+            // KSPlayer 2.3.4 only auto-prepares a replacement when autoplay is on.
+            // Its delegate runs in willSet, so inspect the final state on the next turn.
+            DispatchQueue.main.async { [weak self, weak layer] in
+                guard let self, let layer, layer === self.playerLayer, !self.terminal,
+                      layer.player is KSAVPlayer, layer.state == .initialized else { return }
+                layer.prepareToPlay()
+            }
         case .buffering:
             self.emit("buffering", "true")
         case .readyToPlay:
@@ -350,20 +392,16 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
                 VodTrace.log("KSP", "ready durMs=\(Int(self.durationMs))")
                 self.pushMirror()
                 self.emit("prepared", nil)
-                if self.wantPlay { layer.play() }
             }
             self.emit("buffering", "false")
             self.updateNowPlaying()
         case .bufferFinished:
             self.emit("buffering", "false")
-        case .playedToTheEnd:
-            self.emit("ended", nil)
-            self.setIdleDisabled(false)
         case .paused:
             self.updateNowPlaying()
-        case .error:
-            self.emit("error", "\"PLAYBACK_ERROR\"")
-            self.setIdleDisabled(false)
+        case .playedToTheEnd, .error:
+            // The finish delegate below is the single terminal event source.
+            break
         default:
             break
         }
@@ -372,10 +410,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     @MainActor
     func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
         guard layer === self.playerLayer else { return }
+        guard !terminal else { return }
         if totalTime.isFinite && totalTime > 0 {
             self.durationMs = totalTime * 1000.0
         }
         if currentTime.isFinite && currentTime >= 0 {
+            self.renderCues(at: currentTime)
             self.positionMs = currentTime * 1000.0
             self.pushMirror()
             self.emit("time", String(Int64(self.positionMs)))
@@ -384,7 +424,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 
     @MainActor
     func player(layer: KSPlayerLayer, finish error: Error?) {
-        guard layer === self.playerLayer else { return }
+        guard layer === self.playerLayer, !terminal else { return }
+        terminal = true
+        wantPlay = false
+        clearCues()
+        statsTimer?.invalidate()
+        updateNowPlaying()
         if let error = error {
             VodTrace.log("KSP", "finish error: \(error.localizedDescription)")
             let quoted = VodTrace.jsonString([error.localizedDescription])
@@ -508,9 +553,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         let bufSec = max(0, player.playableTime - player.currentPlaybackTime)
         s["buffered"] = bufSec
         if let dyn = player.dynamicInfo {
-            if dyn.bytesRead > 0 && dyn.displayFPS > 0 {
-                s["bandwidth"] = Int64(dyn.bytesRead)
+            let now = ProcessInfo.processInfo.systemUptime
+            let bytes = dyn.bytesRead
+            if let last = throughputSample, now > last.time, bytes > last.bytes {
+                s["bandwidth"] = Double(bytes - last.bytes) * 8.0 / (now - last.time)
             }
+            throughputSample = (now, bytes)
             if dyn.droppedVideoFrameCount > 0 { s["dropped"] = Int(dyn.droppedVideoFrameCount) }
         }
         statsJson = VodTrace.jsonString(s)
@@ -527,7 +575,14 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     private func teardownLayer() {
         statsTimer?.invalidate()
         statsTimer = nil
+        suspended = false
+        wasPlaying = false
+        throughputSample = nil
+        subtitlesEnabled = false
+        clearCues()
+        captionImage.removeFromSuperview()
         if let layer = playerLayer {
+            layer.delegate = nil
             layer.pause()
             layer.player.view?.removeFromSuperview()
             layer.stop()

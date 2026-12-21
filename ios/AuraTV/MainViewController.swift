@@ -59,7 +59,15 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         startNetworkMonitor()
         observeVolume()
 
-        HelperServer.shared.start()
+        guard HelperServer.shared.start() != 0 else {
+            let error = UILabel(frame: view.bounds)
+            error.text = "Aura TV could not start its local service. Close other streaming apps and reopen Aura TV."
+            error.numberOfLines = 0
+            error.textColor = .white
+            error.textAlignment = .center
+            view.addSubview(error)
+            return
+        }
         setupWebStack()
     }
 
@@ -183,6 +191,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     // MARK: - WKNavigationDelegate & WKUIDelegate
 
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let frame = action.targetFrame else { decisionHandler(.cancel); return }
+        // The trailer player lives in a subframe and has no native bridge privileges.
+        if !frame.isMainFrame { decisionHandler(.allow); return }
+        decisionHandler(action.request.url == HelperServer.shared.appBaseURL ? .allow : .cancel)
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         pushViewportIfNeeded(force: true)
     }
@@ -203,7 +219,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String,
                  defaultText: String?, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (String?) -> Void) {
-        if prompt.hasPrefix(WebBridge.syncPrefix) {
+        if webView === self.webView, WebBridge.trusted(frame), prompt.hasPrefix(WebBridge.syncPrefix) {
             let payload = String(prompt.dropFirst(WebBridge.syncPrefix.count))
             completionHandler(bridge.handleSyncPrompt(payload))
             return
@@ -275,6 +291,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             guard let self = self, let orig = self.savedBrightness else { return }
             UIScreen.main.brightness = orig
             self.savedBrightness = nil
+            self.bridge?.pushSync(["brightness": Double(orig)])
         }
     }
 
@@ -307,12 +324,17 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     // MARK: - External Players (Infuse / VLC / Outplayer / VidHub)
 
     func openExternalPlayer(urlStr: String, title: String, subUrl: String) {
-        guard !urlStr.isEmpty, let mediaURL = URL(string: urlStr) else { return }
-        let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s }
+        guard let mediaURL = URL(string: urlStr), ["https", "http"].contains(mediaURL.scheme?.lowercased() ?? "") else { return }
+        let unreserved = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        let enc = { (s: String) in s.addingPercentEncoding(withAllowedCharacters: unreserved) ?? "" }
+        var subtitle = ""
+        if let sub = URL(string: subUrl), ["https", "http"].contains(sub.scheme?.lowercased() ?? "") {
+            subtitle = "&sub=" + enc(subUrl)
+        }
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             var candidates: [(String, URL)] = []
-            if let u = URL(string: "infuse://x-callback-url/play?url=\(enc(urlStr))") { candidates.append(("Infuse", u)) }
+            if let u = URL(string: "infuse://x-callback-url/play?url=\(enc(urlStr))\(subtitle)") { candidates.append(("Infuse", u)) }
             if let u = URL(string: "vlc-x-callback://x-callback-url/stream?url=\(enc(urlStr))") { candidates.append(("VLC", u)) }
             if let u = URL(string: "outplayer://\(urlStr)") { candidates.append(("Outplayer", u)) }
             if let u = URL(string: "vidhub://x-callback-url/play?url=\(enc(urlStr))") { candidates.append(("VidHub", u)) }
@@ -391,6 +413,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     func handleDidEnterBackground() {
         webView?.evaluateJavaScript("window.TV&&TV.shelfNow&&TV.shelfNow()", completionHandler: nil)
+        resetBrightness()
         playerEngine?.suspend()
     }
 

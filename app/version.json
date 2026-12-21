@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.76",
+ "version": "1.5.0.77",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "One-tap Share Sheet for diagnostic logs on iOS and Android mobile",
+ "notes": "Improved mobile playback, protected iOS setup, updated player controls and reliable diagnostic sharing",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,12 +12,12 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.73",
+   "package": "1.5.0.77",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.76",
+   "package": "1.5.0.77",
    "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
   }
  },

@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Debrid preferences, key validation, TorBox instant-cache checks, and on-demand
 /// magnet/infoHash resolution for Real-Debrid and TorBox.
@@ -75,17 +76,67 @@ enum DebridClient {
 
     // MARK: - Preferences
 
-    static func setKeys(rd: String?, tb: String?) {
+    // Never overwrite or discard a legacy key while the Keychain is locked.
+    private static let credentials = DispatchQueue(label: "com.sunil2linus.auratv.credentials")
+
+    private static func query(_ name: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: "com.sunil2linus.auratv.debrid",
+         kSecAttrAccount as String: name]
+    }
+
+    private static func lookup(_ name: String) -> (OSStatus, String) {
+        var q = query(name)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(q as CFDictionary, &result)
+        guard status == errSecSuccess, let bytes = result as? Data else { return (status, "") }
+        return (status, String(decoding: bytes, as: UTF8.self))
+    }
+
+    private static func store(_ name: String, _ raw: String) -> Bool {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var q = query(name)
+        if value.isEmpty {
+            let status = SecItemDelete(q as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { return false }
+        } else {
+            let attrs: [String: Any] = [
+                kSecValueData as String: Data(value.utf8),
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            ]
+            var status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+            if status == errSecItemNotFound {
+                q.merge(attrs) { _, new in new }
+                status = SecItemAdd(q as CFDictionary, nil)
+            }
+            guard status == errSecSuccess, lookup(name).1 == value else { return false }
+        }
+        prefs.removeObject(forKey: name)
+        return true
+    }
+
+    private static func credential(_ name: String) -> String {
+        credentials.sync {
+            let (status, value) = lookup(name)
+            if status == errSecSuccess {
+                if prefs.string(forKey: name) == value { prefs.removeObject(forKey: name) }
+                return value
+            }
+            guard status == errSecItemNotFound, let legacy = prefs.string(forKey: name),
+                  store(name, legacy) else { return "" }
+            return legacy.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    static func setKeys(rd: String?, tb: String?) -> Bool {
         let oldTb = tbKey()
         let oldRd = rdKey()
-        let p = prefs
-        if let rd = rd {
-            let t = rd.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { p.removeObject(forKey: keyRD) } else { p.set(t, forKey: keyRD) }
-        }
-        if let tb = tb {
-            let t = tb.trimmingCharacters(in: .whitespacesAndNewlines)
-            if t.isEmpty { p.removeObject(forKey: keyTB) } else { p.set(t, forKey: keyTB) }
+        let saved = credentials.sync {
+            let rdOK = rd.map { store(keyRD, $0) } ?? true
+            let tbOK = tb.map { store(keyTB, $0) } ?? true
+            return rdOK && tbOK
         }
         let newTb = tbKey()
         let newRd = rdKey()
@@ -96,6 +147,7 @@ enum DebridClient {
             lock.unlock()
             TorrentScraper.credentialsChanged()
         }
+        return saved
     }
 
     static func setScrapersEnabled(_ on: Bool) {
@@ -107,8 +159,8 @@ enum DebridClient {
         return prefs.bool(forKey: keyScrapers)
     }
 
-    static func rdKey() -> String { (prefs.string(forKey: keyRD) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
-    static func tbKey() -> String { (prefs.string(forKey: keyTB) ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+    static func rdKey() -> String { credential(keyRD) }
+    static func tbKey() -> String { credential(keyTB) }
     static func hasRd() -> Bool { !rdKey().isEmpty }
     static func hasTb() -> Bool { !tbKey().isEmpty }
     static func hasAny() -> Bool { hasRd() || hasTb() }
