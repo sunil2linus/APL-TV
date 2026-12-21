@@ -607,6 +607,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 }
 
 private extension MediaPlayerTrack {
+    @MainActor
     func selectOn(_ player: MediaPlayerProtocol) {
         if let me = player as? KSMEPlayer {
             me.select(track: self)
