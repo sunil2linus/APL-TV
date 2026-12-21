@@ -387,6 +387,27 @@ final class VodTrace {
         return res;
     }
 
+    static boolean shareFileUri(Activity act, String uriStr, String subject) {
+        if (act == null || uriStr == null || uriStr.isEmpty()) return false;
+        try {
+            final Uri shareUri = Uri.parse(uriStr);
+            final String title = (subject != null && !subject.isEmpty()) ? subject : "AuraTV-diag.txt";
+            act.runOnUiThread(() -> {
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_SUBJECT, title);
+                    send.putExtra(Intent.EXTRA_STREAM, shareUri);
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    act.startActivity(Intent.createChooser(send, "Share Aura TV Diagnostic Log"));
+                } catch (Throwable ignored) {}
+            });
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     static String export(Activity act, boolean share) {
         init(act);
         try {

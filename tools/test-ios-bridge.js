@@ -119,6 +119,12 @@ assert.deepEqual(JSON.parse(B.debridStatus()), { rd: false, tb: true, scrapers: 
 assert.equal(posted.some((m) => m.op === "setDebridKeys"), true);
 assert.equal(B.exportDiagLog("{}"), "{}");
 assert.ok(syncCalls.some((s) => s.startsWith("__auraSync:") && s.includes("exportDiagLog")));
+assert.equal(B.exportDiagLog(JSON.stringify({ share: true, settings: {}, jsLogs: [] })), "{}");
+assert.ok(syncCalls.some((s) => {
+    if (!s.startsWith("__auraSync:")) return false;
+    const msg = JSON.parse(s.slice("__auraSync:".length));
+    return msg.op === "exportDiagLog" && JSON.parse(msg.args[0]).share === true;
+}));
 
 // Check required methods across core/player/updater/stremio/settings/osd/touch/helper
 const requiredMethods = [

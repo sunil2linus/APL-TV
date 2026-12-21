@@ -192,6 +192,18 @@ enum VodTrace {
         }
     }
 
+    static func shareFile(_ fileURL: URL, presenter: UIViewController?) {
+        guard let vc = presenter else { return }
+        DispatchQueue.main.async {
+            let ac = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
+            if let pop = ac.popoverPresentationController {
+                pop.sourceView = vc.view
+                pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
+            }
+            vc.present(ac, animated: true)
+        }
+    }
+
     static func exportVodLog(share: Bool, presenter: UIViewController?) -> String {
         queue.sync {}
         guard let url = logURL(), let data = try? Data(contentsOf: url), !data.isEmpty else {
@@ -201,15 +213,8 @@ enum VodTrace {
         guard saved.ok else {
             return "{\"ok\":false,\"error\":\"Could not save log\"}"
         }
-        if share, let fileURL = saved.url, let vc = presenter {
-            DispatchQueue.main.async {
-                let ac = UIActivityViewController(activityItems: [fileURL], applicationActivities: nil)
-                if let pop = ac.popoverPresentationController {
-                    pop.sourceView = vc.view
-                    pop.sourceRect = CGRect(x: vc.view.bounds.midX, y: vc.view.bounds.midY, width: 1, height: 1)
-                }
-                vc.present(ac, animated: true)
-            }
+        if share, let fileURL = saved.url {
+            shareFile(fileURL, presenter: presenter)
         }
         return jsonString(["ok": true, "path": saved.path, "bytes": data.count])
     }

@@ -320,18 +320,49 @@ final class WebBridge: NSObject, WKScriptMessageHandler {
             return VodTrace.exportVodLog(share: share, presenter: controller)
         case "exportDiagLog":
             let metaJson = args.first as? String
+            var share = false
+            var viewOnly = false
+            if let metaJson = metaJson,
+               let d = metaJson.data(using: .utf8),
+               let meta = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+                share = (meta["share"] as? Bool) ?? false
+                viewOnly = (meta["viewOnly"] as? Bool) ?? false
+            }
             let report = VodTrace.buildDiagReport(metaJson: metaJson)
-            let saved = VodTrace.saveReport(report, prefix: "AuraTV-diag")
-            HelperServer.shared.ensureRunning()
-            let pub = HelperServer.shared.publishDiagLog(data: report, filename: saved.filename)
             let full = String(decoding: report, as: UTF8.self)
             let maxTail = 4500
             let tail = full.count > maxTail
                 ? "...(earlier lines omitted)...\n" + String(full.suffix(maxTail))
                 : full
+            if viewOnly {
+                let out: [String: Any] = [
+                    "ok": true,
+                    "saved": false,
+                    "shared": false,
+                    "path": "",
+                    "filename": "",
+                    "bytes": report.count,
+                    "token": "",
+                    "urls": [],
+                    "tail": tail
+                ]
+                return VodTrace.jsonString(out)
+            }
+            let saved = VodTrace.saveReport(report, prefix: "AuraTV-diag")
+            var shared = false
+            if share, saved.ok, let fileURL = saved.url {
+                VodTrace.shareFile(fileURL, presenter: controller)
+                shared = true
+            }
+            var pub: [String: Any] = [:]
+            if !shared {
+                HelperServer.shared.ensureRunning()
+                pub = HelperServer.shared.publishDiagLog(data: report, filename: saved.filename)
+            }
             let out: [String: Any] = [
                 "ok": true,
                 "saved": saved.ok,
+                "shared": shared,
                 "path": saved.path,
                 "filename": saved.filename,
                 "bytes": report.count,

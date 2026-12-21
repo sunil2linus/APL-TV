@@ -917,18 +917,45 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public String exportDiagLog(String metaJson) {
             try {
+                boolean share = false;
+                boolean viewOnly = false;
+                if (metaJson != null && !metaJson.isEmpty()) {
+                    try {
+                        org.json.JSONObject meta = new org.json.JSONObject(metaJson);
+                        share = meta.optBoolean("share", false);
+                        viewOnly = meta.optBoolean("viewOnly", false);
+                    } catch (Throwable ignored) {}
+                }
                 VodTrace.init(MainActivity.this);
                 byte[] report = VodTrace.buildDiagReport(MainActivity.this, metaJson);
-                org.json.JSONObject saved = VodTrace.saveReportToDownloads(MainActivity.this, report, "AuraTV-diag");
-                if (helper != null) helper.start();
-                String fname = saved.optString("filename", "AuraTV-diag.txt");
-                org.json.JSONObject pub = helper != null ? helper.publishDiagLog(report, fname) : new org.json.JSONObject();
                 String full = new String(report, java.nio.charset.StandardCharsets.UTF_8);
                 int maxTail = 4500;
                 String tail = full.length() > maxTail ? ("...(earlier lines omitted)...\n" + full.substring(full.length() - maxTail)) : full;
+                if (viewOnly) {
+                    org.json.JSONObject out = new org.json.JSONObject();
+                    out.put("ok", true);
+                    out.put("saved", false);
+                    out.put("shared", false);
+                    out.put("path", "");
+                    out.put("filename", "");
+                    out.put("bytes", report.length);
+                    out.put("token", "");
+                    out.put("urls", new org.json.JSONArray());
+                    out.put("tail", tail);
+                    return out.toString();
+                }
+                org.json.JSONObject saved = VodTrace.saveReportToDownloads(MainActivity.this, report, "AuraTV-diag");
+                String fname = saved.optString("filename", "AuraTV-diag.txt");
+                boolean shared = share && VodTrace.shareFileUri(MainActivity.this, saved.optString("uri", ""), fname);
+                org.json.JSONObject pub = new org.json.JSONObject();
+                if (!shared && helper != null) {
+                    helper.start();
+                    pub = helper.publishDiagLog(report, fname);
+                }
                 org.json.JSONObject out = new org.json.JSONObject();
                 out.put("ok", true);
                 out.put("saved", saved.optBoolean("ok", false));
+                out.put("shared", shared);
                 out.put("path", saved.optString("path", ""));
                 out.put("filename", fname);
                 out.put("bytes", report.length);

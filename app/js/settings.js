@@ -530,11 +530,21 @@
         aboutRows.push({ label: "Aura TV", value: T("Version {v}", { v: runVer }) + (TV.ANDROID ? " · " + T("Package {v}", { v: apkVersion() || T("older than 1.0.15") }) : ""),
                     desc: T("Created by Knikt (Gero Corp.)") + "\n" + T("A player for your own playlists. APL TV comes with no channels.") });
         if (TV.ANDROID && global.APLAndroid && global.APLAndroid.exportDiagLog) {
+            if (isMobileDiag()) {
+                aboutRows.push({
+                    label: "Share Diagnostic Log",
+                    icon: "phone",
+                    desc: "Export and share device info, Aura TV settings, and playback logs in 1 tap (all URLs & API keys redacted).",
+                    run: shareDiagNow
+                });
+            }
             aboutRows.push({
                 label: "Playback Diagnostic Log",
                 acc: "chevron",
                 icon: "info",
-                desc: "Export device HDR capabilities, Aura TV playback settings, and detailed ExoPlayer and SDR conversion logs (all URLs & API keys redacted) via QR code, LAN browser link, or Shield Downloads folder.",
+                desc: TV.IOS
+                    ? "Export device display capabilities, Aura TV playback settings, and detailed KSPlayer logs (all URLs & API keys redacted) via Share Sheet, Files app, or QR code."
+                    : "Export device HDR capabilities, Aura TV playback settings, and detailed ExoPlayer and SDR conversion logs (all URLs & API keys redacted) via QR code, LAN browser link, or Shield Downloads folder.",
                 run: openDiagLogMenu
             });
         }
@@ -1200,16 +1210,63 @@
         }
         return { settings: settings, jsLogs: jsLogs };
     }
-    function runDiagExport() {
+    function isMobileDiag() {
+        return !!(TV.IOS || (document.body && document.body.classList.contains("is-mobile")));
+    }
+    function runDiagExport(opts) {
         try {
-            var raw = global.APLAndroid.exportDiagLog(JSON.stringify(collectDiagMeta()));
+            var meta = collectDiagMeta();
+            if (opts && opts.share) meta.share = true;
+            if (opts && opts.viewOnly) meta.viewOnly = true;
+            var raw = global.APLAndroid.exportDiagLog(JSON.stringify(meta));
             return JSON.parse(raw || "{}");
         } catch (e) {
             return { ok: false, error: e && e.message ? e.message : "export failed" };
         }
     }
+    function showDiagQrAlert(res) {
+        var link = res.urls && res.urls.length ? res.urls[0] : "";
+        var kb = res.bytes ? (res.bytes / 1024).toFixed(1) + " KB" : "";
+        var node = null;
+        if (link && TV.qr && TV.qr.canvas) {
+            node = el("div", "alert__qr");
+            node.appendChild(TV.qr.canvas(link, 360));
+            node.appendChild(el("div", "alert__qrurl", esc(link)));
+        }
+        var msg = link
+            ? "Scan the QR code with your phone or open the link in any browser on the same Wi-Fi to view, copy, or download the .txt log (active 15 min).\n\n"
+            : "Connect this device to Wi-Fi to get a browser download link.\n\n";
+        if (res.path) msg += "Also saved on device: " + res.path + (kb ? " (" + kb + ")" : "");
+        TV.alert({
+            title: "Playback Diagnostic Log",
+            message: msg,
+            node: node,
+            buttons: [{ label: T("OK") }]
+        });
+    }
+    function shareDiagNow() {
+        var res = runDiagExport({ share: true });
+        if (!res || !res.ok) {
+            TV.toast("Could not export log: " + (res && res.error ? res.error : "unknown error"), true);
+            return;
+        }
+        if (res.shared) {
+            var kb = res.bytes ? " (" + (res.bytes / 1024).toFixed(1) + " KB)" : "";
+            TV.toast("Diagnostic log ready to share" + kb);
+            return;
+        }
+        showDiagQrAlert(res);
+    }
     function openDiagLogMenu() {
-        TV.menu("Playback Diagnostic Log", [
+        var items = [];
+        if (isMobileDiag()) {
+            items.push({
+                label: "Share Diagnostic Log",
+                icon: "phone",
+                run: shareDiagNow
+            });
+        }
+        items.push(
             {
                 label: "Download to Phone / PC (QR + Link)",
                 icon: "phone",
@@ -1219,31 +1276,14 @@
                         TV.toast("Could not export log: " + (res && res.error ? res.error : "unknown error"), true);
                         return;
                     }
-                    var link = res.urls && res.urls.length ? res.urls[0] : "";
-                    var kb = res.bytes ? (res.bytes / 1024).toFixed(1) + " KB" : "";
-                    var node = null;
-                    if (link && TV.qr && TV.qr.canvas) {
-                        node = el("div", "alert__qr");
-                        node.appendChild(TV.qr.canvas(link, 360));
-                        node.appendChild(el("div", "alert__qrurl", esc(link)));
-                    }
-                    var msg = link
-                        ? "Scan the QR code with your phone or open the link in any browser on the same Wi-Fi to view, copy, or download the .txt log (active 15 min).\n\n"
-                        : "Connect this device to Wi-Fi to get a browser download link.\n\n";
-                    if (res.path) msg += "Also saved on device: " + res.path + (kb ? " (" + kb + ")" : "");
-                    TV.alert({
-                        title: "Playback Diagnostic Log",
-                        message: msg,
-                        node: node,
-                        buttons: [{ label: T("OK") }]
-                    });
+                    showDiagQrAlert(res);
                 }
             },
             {
                 label: "View Recent Log on Screen",
                 icon: "info",
                 run: function () {
-                    var res = runDiagExport();
+                    var res = runDiagExport({ viewOnly: true });
                     if (!res || !res.ok) {
                         TV.toast("Could not read log: " + (res && res.error ? res.error : "unknown error"), true);
                         return;
@@ -1267,7 +1307,8 @@
                     TV.toast("Diagnostic log cleared");
                 }
             }
-        ]);
+        );
+        TV.menu("Playback Diagnostic Log", items);
     }
 
     /* ---------- Plex: a code on the screen, typed on plex.tv/link ---------- */
