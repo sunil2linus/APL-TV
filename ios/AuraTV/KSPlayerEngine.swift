@@ -257,18 +257,14 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
     }
 
-    private func selectTrackOn(_ player: some MediaPlayerProtocol, _ track: some MediaPlayerTrack) {
-        player.select(track: track)
-    }
-
     func selectTrack(type: String, index: Int) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let player = self.playerLayer?.player else { return }
             if type == "AUDIO", index >= 0 && index < self.audioTracks.count {
-                self.selectTrackOn(player, self.audioTracks[index])
+                player.select(track: self.audioTracks[index])
             } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
                 self.subtitlesEnabled = true
-                self.selectTrackOn(player, self.textTracks[index])
+                player.select(track: self.textTracks[index])
             }
             self.refreshTracks()
         }
@@ -279,7 +275,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             guard let self = self, let player = self.playerLayer?.player else { return }
             if index >= 0 && index < self.videoTracks.count {
                 self.videoOverride = index
-                self.selectTrackOn(player, self.videoTracks[index])
+                player.select(track: self.videoTracks[index])
             } else {
                 self.videoOverride = -1
             }

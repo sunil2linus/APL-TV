@@ -402,7 +402,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     deinit {
         pathMonitor?.cancel()
         volumeObs?.invalidate()
-        playerEngine?.release()
+        if let engine = playerEngine {
+            Task { @MainActor in
+                engine.release()
+            }
+        }
         HelperServer.shared.stop()
     }
 }
