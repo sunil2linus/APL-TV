@@ -261,10 +261,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let player = self.playerLayer?.player else { return }
             if type == "AUDIO", index >= 0 && index < self.audioTracks.count {
-                player.select(track: self.audioTracks[index])
+                let track = self.audioTracks[index]
+                track.selectOn(player)
             } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
                 self.subtitlesEnabled = true
-                player.select(track: self.textTracks[index])
+                let track = self.textTracks[index]
+                track.selectOn(player)
             }
             self.refreshTracks()
         }
@@ -275,7 +277,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             guard let self = self, let player = self.playerLayer?.player else { return }
             if index >= 0 && index < self.videoTracks.count {
                 self.videoOverride = index
-                player.select(track: self.videoTracks[index])
+                let track = self.videoTracks[index]
+                track.selectOn(player)
             } else {
                 self.videoOverride = -1
             }
@@ -600,5 +603,15 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 
     private func emit(_ name: String, _ arg: String?) {
         eventHandler(name, arg)
+    }
+}
+
+private extension MediaPlayerTrack {
+    func selectOn(_ player: MediaPlayerProtocol) {
+        if let me = player as? KSMEPlayer {
+            me.select(track: self)
+        } else if let av = player as? KSAVPlayer {
+            av.select(track: self)
+        }
     }
 }
