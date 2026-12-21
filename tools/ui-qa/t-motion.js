@@ -17,10 +17,10 @@ async function run(light) {
     },light);
     await L.mountHome(page,{extraRows:16,hero:true});
     await page.evaluate(()=>TV.shell.toView());
-    assert.equal(await page.evaluate(()=>window.heroInterval),5000);
+    assert.equal(await page.evaluate(()=>window.heroInterval),10000);
     const dot=()=>page.evaluate(()=>[...document.querySelectorAll('#v-home .hero__dots i')].findIndex(x=>x.classList.contains('is-on')));
     assert.equal(await dot(),0);
-    await page.waitForTimeout(3300);
+    await page.waitForTimeout(8300);
     assert.equal(await dot(),0);
     await page.waitForFunction(()=>document.querySelector('#v-home .hero__dots i:nth-child(2).is-on'),null,{timeout:2500});
     const loaded=()=>page.evaluate(()=>Array.from(document.querySelectorAll('#v-home .row .card')).filter(x=>x._loaded).length);

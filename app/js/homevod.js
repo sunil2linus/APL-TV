@@ -1877,6 +1877,7 @@
                         },
                         {
                             title: T("Continue Watching"),
+                            keepHero: true,
                             kind: "wide",
                             items: D.continueWatching(),
                             make: function (x) {

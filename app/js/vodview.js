@@ -12,7 +12,7 @@
    cfg:
      id                 the tab's id ("telugu": its section is #v-telugu)
      data()             Promise of { rows: [...], empty: "text when nothing" }; a row:
-                        { title, items, kind: "poster" | "wide", sub, make(it), all (See All's list), def, hero (eligible for highlights) }
+                        { title, items, kind: "poster" | "wide", sub, make(it), all (See All's list), def, hero (eligible for highlights), keepHero (show highlights above this row) }
      lang(it)           the language's name shown for a title ("" for none)
      kicker(it)         the hero's small line above the title (default "VOD")
      more(def)          Promise of true when the next page of a row's lists was added (See All, near its end)
@@ -31,6 +31,7 @@
         var el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
         var root, page, heroEl, rowsEl, strips = [], zone = -1, featured = [], heroIndex = 0, heroNav = null, heroDay = 0, emptyNav = null, visible = false, dirty = true, heroTimer = null, token = 0;
         var info = null, infoOf = null, lastSpot = null;
+        var HERO_SCROLL_LIMIT = 140;
         function build() {
             root = TV.$("v-" + cfg.id);
             root.innerHTML = "";
@@ -50,10 +51,16 @@
                     zone = idx;
                 }
                 stripObj.active = true;
-                page.classList.add("is-rows");
-                if (visible) bgSoon();                                  // the rows: the calm backdrop, as with the remote
+                var keepHero = showsHero();
+                page.classList.toggle("is-rows", !keepHero);
+                if (visible && !keepHero) bgSoon();
                 var curC = stripObj.cards[stripObj.index];
                 if (curC) curC.classList.add("is-focused");
+                if (keepHero) {
+                    if (visible) heroBackground(featured[heroIndex]);
+                    if (info) info.style.display = "none";
+                    return;
+                }
                 var curIt = stripObj.current();
                 if (info && curIt && !curIt.seeAll && !curIt.diag) {
                     info.style.display = "";
@@ -62,7 +69,7 @@
             };
             page._vodOnTouchScrollY = function (y) {
                 page._touchScrollY = y;
-                if (featured.length && y <= 140) {
+                if (featured.length && y <= HERO_SCROLL_LIMIT) {
                     if (zone >= 0 && strips[zone]) {
                         strips[zone].active = false;
                         var pc = strips[zone].cards[strips[zone].index];
@@ -111,9 +118,10 @@
                 var idx = strips.indexOf(st);
                 if (idx < 0) return;
                 var curY = page._touchScrollY || 0;
+                if (idx === zone && showsHero()) return;
                 // Portrait phones show 2 rows at once: once in the rows, never yank a lower row
                 // up into the top slot when the user swipes it horizontally.
-                if (document.body && document.body.classList.contains("is-portrait") && (!featured.length || curY > 140)) {
+                if (document.body && document.body.classList.contains("is-portrait") && (!featured.length || curY > HERO_SCROLL_LIMIT)) {
                     return;
                 }
                 var tops = stripTops();
@@ -407,6 +415,14 @@
         }
 
         /* ---------- the hero ---------- */
+        // Continue Watching keeps the featured movie above the selected card.
+        // On touch screens a vertical scroll can still take the hero off screen.
+        function showsHero() {
+            if (!featured.length) return false;
+            if (zone === -1) return true;
+            var row = strips[zone] && strips[zone]._row;
+            return !!(row && row.keepHero && (!isMobile() || page._touchScrollY <= HERO_SCROLL_LIMIT));
+        }
         function heroBackground(it) {
             var poster = !it.backdrop && it.poster;
             TV.bg(it.backdrop || poster || "", poster ? "poster" : "");
@@ -439,31 +455,31 @@
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], heroKeep);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
-            if (visible && zone === -1) heroBackground(item);
+            if (visible && showsHero()) heroBackground(item);
             if (!TV.meta.enabled()) return;
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
                 metaEl.innerHTML = metaHtml(item, m);
                 if (m.logo && title.tagName !== "IMG") { var im = el("img", "hero__logo is-new"); im.onload = function () { seen[m.logo] = 1; if (title.parentNode) title.parentNode.replaceChild(im, title); }; im.src = m.logo; }
                 if (m.overview && !item.plot) desc.textContent = m.overview;
-                if (!item.backdrop && m.backdrop && visible && zone === -1) TV.bg(m.backdrop);
+                if (!item.backdrop && m.backdrop && visible && showsHero()) TV.bg(m.backdrop);
             });
         }
         function rotate() {
             clearInterval(heroTimer);
             heroTimer = setInterval(function () {
-                if (!visible || zone !== -1 || featured.length < 2 || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") return;
+                if (!visible || document.hidden || featured.length < 2 || !showsHero() || TV.topNav() !== TV.shell.screen) return;
                 heroIndex = (heroIndex + 1) % featured.length;
+                // drawHero keeps the current action only when the hero already has focus.
                 drawHero(featured[heroIndex]);
-                if (heroNav) heroNav.refocus();
-            }, 5000);
+            }, 10000);
         }
 
         /* ---------- the rows ---------- */
         /* The rows float over a calm backdrop of their own (no picture of the title under the focus): the focused
            cover's ambient glow (css/tv2.css) is the only colour. The hero keeps its picture. */
         var bgSoon = TV.debounce(function () {
-            if (visible && zone >= 0) TV.bg("");
+            if (visible && zone >= 0 && !showsHero()) TV.bg("");
         }, 120);
         function rowItems(row) {
             var items = row.items || [];
@@ -509,6 +525,7 @@
                     return c;
                 },
                 onFocus: function (i, it) {
+                    if (showsHero()) return;
                     var here = visible && strips[zone] === s && info;
                     // See All has no plot: the box goes until a title has the focus again
                     if (it.seeAll || it.diag) { if (here) { infoOf = null; info.style.display = "none"; } return; }
@@ -768,9 +785,23 @@
             artRowsSoon();
             var isTouch = document.body && document.body.classList.contains("is-touch");
             var inView = !TV.shell || !TV.shell.focusOn || TV.shell.focusOn() === "view";
-            var inRows = zone >= 0 && !!strips[zone];
+            var rowFocused = zone >= 0 && !!strips[zone];
+            var inRows = rowFocused && !showsHero();
             page.classList.toggle("is-rows", inRows);
-            document.body.classList.toggle("in-rows", inRows && visible && inView);
+            document.body.classList.toggle("in-rows", rowFocused && visible && inView);
+            if (!isMobile()) {
+                // Leave 380px of the 1080px TV layout for the wide row and its captions.
+                // New Episodes may precede Continue Watching. Keep it behind the hero.
+                var resume = rowFocused && !inRows;
+                var offset = resume && zone > 0 ? rowTop(strips[zone]) - rowTop(strips[0]) : 0;
+                heroEl.style.transform = offset ? "translateY(" + offset + "px)" : "";
+                if (strips[0]) strips[0].root.style.visibility = offset ? "hidden" : "";
+                if (resume) {
+                    if (info) info.style.display = "none";
+                    page.style.transform = "translate3d(0, " + (700 - rowTop(strips[zone])) + "px, 0)";
+                    return;
+                }
+            }
             if (isTouch && typeof page._touchScrollY === "number" && page._touchScrollY > 0) {
                 page.style.transform = "translate3d(0, " + (-page._touchScrollY).toFixed(1) + "px, 0)";
                 if (info) {
@@ -799,7 +830,7 @@
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
-            if (zone === -1 && featured[heroIndex] && visible) heroBackground(featured[heroIndex]);
+            if (visible && showsHero()) heroBackground(featured[heroIndex]);
             else if (zone >= 0 && visible) TV.bg("");            // the rows: the calm backdrop (bgSoon)
         }
         function activate(it) {
