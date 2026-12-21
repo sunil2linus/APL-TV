@@ -38,7 +38,7 @@ REINSTALL = "1.0.1"  # minimum installed version: raise it when config.xml or se
 # changes (js/updater.js packageNeed). Raise it with every APK change.
 ANDROID_PACKAGE = "1.5.0.77"
 ANDROID_APK_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
-IOS_PACKAGE = "1.5.0.77"
+IOS_PACKAGE = "1.5.0.78"
 IOS_IPA_URL = "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
 PLATFORMS = {
     "tizen":   {"reinstall": REINSTALL},

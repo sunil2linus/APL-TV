@@ -112,7 +112,7 @@
 
     function openOsd(m) {
         if (!root) build();
-        mode = m; open = true;
+        mode = m; open = true; touchSeek = null;
         listCatName = "";
         zone = m === "live" ? "live" : "track"; iconIndex = 0; tabIndex = 0;
         streamQ = null; qFor = null; qAsked = false;
@@ -157,7 +157,7 @@
         clearSkipPill(true);
         rateOpen = false;
         if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
-        scrub = null; closePop(true);
+        scrub = null; touchSeek = null; closePop(true);
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
@@ -2057,7 +2057,7 @@
     }
 
     /* The bar, built once per video; a press only changes what moved */
-    var vb = null;
+    var vb = null, touchSeek = null;
     function vodTabs() {
         var t = [];
         if (vod.ep) {
@@ -2085,34 +2085,57 @@
     function drawVod() {
         if (!vod) return;
         if (!vb || vb.root.parentNode !== bar) buildVodBar();
-        var dur = TV.player.duration(), now = TV.player.position(), paused = TV.player.state() === "PAUSED";
-        var pos = scrub ? scrub.target : now, pct = dur ? TV.clamp(pos / dur, 0, 1) * 100 : 0, nowPct = dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
-        put("pp", paused, function (p) { vb.pp.innerHTML = p ? TV.icon("pause", 22) : ""; });
-        put("now", TV.duration(pos), function (t) { vb.now.textContent = t; });
-        put("left", "-" + TV.duration(Math.max(0, dur - pos)), function (t) { vb.left.textContent = t; });
-        put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
-        put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
-        // the bar's width, measured once it is laid out (0 while hidden is not kept) and again after a rotation or resize
-        if (!vb.w) vb.w = vb.dot.parentNode.offsetWidth || 0;
-        var x = Math.round((vb.w || 1700) * pct / 100);
-        put("dot", x, function (px) { vb.dot.style.transform = "translate3d(" + px + "px,0,0)"; });
-        put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
-        if (scrub) {
-            var d = Math.round(scrub.target - now);
-            vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
-            vb.bubble.style.transform = "translate3d(" + x + "px,0,0) translateX(-50%)";
-            vb.bt.textContent = TV.duration(scrub.target);
-            vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
-        }
+        put("pp", TV.player.state() === "PAUSED", function (p) { vb.pp.innerHTML = p ? TV.icon("pause", 22) : ""; });
+        drawTimeline();
         put("zone", zone + iconIndex + "/" + tabIndex, function () {
             vb.icons.forEach(function (b, i) { b.classList.toggle("is-focused", zone === "icons" && i === iconIndex); });
             vb.tabs.forEach(function (b, i) { b.classList.toggle("is-focused", zone === "tabs" && i === tabIndex); });
             bar.classList.toggle("is-track", zone === "track");
         });
     }
+    function drawTimeline() {
+        // A finger previews one position for the time, white bar and dot. Remote scrubbing
+        // keeps the played portion visible and shows the proposed jump as a separate range.
+        var dur = touchSeek ? touchSeek.duration : TV.player.duration();
+        var now = touchSeek ? touchSeek.target : TV.player.position();
+        var nowPct = dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
+        var pos = scrub ? scrub.target : now;
+        var pct = scrub && dur ? TV.clamp(pos / dur, 0, 1) * 100 : nowPct;
+        put("now", TV.duration(pos), function (t) { vb.now.textContent = t; });
+        put("left", "-" + TV.duration(Math.max(0, dur - pos)), function (t) { vb.left.textContent = t; });
+        put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
+        put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
+        put("dot", pct.toFixed(2), function (w) { vb.dot.style.left = w + "%"; });
+        put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
+        if (scrub) {
+            var d = Math.round(scrub.target - now);
+            vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
+            vb.bubble.style.left = pct + "%";
+            vb.bt.textContent = TV.duration(scrub.target);
+            vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
+        }
+    }
+    function previewTouchSeek(ratio) {
+        if (!open || mode !== "vod" || !vb || scrub) return;
+        if (!touchSeek) {
+            var dur = TV.player.duration();
+            if (!dur) return;
+            touchSeek = { duration: dur };
+            show(0);
+        }
+        touchSeek.target = ratio * touchSeek.duration;
+        drawTimeline();
+    }
+    function endTouchSeek(cancelled) {
+        if (!touchSeek) return;
+        var target = touchSeek.target;
+        touchSeek = null;
+        if (!cancelled && voiceSeek(target)) return;
+        drawVod(); show();
+    }
     function drawBar() { if (mode === "live") drawLive(); else drawVod(); }
     TV.onLayout = TV.onLayout || [];
-    TV.onLayout.push(function () { if (vb) { vb.w = 0; vb.last.dot = null; if (open && mode === "vod") { drawVod(); positionSkip(); } } });
+    TV.onLayout.push(function () { if (vb && open && mode === "vod") { drawVod(); positionSkip(); } });
 
     /* ---------- moving in the video: a cursor on the timeline, one jump when you stop ----------
        The picture keeps playing while you choose. Measured on the M8: pausing first made Samsung's player
@@ -2516,6 +2539,7 @@
         live: live, vod: vodPlay, isOpen: function () { return open; }, buffering: buffering, error: error, number: number,
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
+        previewTouchSeek: previewTouchSeek, endTouchSeek: endTouchSeek,
         touchBack: function () {
             if (!open || TV.topNav() !== screen) return false;
             if (pop || scrub || rateOpen || zone === "next" || root.classList.contains("has-list")) {

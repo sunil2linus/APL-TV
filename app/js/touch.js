@@ -44,6 +44,10 @@
        were on; on Home already, up to the top (js/vodview.js homeTap). */
     function goTab(id) {
         if (!TV.shell || !TV.shell.go) return;
+        if (TV.views && TV.views[id]) {
+            if (TV.person && TV.person.isOpen()) TV.person.close();
+            if (TV.detail && TV.detail.isOpen()) TV.detail.dismiss();
+        }
         var hv = TV.views && TV.views.home;
         if (id === "home" && hv && hv.homeTap) {
             var already = !!(TV.shell.current && TV.shell.current() === "home");
@@ -236,7 +240,7 @@
     }
 
     /* ---------- Draggable touch seekbar for fullscreen VOD playback ---------- */
-    var seekTrack = null, seekRatio = -1;
+    var seekTrack = null;
     function findSeekTrack(target, clientX, clientY) {
         var osdEl = TV.$("osd");
         if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("is-shown") || !osdEl.classList.contains("osd--vod")) return null;
@@ -252,24 +256,8 @@
         return tr;
     }
     function updateSeekVisual(track, clientX) {
-        if (!track || !track.getBoundingClientRect) return -1;
         var rect = track.getBoundingClientRect();
-        var ratio = Math.max(0, Math.min(1, (clientX - rect.left) / (rect.width || 1)));
-        var fill = track.querySelector("i");
-        var thumb = track.querySelector("u");
-        var pct = (ratio * 100).toFixed(2) + "%";
-        if (fill) fill.style.width = pct;
-        if (thumb) thumb.style.left = pct;
-        return ratio;
-    }
-    function commitSeek(ratio) {
-        if (ratio < 0 || !TV.player || !TV.player.duration) return;
-        var dur = TV.player.duration();
-        if (dur <= 0) return;
-        var sec = ratio * dur;
-        if (TV.osd && TV.osd.seekTo) TV.osd.seekTo(sec);
-        else if (TV.osd && TV.osd.voice && TV.osd.voice.seekTo) TV.osd.voice.seekTo(sec);
-        else if (TV.player.seekTo) TV.player.seekTo(sec);
+        if (rect.width > 0) TV.osd.previewTouchSeek(TV.clamp((clientX - rect.left) / rect.width, 0, 1));
     }
 
     var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
@@ -551,8 +539,7 @@
         TV.keyAt = Date.now();
         if (TV.saver && TV.saver.isOn && TV.saver.isOn() && TV.saver.wake) { TV.saver.wake(); }
         stopInertia();
-        seekTrack = null;
-        seekRatio = -1;
+        if (seekTrack) endTouch(true);
         if (!e.touches || e.touches.length !== 1) {
             touchTracking = false;
             return;
@@ -571,7 +558,7 @@
         var st = findSeekTrack(e.target, t.clientX, t.clientY);
         if (st) {
             seekTrack = st;
-            seekRatio = updateSeekVisual(st, t.clientX);
+            updateSeekVisual(st, t.clientX);
             touchTracking = true;
             touchDragged = false;
             return;
@@ -611,7 +598,7 @@
         var t = e.touches[0];
         if (seekTrack) {
             if (e.cancelable) e.preventDefault();
-            seekRatio = updateSeekVisual(seekTrack, t.clientX);
+            updateSeekVisual(seekTrack, t.clientX);
             touchDragged = true;
             lastDragAt = Date.now();
             TV.keyAt = lastDragAt;
@@ -702,11 +689,9 @@
         touchTracking = false;
         if (seekTrack) {
             cancelDragRaf();
-            var r = seekRatio;
             seekTrack = null;
-            seekRatio = -1;
             lastDragAt = Date.now();
-            if (!cancelled) commitSeek(r);
+            TV.osd.endTouchSeek(cancelled);
             return;
         }
         if (touchDragged && activeScroller) {
@@ -1236,7 +1221,7 @@
         searchBtn.addEventListener("click", function (ev) {
             ev.stopPropagation();
             closeDrawer();
-            if (TV.shell && TV.shell.go) TV.shell.go("search", true);
+            goTab("search");
         });
         mTop.appendChild(menuBtn);
         mTop.appendChild(mTitle);
@@ -1412,7 +1397,7 @@
             syncBackBtn();
         }
         // The layout's size changed (a rotation, split screen): a glide in progress stops, and each screen that keeps
-        // measured sizes (See All's line step, the seek bar's width…) measures again once the new layout is drawn
+        // measured sizes (such as See All's line step) measures again once the new layout is drawn
         var lk = w + "x" + h + (isPort ? "p" : "");
         if (layoutKey && lk !== layoutKey) {
             stopInertia(); setMoving(false);

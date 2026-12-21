@@ -165,15 +165,24 @@
     }
 
     function close() {
+        if (history.length) { var prev = history.pop(); playSeq++; token++; open(prev, { back: true }); return; }
+        dismiss();
+        if (TV.shell) TV.shell.refreshView();
+    }
+
+    // A tab selection leaves the whole stack without reopening each recommendation.
+    function dismiss() {
+        if (!isOpen) return;
+        history = [];
         playSeq++;
-        if (history.length) { var prev = history.pop(); token++; open(prev, { back: true }); return; }
         token++;
         lastClosed = item;
         isOpen = false;
         root.classList.remove("is-open");
         TV.popNav(screen);
-        if (onCloseCb) onCloseCb();
-        if (TV.shell) TV.shell.refreshView();
+        var cb = onCloseCb;
+        onCloseCb = null;
+        if (cb) cb();
     }
 
     /* ---------- the saga and "More Like This", found in your catalog ---------- */
@@ -1163,7 +1172,7 @@
     // your Stremio addons were found to play more titles: the rows under the title are made again
     D.onChange(function (w) { if (w === "virtual" && isOpen && meta) { extraLists = {}; loadExtras(token); } });
 
-    TV.detail = { open: open, close: close, isOpen: function () { return isOpen; },
+    TV.detail = { open: open, close: close, dismiss: dismiss, isOpen: function () { return isOpen; },
         play: function (it, start) { if (it.kind === "movie") { item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start); } else open(it); },
         /* Another version of what is playing (its sound in your language): the movie, or the same episode, at that moment */
         playVersion: function (v, ep, pos) {
