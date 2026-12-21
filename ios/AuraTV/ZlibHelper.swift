@@ -1,5 +1,4 @@
 import Foundation
-import zlib
 
 enum ZlibHelper {
     /// Decompresses a gzip (RFC 1952) buffer using libz.
@@ -7,15 +6,15 @@ enum ZlibHelper {
         guard data.count >= 2, data[data.startIndex] == 0x1f, data[data.startIndex + 1] == 0x8b else {
             return nil
         }
-        return inflate(data, windowBits: 15 + 32)
+        return decompress(data, windowBits: 15 + 32)
     }
 
     /// Decompresses a raw DEFLATE stream (windowBits = -15), as stored inside ZIP entries.
     static func inflateRaw(_ data: Data) -> Data? {
-        inflate(data, windowBits: -MAX_WBITS)
+        decompress(data, windowBits: -MAX_WBITS)
     }
 
-    private static func inflate(_ data: Data, windowBits: Int32) -> Data? {
+    private static func decompress(_ data: Data, windowBits: Int32) -> Data? {
         guard !data.isEmpty else { return Data() }
         var stream = z_stream()
         var status = inflateInit2_(&stream, windowBits, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
@@ -35,7 +34,7 @@ enum ZlibHelper {
                 let produced = chunk.withUnsafeMutableBufferPointer { outBuf -> Int in
                     stream.next_out = outBuf.baseAddress
                     stream.avail_out = uInt(chunkSize)
-                    status = zlib.inflate(&stream, Z_NO_FLUSH)
+                    status = inflate(&stream, Z_NO_FLUSH)
                     return chunkSize - Int(stream.avail_out)
                 }
                 if produced > 0 {

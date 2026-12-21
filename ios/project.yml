@@ -7,6 +7,7 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
+    SWIFT_STRICT_CONCURRENCY: minimal
     MARKETING_VERSION: "1.5.0"
     CURRENT_PROJECT_VERSION: "75"
     ENABLE_BITCODE: NO
@@ -17,7 +18,7 @@ settings:
 packages:
   KSPlayer:
     url: https://github.com/kingslay/KSPlayer.git
-    branch: main
+    exactVersion: "2.3.4"
 targets:
   AuraTV:
     type: application
@@ -34,6 +35,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sunil2linus.auratv
         TARGETED_DEVICE_FAMILY: "1,2"
         INFOPLIST_FILE: AuraTV/Info.plist
+        SWIFT_OBJC_BRIDGING_HEADER: AuraTV/AuraTV-Bridging-Header.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: YES

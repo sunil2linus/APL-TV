@@ -42,7 +42,7 @@ enum TorrentScraper {
     private static let idxSourceRe = try! NSRegularExpression(pattern: "(?:\u{2699}\u{FE0F}?|\u{1F517})\\s*([^\\n]+)")
     private static let idxResRe = try! NSRegularExpression(pattern: "(?i)(?<![A-Za-z0-9])(2160p|4k|uhd|1080p|720p)(?![A-Za-z0-9])")
 
-    struct Hit {
+    struct Hit: Sendable {
         let hash: String
         let title: String
         let sizeBytes: Int64
@@ -50,7 +50,7 @@ enum TorrentScraper {
         let source: String
     }
 
-    struct ScrapeResult {
+    struct ScrapeResult: @unchecked Sendable {
         let streams: [[String: Any]]
         let incomplete: Bool
         let retryAt: Int64
@@ -70,7 +70,7 @@ enum TorrentScraper {
         }
     }
 
-    private final class ScrapeProgress {
+    private final class ScrapeProgress: @unchecked Sendable {
         private let lock = NSLock()
         private var incomplete = false
         private var hostErr = false
@@ -127,7 +127,41 @@ enum TorrentScraper {
     private static var hostFailCycles: [String: Int] = [:]
     private static var holdsLoaded = false
     private static var mfFailedAt: Int64 = 0
-    private static let scrapeSem = DispatchSemaphore(value: 4)
+    private actor ScrapeGate {
+        private var available: Int
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        init(limit: Int) {
+            self.available = limit
+        }
+
+        func acquire() async {
+            if available > 0 {
+                available -= 1
+                return
+            }
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+
+        func release() {
+            if !waiters.isEmpty {
+                let next = waiters.removeFirst()
+                next.resume()
+            } else {
+                available += 1
+            }
+        }
+    }
+
+    private static let scrapeGate = ScrapeGate(limit: 4)
+
+    private static func withStateLock<T>(_ body: () throws -> T) rethrows -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return try body()
+    }
 
     static func credentialsChanged() {
         stateLock.lock()
@@ -196,14 +230,17 @@ enum TorrentScraper {
         let hasTb = DebridClient.hasTb()
         let hasRd = DebridClient.hasRd()
 
-        stateLock.lock()
-        let gen = credentialGeneration
-        let cacheKey = "\(gen)|\(isSeries ? "s" : "m")|\(cleanImdb)|\(cleanTitle.lowercased())|\(year)|\(season)|\(episode)|\(hasTb ? 1 : 0)\(hasRd ? 1 : 0)"
-        if let cached = scrapeCache[cacheKey], (nowMs() - cached.at) < cached.ttl {
-            stateLock.unlock()
-            return cached.result
+        let (cacheKey, cachedResult): (String, ScrapeResult?) = withStateLock {
+            let gen = credentialGeneration
+            let key = "\(gen)|\(isSeries ? "s" : "m")|\(cleanImdb)|\(cleanTitle.lowercased())|\(year)|\(season)|\(episode)|\(hasTb ? 1 : 0)\(hasRd ? 1 : 0)"
+            if let cached = scrapeCache[key], (nowMs() - cached.at) < cached.ttl {
+                return (key, cached.result)
+            }
+            return (key, nil)
         }
-        stateLock.unlock()
+        if let cachedResult = cachedResult {
+            return cachedResult
+        }
 
         if background && !hasRd {
             let retry = DebridClient.tbRetryAt(background: true)
@@ -268,13 +305,37 @@ enum TorrentScraper {
         }
         guard !jobs.isEmpty else { return progress.result([]) }
 
-        let gotSlot = scrapeSem.wait(timeout: .now() + .milliseconds(Int(deadlineMs))) == .success
-        guard gotSlot else {
-            progress.hardFail()
-            return progress.result([])
-        }
-        defer { scrapeSem.signal() }
+        await scrapeGate.acquire()
+        let result = await runScrapeJobs(
+            jobs: jobs,
+            cacheKey: cacheKey,
+            cleanImdb: cleanImdb,
+            isSeries: isSeries,
+            season: season,
+            episode: episode,
+            hasTb: hasTb,
+            hasRd: hasRd,
+            background: background,
+            startedAt: startedAt,
+            progress: progress
+        )
+        await scrapeGate.release()
+        return result
+    }
 
+    private static func runScrapeJobs(
+        jobs: [@Sendable () async -> [Hit]],
+        cacheKey: String,
+        cleanImdb: String,
+        isSeries: Bool,
+        season: Int,
+        episode: Int,
+        hasTb: Bool,
+        hasRd: Bool,
+        background: Bool,
+        startedAt: Int64,
+        progress: ScrapeProgress
+    ) async -> ScrapeResult {
         var deduped: [String: Hit] = [:]
         var tbChecked = Set<String>()
         var tbCachedSoFar = Set<String>()
@@ -544,16 +605,14 @@ enum TorrentScraper {
         let key = "mf|\(origin)"
         let store = UserDefaults(suiteName: indexSuite) ?? .standard
         if let saved = store.string(forKey: key), !saved.isEmpty { return saved }
-        stateLock.lock()
-        let tooSoon = (nowMs() - mfFailedAt) < 30 * 60 * 1000
-        stateLock.unlock()
+        let tooSoon = withStateLock { (nowMs() - mfFailedAt) < 30 * 60 * 1000 }
         if tooSoon { return "" }
         guard let body = await httpPostJson("\(origin)/encrypt-user-data", body: Data("{}".utf8), progress: ScrapeProgress()),
               let d = body.data(using: .utf8),
               let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
               let secret = (obj["encrypted_str"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !secret.isEmpty else {
-            stateLock.lock(); mfFailedAt = nowMs(); stateLock.unlock()
+            withStateLock { mfFailedAt = nowMs() }
             return ""
         }
         store.set(secret, forKey: key)

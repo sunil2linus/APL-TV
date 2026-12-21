@@ -7,8 +7,8 @@ import KSPlayer
 /// behind Aura TV's AVPlay-compatible JS event contract (__aplEvent / __aplSync).
 final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     private let container: UIView
-    private weak var eventHandler: ((String, String?) -> Void)?
-    private weak var statePusher: (([String: Any]) -> Void)?
+    private let eventHandler: (String, String?) -> Void
+    private let statePusher: ([String: Any]) -> Void
 
     private var playerLayer: KSPlayerLayer?
     private var currentURL: URL?
@@ -41,7 +41,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     private var videoJson = "{}"
     private var statsJson = "{}"
 
-    private var remoteConfigured = false
     private var statsTimer: Timer?
 
     init(container: UIView,
@@ -111,7 +110,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
 
             let options = KSOptions()
             options.hardwareDecode = true
-            options.isAutoPlay = false
+            options.registerRemoteControll = false
+            options.videoDelay = -Double(self.audioDelayMs) / 1000.0
             options.startPlayTime = self.pendingStartMs > 0 ? Double(self.pendingStartMs) / 1000.0 : 0
             options.userAgent = self.pendingUserAgent ?? "Aura TV (iOS)"
             options.display = .plane
@@ -120,8 +120,9 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             }
 
             VodTrace.log("KSP", "open startMs=\(self.pendingStartMs)")
-            let layer = KSPlayerLayer(url: url, options: options, delegate: self)
+            let layer = KSPlayerLayer(url: url, isAutoPlay: false, options: options, delegate: self)
             self.playerLayer = layer
+            layer.player.contentMode = self.fillMode ? .scaleAspectFill : .scaleAspectFit
             self.container.isHidden = false
             if let pView = layer.player.view {
                 pView.frame = self.container.bounds
@@ -131,6 +132,8 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             }
             self.applyLayout(viewportW: self.container.superview?.bounds.width ?? 1920,
                              viewportH: self.container.superview?.bounds.height ?? 1080)
+            self.setupRemoteCommands()
+            layer.prepareToPlay()
             self.setIdleDisabled(true)
             self.startStatsTimer()
             self.updateNowPlaying()
@@ -254,14 +257,18 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
     }
 
+    private func selectTrackOn(_ player: some MediaPlayerProtocol, _ track: some MediaPlayerTrack) {
+        player.select(track: track)
+    }
+
     func selectTrack(type: String, index: Int) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, let player = self.playerLayer?.player else { return }
             if type == "AUDIO", index >= 0 && index < self.audioTracks.count {
-                player.select(track: self.audioTracks[index])
+                self.selectTrackOn(player, self.audioTracks[index])
             } else if type == "TEXT", index >= 0 && index < self.textTracks.count {
                 self.subtitlesEnabled = true
-                player.select(track: self.textTracks[index])
+                self.selectTrackOn(player, self.textTracks[index])
             }
             self.refreshTracks()
         }
@@ -272,7 +279,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             guard let self = self, let player = self.playerLayer?.player else { return }
             if index >= 0 && index < self.videoTracks.count {
                 self.videoOverride = index
-                player.select(track: self.videoTracks[index])
+                self.selectTrackOn(player, self.videoTracks[index])
             } else {
                 self.videoOverride = -1
             }
@@ -291,7 +298,12 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     func setAudioDelay(ms: Int) {
-        audioDelayMs = max(-2000, min(2000, ms))
+        let clamped = max(-2000, min(2000, ms))
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.audioDelayMs = clamped
+            self.playerLayer?.options.videoDelay = -Double(clamped) / 1000.0
+        }
     }
 
     func suspend() {
@@ -312,76 +324,80 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     func release() {
-        teardownLayer()
+        if Thread.isMainThread {
+            teardownLayer()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.teardownLayer()
+            }
+        }
         setIdleDisabled(false)
     }
 
     // MARK: - KSPlayerLayerDelegate
 
+    @MainActor
     func player(layer: KSPlayerLayer, state: KSPlayerState) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, layer === self.playerLayer else { return }
-            switch state {
-            case .buffering:
-                self.emit("buffering", "true")
-            case .readyToPlay:
-                let dur = layer.player.duration
-                self.durationMs = (dur.isFinite && dur > 0) ? dur * 1000.0 : 0
-                self.refreshTracks()
-                if !self.prepared {
-                    self.prepared = true
-                    VodTrace.log("KSP", "ready durMs=\(Int(self.durationMs))")
-                    self.pushMirror()
-                    self.emit("prepared", nil)
-                    if self.wantPlay { layer.play() }
-                }
-                self.emit("buffering", "false")
-                self.updateNowPlaying()
-            case .bufferFinished:
-                self.emit("buffering", "false")
-            case .playedToTheEnd:
-                self.emit("ended", nil)
-                self.setIdleDisabled(false)
-            case .paused:
-                self.updateNowPlaying()
-            case .error:
-                self.emit("error", "\"PLAYBACK_ERROR\"")
-                self.setIdleDisabled(false)
-            default:
-                break
-            }
-        }
-    }
-
-    func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, layer === self.playerLayer else { return }
-            if totalTime.isFinite && totalTime > 0 {
-                self.durationMs = totalTime * 1000.0
-            }
-            if currentTime.isFinite && currentTime >= 0 {
-                self.positionMs = currentTime * 1000.0
+        guard layer === self.playerLayer else { return }
+        switch state {
+        case .buffering:
+            self.emit("buffering", "true")
+        case .readyToPlay:
+            let dur = layer.player.duration
+            self.durationMs = (dur.isFinite && dur > 0) ? dur * 1000.0 : 0
+            self.refreshTracks()
+            if !self.prepared {
+                self.prepared = true
+                VodTrace.log("KSP", "ready durMs=\(Int(self.durationMs))")
                 self.pushMirror()
-                self.emit("time", String(Int64(self.positionMs)))
+                self.emit("prepared", nil)
+                if self.wantPlay { layer.play() }
             }
-        }
-    }
-
-    func player(layer: KSPlayerLayer, finish error: Error?) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, layer === self.playerLayer else { return }
-            if let error = error {
-                VodTrace.log("KSP", "finish error: \(error.localizedDescription)")
-                let quoted = VodTrace.jsonString([error.localizedDescription])
-                let inner = String(quoted.dropFirst().dropLast())
-                self.emit("error", inner)
-            } else {
-                self.emit("ended", nil)
-            }
+            self.emit("buffering", "false")
+            self.updateNowPlaying()
+        case .bufferFinished:
+            self.emit("buffering", "false")
+        case .playedToTheEnd:
+            self.emit("ended", nil)
             self.setIdleDisabled(false)
+        case .paused:
+            self.updateNowPlaying()
+        case .error:
+            self.emit("error", "\"PLAYBACK_ERROR\"")
+            self.setIdleDisabled(false)
+        default:
+            break
         }
     }
 
+    @MainActor
+    func player(layer: KSPlayerLayer, currentTime: TimeInterval, totalTime: TimeInterval) {
+        guard layer === self.playerLayer else { return }
+        if totalTime.isFinite && totalTime > 0 {
+            self.durationMs = totalTime * 1000.0
+        }
+        if currentTime.isFinite && currentTime >= 0 {
+            self.positionMs = currentTime * 1000.0
+            self.pushMirror()
+            self.emit("time", String(Int64(self.positionMs)))
+        }
+    }
+
+    @MainActor
+    func player(layer: KSPlayerLayer, finish error: Error?) {
+        guard layer === self.playerLayer else { return }
+        if let error = error {
+            VodTrace.log("KSP", "finish error: \(error.localizedDescription)")
+            let quoted = VodTrace.jsonString([error.localizedDescription])
+            let inner = String(quoted.dropFirst().dropLast())
+            self.emit("error", inner)
+        } else {
+            self.emit("ended", nil)
+        }
+        self.setIdleDisabled(false)
+    }
+
+    @MainActor
     func player(layer: KSPlayerLayer, bufferedCount: Int, consumeTime: TimeInterval) {
         // Required KSPlayerLayerDelegate conformance (no-op)
     }
@@ -421,28 +437,31 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         }
 
         for (i, t) in audioTracks.enumerated() {
+            let lang = t.languageCode ?? t.language ?? ""
+            let ch = t.audioStreamBasicDescription.map { $0.mChannelsPerFrame > 0 ? String(Int($0.mChannelsPerFrame)) : "" } ?? ""
             let extra: [String: Any] = [
-                "language": t.language ?? "",
+                "language": lang,
                 "fourCC": t.name,
                 "label": t.name,
-                "channels": ""
+                "channels": ch
             ]
             let entry: [String: Any] = ["index": i, "type": "AUDIO", "extra_info": VodTrace.jsonString(extra)]
             all.append(entry)
             if t.isEnabled { cur.append(entry) }
-            summaryParts.append("audio \(t.language ?? "") \(t.name)")
+            summaryParts.append("audio \(lang) \(t.name)")
         }
 
         for (i, t) in textTracks.enumerated() {
+            let lang = t.languageCode ?? t.language ?? ""
             let extra: [String: Any] = [
-                "language": t.language ?? "",
+                "language": lang,
                 "label": t.name,
                 "fourCC": "sub"
             ]
             let entry: [String: Any] = ["index": i, "type": "TEXT", "extra_info": VodTrace.jsonString(extra)]
             all.append(entry)
             if t.isEnabled { cur.append(entry) }
-            summaryParts.append("text \(t.language ?? "") \(t.name)")
+            summaryParts.append("text \(lang) \(t.name)")
         }
 
         tracksJson = VodTrace.jsonString(all)
@@ -468,18 +487,33 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
             if v.nominalFrameRate > 0 { s["fps"] = Double(v.nominalFrameRate) }
             s["vcodec"] = v.name
             if v.bitRate > 0 { s["vbitrate"] = Int(v.bitRate) }
+            if let dovi = v.dovi {
+                s["hdr"] = "Dolby Vision P\(dovi.dv_profile)"
+            } else if let dr = v.dynamicRange {
+                switch dr {
+                case .dolbyVision: s["hdr"] = "Dolby Vision"
+                case .hdr10: s["hdr"] = "HDR10"
+                case .hlg: s["hdr"] = "HLG"
+                default: break
+                }
+            }
         }
         if let a = audioTracks.first(where: { $0.isEnabled }) ?? audioTracks.first {
             s["acodec"] = a.name
             if a.bitRate > 0 { s["abitrate"] = Int(a.bitRate) }
+            if let asbd = a.audioStreamBasicDescription {
+                if asbd.mChannelsPerFrame > 0 { s["channels"] = Int(asbd.mChannelsPerFrame) }
+                if asbd.mSampleRate > 0 { s["sampleRate"] = Int(asbd.mSampleRate.rounded()) }
+            }
         }
-        let dyn = player.dynamicInfo
         let bufSec = max(0, player.playableTime - player.currentPlaybackTime)
         s["buffered"] = bufSec
-        if dyn.bytesRead > 0 && dyn.displayFPS > 0 {
-            s["bandwidth"] = Int64(dyn.bytesRead)
+        if let dyn = player.dynamicInfo {
+            if dyn.bytesRead > 0 && dyn.displayFPS > 0 {
+                s["bandwidth"] = Int64(dyn.bytesRead)
+            }
+            if dyn.droppedVideoFrameCount > 0 { s["dropped"] = Int(dyn.droppedVideoFrameCount) }
         }
-        if dyn.droppedVideoFrameCount > 0 { s["dropped"] = Int(dyn.droppedVideoFrameCount) }
         statsJson = VodTrace.jsonString(s)
         pushMirror()
     }
@@ -497,7 +531,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
         if let layer = playerLayer {
             layer.pause()
             layer.player.view?.removeFromSuperview()
-            layer.prepareToDeinit()
+            layer.stop()
             playerLayer = nil
         }
     }
@@ -505,9 +539,13 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     // MARK: - Lock Screen / Control Center (MPNowPlayingInfoCenter)
 
     private func setupRemoteCommands() {
-        guard !remoteConfigured else { return }
-        remoteConfigured = true
         let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.removeTarget(nil)
+        cc.pauseCommand.removeTarget(nil)
+        cc.togglePlayPauseCommand.removeTarget(nil)
+        cc.skipForwardCommand.removeTarget(nil)
+        cc.skipBackwardCommand.removeTarget(nil)
+        cc.changePlaybackPositionCommand.removeTarget(nil)
         cc.playCommand.addTarget { [weak self] _ in self?.play(); return .success }
         cc.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
         cc.togglePlayPauseCommand.addTarget { [weak self] _ in
@@ -554,7 +592,7 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     private func pushMirror() {
-        statePusher?([
+        statePusher([
             "duration": durationMs,
             "position": positionMs,
             "tracks": tracksJson,
@@ -565,6 +603,6 @@ final class KSPlayerEngine: NSObject, KSPlayerLayerDelegate {
     }
 
     private func emit(_ name: String, _ arg: String?) {
-        eventHandler?(name, arg)
+        eventHandler(name, arg)
     }
 }

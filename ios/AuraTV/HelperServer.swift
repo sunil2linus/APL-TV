@@ -71,7 +71,7 @@ final class HelperServer {
     private final class TsRec {
         let id: String; let streamUrl: String; var err = ""; var segs: [TsSeg] = []; var next = 0
         var retries = 0; var total: Int64 = 0; var maxBytes: Int64; let started: Int64
-        var stopped = false; var live = false; var task: URLSessionDataTask?
+        var stopped = false; var live = false; var task: URLSessionDataTask?; var session: URLSession?
         init(id: String, streamUrl: String, maxBytes: Int64) {
             self.id = id; self.streamUrl = streamUrl; self.maxBytes = maxBytes
             self.started = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1200,6 +1200,7 @@ final class HelperServer {
         }
         tsLock.unlock()
         rec?.task?.cancel()
+        rec?.session?.invalidateAndCancel()
     }
 
     private func tsInfoJson() -> String {
@@ -1236,6 +1237,7 @@ final class HelperServer {
         var req = URLRequest(url: url)
         req.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let task = session.dataTask(with: req)
+        rec.session = session
         rec.task = task
         task.resume()
 

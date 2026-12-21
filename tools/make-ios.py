@@ -160,6 +160,31 @@ def stamp_info_plist(base_version, fork_num, full_version):
         plistlib.dump(plist, f, sort_keys=False)
 
 
+def run_logged(cmd, label):
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    lines = []
+    for line in proc.stdout:
+        sys.stdout.write(line)
+        lines.append(line.rstrip("\r\n"))
+    rc = proc.wait()
+    if rc != 0:
+        markers = ("error:", "fatal error:", "Undefined symbols", "ld:", "** BUILD FAILED **", "xcodebuild:")
+        matched = [ln for ln in lines if any(m in ln for m in markers)]
+        if not matched:
+            matched = [ln for ln in lines if ln.strip()][-25:]
+        for ln in matched[:40]:
+            safe = ln.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error::[{label}] {safe}", flush=True)
+        sys.exit(f"{label} failed with exit code {rc}")
+
+
 def build_ipa(full_version):
     if sys.platform != "darwin":
         sys.exit("--build requires macOS with xcodegen and Xcode")
@@ -168,7 +193,7 @@ def build_ipa(full_version):
         sys.exit("xcodegen not found on PATH (brew install xcodegen)")
 
     spec_path = os.path.join(IOS_DIR, "project.yml")
-    subprocess.check_call(["xcodegen", "generate", "--spec", spec_path])
+    run_logged(["xcodegen", "generate", "--spec", spec_path], "xcodegen")
 
     proj_path = os.path.join(IOS_DIR, "AuraTV.xcodeproj")
     derived_dir = os.path.join(IOS_DIR, "build")
@@ -187,7 +212,7 @@ def build_ipa(full_version):
         "PROVISIONING_PROFILE=",
         "build",
     ]
-    subprocess.check_call(cmd)
+    run_logged(cmd, "xcodebuild")
 
     app_bundle = os.path.join(derived_dir, "Build", "Products", "Release-iphoneos", "AuraTV.app")
     if not os.path.isdir(app_bundle):

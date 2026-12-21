@@ -2,7 +2,7 @@ import Foundation
 
 /// Per-provider/account traffic pacing, cooldowns, answer caching, and in-flight deduplication.
 /// Swift port of android/app/src/main/java/com/knikt/apltv/ProviderTraffic.java.
-final class ProviderTraffic {
+final class ProviderTraffic: @unchecked Sendable {
     static let batchSize = 45
     private static let backgroundPerMinute = 72
     private static let maxAnswers = 4096
@@ -122,40 +122,52 @@ final class ProviderTraffic {
         readingTask = nil
     }
 
-    func library(_ read: @escaping () async throws -> String) async throws -> String {
-        let task: Task<String, Error>
+    private func withLock<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
-        if let cached = libraryValue, clock() < libraryUntil {
-            libraryHits += 1
-            lock.unlock()
-            return cached
-        }
-        if let existing = readingTask {
-            joined += 1
-            task = existing
-            lock.unlock()
-        } else {
+        defer { lock.unlock() }
+        return try body()
+    }
+
+    func library(_ read: @escaping () async throws -> String) async throws -> String {
+        let existingResult: String?
+        let task: Task<String, Error>
+        switch withLock({ () -> (String?, Task<String, Error>?) in
+            if let cached = libraryValue, clock() < libraryUntil {
+                libraryHits += 1
+                return (cached, nil)
+            }
+            if let existing = readingTask {
+                joined += 1
+                return (nil, existing)
+            }
             let newTask = Task<String, Error> {
                 do {
                     let val = try await read()
-                    self.lock.lock()
-                    if val.count <= 524_288 {
-                        self.libraryValue = val
-                        self.libraryUntil = self.clock() + Self.libraryTtlMs
+                    self.withLock {
+                        if val.count <= 524_288 {
+                            self.libraryValue = val
+                            self.libraryUntil = self.clock() + Self.libraryTtlMs
+                        }
+                        self.readingTask = nil
                     }
-                    self.readingTask = nil
-                    self.lock.unlock()
                     return val
                 } catch {
-                    self.lock.lock()
-                    self.readingTask = nil
-                    self.lock.unlock()
+                    self.withLock {
+                        self.readingTask = nil
+                    }
                     throw error
                 }
             }
             readingTask = newTask
-            task = newTask
-            lock.unlock()
+            return (nil, newTask)
+        }) {
+        case (let cached?, _):
+            existingResult = cached
+            return existingResult!
+        case (_, let t?):
+            task = t
+        default:
+            fatalError("Unreachable library state")
         }
         return try await task.value
     }
@@ -167,56 +179,49 @@ final class ProviderTraffic {
 
         do {
             while i < unique.count {
-                var batch: [String] = []
-                lock.lock()
-                let now = clock()
-                while i < unique.count && batch.count < Self.batchSize {
-                    let h = unique[i]
-                    i += 1
-                    if let ans = answers[h], ans.until > now, (ans.hit || background) {
-                        savedHashes += 1
-                        if ans.hit { out.insert(h) }
-                    } else if let inflight = checking[h] {
-                        joined += 1
-                        if let idx = waiting.firstIndex(where: { $0.0 == inflight }) {
-                            waiting[idx].1.append(h)
+                let nextStep: ([String], Task<Set<String>, Error>)? = try withLock {
+                    var batch: [String] = []
+                    let now = clock()
+                    while i < unique.count && batch.count < Self.batchSize {
+                        let h = unique[i]
+                        i += 1
+                        if let ans = answers[h], ans.until > now, (ans.hit || background) {
+                            savedHashes += 1
+                            if ans.hit { out.insert(h) }
+                        } else if let inflight = checking[h] {
+                            joined += 1
+                            if let idx = waiting.firstIndex(where: { $0.0 == inflight }) {
+                                waiting[idx].1.append(h)
+                            } else {
+                                waiting.append((inflight, [h]))
+                            }
                         } else {
-                            waiting.append((inflight, [h]))
+                            batch.append(h)
                         }
-                    } else {
-                        batch.append(h)
                     }
-                }
-                if batch.isEmpty {
-                    lock.unlock()
-                    continue
-                }
-                do {
+                    if batch.isEmpty { return nil }
                     try allowLocked(background: background)
-                } catch {
-                    lock.unlock()
-                    throw error
-                }
-                let batchCopy = batch
-                let task = Task<Set<String>, Error> {
-                    defer {
-                        self.lock.lock()
-                        for h in batchCopy { self.checking.removeValue(forKey: h) }
-                        self.lock.unlock()
+                    let batchCopy = batch
+                    let task = Task<Set<String>, Error> {
+                        defer {
+                            self.withLock {
+                                for h in batchCopy { self.checking.removeValue(forKey: h) }
+                            }
+                        }
+                        let hits = try await check(batchCopy)
+                        self.withLock {
+                            let ts = self.clock()
+                            for h in batchCopy {
+                                let isHit = hits.contains(h)
+                                self.putAnswerLocked(h, Answer(hit: isHit, until: ts + (isHit ? Self.hitTtlMs : Self.missTtlMs)))
+                            }
+                        }
+                        return hits
                     }
-                    let hits = try await check(batchCopy)
-                    self.lock.lock()
-                    let ts = self.clock()
-                    for h in batchCopy {
-                        let isHit = hits.contains(h)
-                        self.putAnswerLocked(h, Answer(hit: isHit, until: ts + (isHit ? Self.hitTtlMs : Self.missTtlMs)))
-                    }
-                    self.lock.unlock()
-                    return hits
+                    for h in batchCopy { checking[h] = task }
+                    return (batchCopy, task)
                 }
-                for h in batchCopy { checking[h] = task }
-                lock.unlock()
-
+                guard let (batchCopy, task) = nextStep else { continue }
                 let hits = try await task.value
                 for h in batchCopy where hits.contains(h) {
                     out.insert(h)
