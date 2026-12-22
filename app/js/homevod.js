@@ -536,8 +536,8 @@
     }
 
     function readCache(k) { try { return JSON.parse(global.localStorage.getItem(CACHE + k) || "null"); } catch (e) { return null; } }
-    function writeCache(k, list, pages) {
-        try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now(), list: list, pages: pages })); }
+    function writeCache(k, list, pages, partial) {
+        try { global.localStorage.setItem(CACHE + k, JSON.stringify({ at: Date.now() - (partial ? TTL - SEASON_AGAIN : 0), list: list, pages: pages })); }
         catch (e) { TV.log("homevod: cache " + k + ": " + e.message); }
     }
     var TMDB_GENRES = {
@@ -602,17 +602,28 @@
             return s;
         });
     }
-    function withNewSeason(results) {
+    var SEASON_AGAIN = 10 * 60000;      // a page with shows TMDB did not answer for is asked again this soon, not in 6 hours
+    function withNewSeason(results, tag) {
         var since = day(SEASON_DAYS), failed = 0, list = (results || []).filter(function (x) { return x && x.id && (x.poster_path || x.backdrop_path); });
         return Promise.all(list.map(function (x) {
             return seasonDate(x.id).then(function (s) {
                 if (s[0] < since) return null;
                 x._season = s;
                 return x;
-            }, function () { failed++; return null; });
+            }, function () {
+                failed++;
+                var c = seasonDates[x.id];      // no answer now: what it said last time still holds
+                if (!c || c[0] < since) return null;
+                x._season = c;
+                return x;
+            });
         })).then(function (out) {
             if (failed && failed === list.length) throw new Error("TMDB did not answer");
-            return out.filter(Boolean);
+            out = out.filter(Boolean);
+            out.failed = failed;
+            if (TV.vodTrace) TV.vodTrace("SEASONS", tag + " shows=" + list.length + " failed=" + failed + " new=" +
+                out.map(function (x) { return x.id + ":" + (x.name || "") + ":S" + x._season[1] + ":" + x._season[0]; }).join(", "));
+            return out;
         });
     }
     function seasonFeed(key, lang, votes, w, ex) {
@@ -979,7 +990,7 @@
         var reqUrl = f.collectionId ? feedUrl(f) : (feedUrl(f) + "&page=" + n);
         var pr = tmdb(reqUrl).then(function (j) {
             if (!j) throw new Error("TMDB did not answer");
-            return f.seasons ? withNewSeason(j.results).then(function (l) { return { results: l, total_pages: j.total_pages }; }) : j;
+            return f.seasons ? withNewSeason(j.results, f.key + " p" + n).then(function (l) { return { results: l, total_pages: j.total_pages, failed: l.failed }; }) : j;
         }).then(function (j) {
             delete inFlightPage[pk];
             var isCol = !!f.collectionId;
@@ -989,16 +1000,21 @@
             donePages[f.key][n] = 1;
             if (failedPages[f.key]) delete failedPages[f.key][n];
             // Keep the expired snapshot until fresh page one answers, then start a new catalog.
-            var replacing = n === 1 && replacePageOne[f.key];
+            var kept = null, replacing = n === 1 && replacePageOne[f.key];
             if (replacing) {
+                // shows TMDB did not answer for this time are not dropped: the kept ones come back below
+                if (j.failed) kept = (lists[f.key] || []).filter(function (r) { return r.sn && r.s >= day(SEASON_DAYS); });
                 delete lists[f.key];
                 delete replacePageOne[f.key];
             }
             var items = isCol ? (j.parts || []) : j.results;
             var added = appendFeedItems(f.key, items);
+            if (kept) kept.forEach(function (r) { if (!lists[f.key].some(function (o) { return o.id === r.id; })) lists[f.key].push(r); });
             var contig = contiguousDone(f.key);
             morePage[f.key] = (isCol || (totalPagesOf[f.key] && contig >= totalPagesOf[f.key])) ? -1 : contig;
-            writeCache(f.key, lists[f.key] || [], contig);
+            if (n === 1) f.partial = false;
+            if (j.failed) f.partial = true;
+            writeCache(f.key, lists[f.key] || [], contig, f.partial);
             return { ok: true, added: added, replacing: !!replacing, total: isCol ? 1 : (j.total_pages || 0) };
         }, function (err) {
             delete inFlightPage[pk];
@@ -1189,6 +1205,21 @@
         if (added && TV.vodTrace) TV.vodTrace("WAVE", "f=" + f.key + " added=" + added + " cap=" + cap + " refs=" + maxRefs + "/" + refs.length + " first=" + !!first);
         return added;
     }
+    // Why a show with a new season is in its row or not, for the Diagnostic Log (once per change)
+    var seasonTrace = {};
+    function traceSeasons(f, refs, mine, hits) {
+        if (!TV.vodTrace) return;
+        var copies = {};
+        hits.forEach(function (x) { if (x._ref) copies[x._ref.id] = 1; });
+        var line = refs.slice(0, 40).map(function (r) {
+            var known = TV.stremio ? TV.stremio.knownHas("series", r.id) : null;
+            return r.id + " " + String(r.t || r.o || "").slice(0, 24) + " S" + (r.sn || "?") + " " + (r.s || "") + " " +
+                (mine[r.id] ? "playlist" : known === true ? "source" : known === false ? "no source" : "not checked") + (copies[r.id] && !mine[r.id] ? " (copy left out)" : "");
+        }).join("; ");
+        if (seasonTrace[f.key] === line) return;
+        seasonTrace[f.key] = line;
+        TV.vodTrace("ROW", "f=" + f.key + " " + line);
+    }
     function itemsOf(f, max, first, readOnly) {
         var refs = lists[f.key] || [];
         if (max) refs = refs.slice(0, max);
@@ -1255,6 +1286,7 @@
                 out.push(x);
             });
             if (hasUnknown && !readOnly) queueFeedWave(f, first, mine);
+            if (f.seasons) traceSeasons(f, refs, mine, hits);
             return out;
         });
     }

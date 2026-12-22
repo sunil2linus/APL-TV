@@ -85,5 +85,18 @@ const pick = c => TV.homeConfig.save({ categories: [c], showRecommended: false }
     assert.deepEqual(await names('Latest Japanese Series'), ['Brand New', 'Older New']);
     down = new Set([8]);
     assert.deepEqual(await names('Latest Japanese Series'), ['Second', 'Brand New', 'Older New']);
+    // the answer was incomplete: asked again after minutes, not 6 hours, and then the missing show is back
+    const kept = () => JSON.parse(cache.get('aura_cache_v1_ns_ja_all')), agoMin = () => (Date.now() - kept().at) / 60000;
+    assert.ok(agoMin() > 340 && agoMin() < 355, 'next try in 10 minutes');
+    const later = () => { const c = kept(); c.at = 0; cache.set('aura_cache_v1_ns_ja_all', JSON.stringify(c)); };
+    down = new Set(); later();
+    assert.deepEqual(await names('Latest Japanese Series'), ['First', 'Second', 'Brand New', 'Older New']);
+    assert.ok(agoMin() < 1);
+    // a show already in the row stays when TMDB does not answer for it later (1.5.0.86 lost it for 6 hours)
+    const now = Date.now; Date.now = () => now() + 13 * 3600e3;
+    vm.runInContext('Date.now = () => ' + (now() + 13 * 3600e3), box);
+    down = new Set([8]); later();
+    assert.deepEqual(await names('Latest Japanese Series'), ['First', 'Second', 'Brand New', 'Older New']);
+    Date.now = now;
     console.log('OK new seasons');
 })().catch(e => { console.error(e); process.exitCode = 1; });

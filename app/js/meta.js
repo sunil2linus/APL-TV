@@ -259,27 +259,36 @@
             /* Kept in the language it was asked in: an app in Italian showed the French descriptions it kept from before
                (Reddit); one in another language is asked again */
             var savedLangOk = !saved || saved.none || !lh || !saved.olang || saved.olang === lh.code || saved.dub;
-            if (saved && saved.none && lh && !saved.dub) saved = null;      // a "not found" from before dubs were looked for
+            if (saved && saved.none && lh && saved.dub !== 2) saved = null;      // a "not found" from before dubs were looked for (2: by a season's year too)
             if (saved && savedLangOk && Date.now() - saved.at < MAX_AGE && (!tmdbId || String(saved.tmdbId) === String(tmdbId) || lh) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;
             var t = S.title(item.name || item.title), title = t.title || item.title, year = t.year || item.year;
             // "Signal Hindi Dubbed", "Signal - Hindi", "Hindi: Signal": the show's own name, without the words about the dub
             var bare = String(title || "").replace(DUB_WORDS, " ").replace(/^[\s:|\-]+|[\s:|\-]+$/g, "").replace(/\s+/g, " ") || title;
             /* A dub: "Signal" in a Hindi category is the Korean Signal. Taken when nothing in the hinted language fits, for the
                very same name (and year, when known). Never between Indian languages: those are other shows (Bigg Boss). */
-            function dubOf(names, olang, first) {
+            function dubOf(names, olang, first, anyYear) {
                 var y = parseInt(String(first || "").slice(0, 4), 10) || 0;
                 return !!olang && INDIAN.indexOf(olang) < 0 && INDIAN.indexOf(lh.code) >= 0 && names.some(function (n) { return n && S.fold(n) === S.fold(bare); }) &&
-                    (!year || !y || Math.abs(y - year) <= 1);
+                    (anyYear || !year || !y || Math.abs(y - year) <= 1);
+            }
+            // A playlist often gives the year of the season it added ("Signal", 2026): right when a season began that year
+            function dubShow(id, names, olang, first) {
+                if (dubOf(names, olang, first)) return Promise.resolve({ id: id });
+                if (kind !== "tv" || !dubOf(names, olang, first, true)) return Promise.resolve(null);
+                return tmdb("/tv/" + id, "language=" + TV.locale).then(function (d) {
+                    return (d && d.seasons || []).some(function (s) { return s.season_number > 0 && parseInt(s.air_date, 10) === +year; }) ? { id: id } : null;
+                });
             }
             function bySearch(own) {
                 return search(kind, title, year, lh).then(function (r) {
                     if (r || !lh) return r;
-                    if (own && dubOf([own.title, own.original], own.olang, own.year)) return { id: own.tmdbId };
-                    return search(kind, bare, year, null).then(function (d) {
-                        return d && dubOf([d.title || d.name, d.original_title || d.original_name], d.original_language, d.release_date || d.first_air_date) ? d : null;
+                    return (own ? dubShow(own.tmdbId, [own.title, own.original], own.olang, own.year) : Promise.resolve(null)).then(function (o) {
+                        return o || search(kind, bare, year, null).then(function (d) {
+                            return d && dubShow(d.id, [d.title || d.name, d.original_title || d.original_name], d.original_language, d.release_date || d.first_air_date);
+                        });
                     });
                 }).then(function (r) {
-                    if (!r) { var none = { none: true, at: Date.now(), dub: 1 }; TV.idb.set("meta:" + key, none); return none; }
+                    if (!r) { var none = { none: true, at: Date.now(), dub: 2 }; TV.idb.set("meta:" + key, none); return none; }
                     return details(kind, r.id).then(function (m) { if (m) { m.lang = TV.lang; if (lh && m.olang && m.olang !== lh.code) m.dub = 1; } TV.idb.set("meta:" + key, m); return m; });
                 });
             }

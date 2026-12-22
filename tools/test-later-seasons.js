@@ -31,14 +31,22 @@ async function streams() {
     sn = 2;                                     // Home learns of the new season: the old "no" no longer counts
     assert.equal(S.knownHas("series", 64840), null);
     asked.length = 0; assert.equal(await has(64840), true); assert.deepEqual(asked, [1, 2]);
-    cached = () => false; S.clearHas(); asked.length = 0;
+    // an episode the debrid service does not have yet leaves the show on Home
+    cached = () => false;
+    assert.equal((await S.versions(S.urlFor("series", "tt5332206:2:5"))).playable.length, 0);
+    assert.equal(S.knownHas("series", 64840), true);
+    S.clearHas(); asked.length = 0;
     assert.equal(await has(64840), false); assert.deepEqual(asked, [1, 2]);
     assert.equal(S.knownHas("series", 64840), false, "asked once, not at every redraw");
+    // Versions finds what Home did not: the show comes to Home
+    cached = s => s === 2;
+    assert.equal((await S.versions(S.urlFor("series", "tt5332206:2:3"))).playable.length, 1);
+    assert.equal(S.knownHas("series", 64840), true);
 }
 
 /* ---------- a dubbed IPTV copy opens as the show it is, so its sources can be looked for ---------- */
 async function dubs() {
-    const show = (id, name, orig, lang, year) => ({ id, name, original_name: orig, original_language: lang, first_air_date: year + "-01-22", vote_count: 90, external_ids: { imdb_id: "tt" + id } });
+    const show = (id, name, orig, lang, year) => ({ id, name, original_name: orig, original_language: lang, first_air_date: year + "-01-22", vote_count: 90, external_ids: { imdb_id: "tt" + id }, seasons: [{ season_number: 1, air_date: year + "-01-22" }, { season_number: 2, air_date: "2026-12-07" }] });
     const all = [show(64840, "Signal", "시그널", "ko", 2016), show(5, "Bigg Boss", "Bigg Boss", "ta", 2017)];
     async function look(name, cat, year, tmdbId, saved) {
         const idb = {}, kept = {};
@@ -61,6 +69,8 @@ async function dubs() {
     assert.equal((await look("Signal", "Hindi Dubbed Series", 2016, 0, { none: true, at: Date.now() })).id, 64840, "an old 'not found' is asked again");
     for (const n of ["Signal Hindi Dubbed", "Signal - Hindi", "Hindi: Signal", "Signal (Hindi)", "Signal S01 Hindi"]) assert.equal((await look(n, "Web Series", 0, 0)).id, 64840, n);
     assert.equal((await look("Signal", "Hindi Series", 2024, 0)).id, null, "another year is another show");
+    assert.equal((await look("Signal", "Hindi Series", 2026, 0)).id, 64840, "the year of its second season");
+    assert.equal((await look("Signal", "Hindi Series", 2026, 64840)).id, 64840, "the same with the provider's id");
     assert.equal((await look("Bigg Boss", "Telugu Series", 2017, 5)).id, null, "Indian languages stay apart");
 }
 (async () => { await streams(); await dubs(); console.log("OK later seasons"); process.exit(0); })().catch(e => { console.error(e); process.exit(1); });
