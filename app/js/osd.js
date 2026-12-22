@@ -1263,6 +1263,12 @@
         if (rateOpen) return true;
         return zone === "next";
     }
+    /* A tap on the picture while the controls are hidden (phones): the controls, and nothing else */
+    function touchShow() {
+        if (!open || rateOpen) return;
+        drawBar(); if (mode === "live") tickClock();
+        show(mode === "vod" && TV.player.state() === "PAUSED" ? 0 : 3000);
+    }
     function refreshPop() {
         if (pop && pop.kind === "tone") { updateTonePanel(); return; }
         if (!pop || !popEl) return;
@@ -2563,7 +2569,7 @@
             return true;
         },
         close: function () { if (open) finish(); }, current: function () { return ch; }, voice: voice,
-        toneAction: toneAction, touchOutside: touchOutside, hasPop: function () { return !!pop; },
+        toneAction: toneAction, touchOutside: touchOutside, touchShow: touchShow, hasPop: function () { return !!pop; },
         parseIntroSegments: parseIntroSegments
     };
     TV.subtitles = { options: SUB, apply: applySubStyle, sample: sampleSub, hash: osSum, speed: speedFactor, parse: parseSubs, releaseMatchScore: releaseMatchScore, correlateVad: correlateVad };

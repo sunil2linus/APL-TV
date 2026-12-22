@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.81",
+ "version": "1.5.0.82",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Series now keep to your connection speed and the version you picked on every episode. Expired TorBox links are renewed during playback, More Like This and genre-only Homes fill again, and Home does far less background work.",
+ "notes": "Aura TV 1.5.0.82: Dolby Vision Profile 7 films play their HDR10 picture on devices without Dolby Vision, and a video whose picture cannot be played says so. On phones, a tap during playback shows only the controls; Stream Info opens from its button.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,15 +12,14 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.81",
+   "package": "1.5.0.82",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },
   "ios": {
    "reinstall": "1.0.3",
    "package": "1.5.0.81",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
-   "off": true
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
   }
  },
  "scripts": [

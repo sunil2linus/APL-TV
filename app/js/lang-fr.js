@@ -523,6 +523,7 @@ window.TV_LANG_FR = {
     "This screen: not recognised as OLED ({model})": "Cet écran : pas reconnu comme OLED ({model})",
     "Try another version of it, if there is one.": "Essaie une autre version, s'il y en a une.",
     "Try again later, or try another version if there is one.": "Réessaie plus tard, ou essaie une autre version s'il y en a une.",
+    "This device cannot show the picture of this video ({format}). Try another version if there is one.": "Cet appareil ne sait pas afficher l'image de cette vidéo ({format}). Essaie une autre version s'il y en a une.",
     "This device cannot play the sound of this video ({format}). Try another version if there is one.": "Cet appareil ne sait pas lire le son de cette vidéo ({format}). Essaie une autre version s'il y en a une.",
 
     /* Search */
