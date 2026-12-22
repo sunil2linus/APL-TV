@@ -2,7 +2,7 @@
  "version": "1.5.0.83",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.83: a downloaded update is kept if the app closes before you tap Install, so you can open the installer again without a new download. The diagnostic log now says why the app closed.",
+ "notes": "Aura TV 1.5.0.83: a downloaded update is kept if the app closes before you tap Install, so you can open the installer again without a new download. The diagnostic log now says why the app closed. New IPTV movies and series now arrive every day on TVs with little memory or a big playlist.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

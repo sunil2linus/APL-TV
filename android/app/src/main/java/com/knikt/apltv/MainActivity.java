@@ -1223,7 +1223,7 @@ public class MainActivity extends Activity {
                     // Its own task: the installer stays on screen if Android closes this app behind it
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             installerOpen = true;
-            VodTrace.log("UPDATE", "Opening Android installer");
+            VodTrace.log("UPDATE", "Opening Android installer, " + Crash.memory(this));
             startActivity(install);
             // Some Android versions can decline a launch without throwing an exception.
             getWindow().getDecorView().postDelayed(installerTimeout, 3000);
