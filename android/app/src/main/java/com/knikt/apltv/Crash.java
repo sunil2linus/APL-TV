@@ -90,6 +90,43 @@ final class Crash {
         c.getSharedPreferences("crash", Context.MODE_PRIVATE).edit().putLong("exitSeen", System.currentTimeMillis()).apply();
     }
 
+    /* At start-up: how the runs since the last start ended, into the diagnostic log (Settings > About & Diagnostics).
+       report() keeps only the last abnormal stop, for the page, which drops it unseen; this line stays. */
+    static void traceExits(Context c) {
+        SharedPreferences sp = c.getSharedPreferences("crash", Context.MODE_PRIVATE);
+        long seen = sp.getLong("exitTraced", 0), newest = seen;
+        try {
+            File f = new File(c.getFilesDir(), FILE);
+            if (f.exists() && f.length() < 200000 && f.lastModified() > seen) {
+                byte[] b = new byte[(int) f.length()];
+                try (java.io.DataInputStream in = new java.io.DataInputStream(new FileInputStream(f))) { in.readFully(b); }
+                JSONObject o = new JSONObject(new String(b, StandardCharsets.UTF_8));
+                String error = o.optString("error", "");
+                VodTrace.log("EXIT", "app error thread=" + o.optString("thread", "") + " " + o.optString("memory", "")
+                        + " " + (error.length() > 2500 ? error.substring(0, 2500) : error));
+                newest = Math.max(newest, f.lastModified());
+            }
+        } catch (Exception ignored) {}
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                ActivityManager am = (ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+                java.text.SimpleDateFormat day = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US);
+                List<android.app.ApplicationExitInfo> list = am.getHistoricalProcessExitReasons(null, 0, 8);
+                for (int i = list.size() - 1; i >= 0; i--) {               // the oldest first, as the log reads
+                    android.app.ApplicationExitInfo x = list.get(i);
+                    if (x.getTimestamp() <= seen) continue;
+                    newest = Math.max(newest, x.getTimestamp());
+                    String r = reason(x.getReason());
+                    VodTrace.log("EXIT", "ended at " + day.format(new java.util.Date(x.getTimestamp())) + " process=" + x.getProcessName()
+                            + " reason=" + x.getReason() + (r != null ? " (" + r + ")" : "") + " status=" + x.getStatus()
+                            + " importance=" + x.getImportance() + " pss=" + (x.getPss() >> 10) + "MB rss=" + (x.getRss() >> 10) + "MB"
+                            + (x.getDescription() != null ? " " + x.getDescription() : ""));
+                }
+            } catch (Exception ignored) {}
+        }
+        if (newest > seen) sp.edit().putLong("exitTraced", newest).apply();
+    }
+
     /* Android 11 and later: why the app's last process ended, when it was not a normal end */
     private static JSONObject lastExit(Context c) {
         if (Build.VERSION.SDK_INT < 30) return null;
