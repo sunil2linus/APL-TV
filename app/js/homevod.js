@@ -1111,9 +1111,14 @@
         var c = (D.catOf && D.catOf(x)) || {};
         return String(x.name || x.title || "") + " " + String(c.raw || c.name || "") + " " + String(c.tag || "");
     }
+    /* Korean rows are for the Korean sound (Sunil, 1.5.0.86): a playlist copy that says it is a dub, or names an Indian
+       language, stays out even from a "Korean" category ("Korean Hindi Dubbed"). Search still finds it. */
+    var KO_DUB = /\bdub|\b(?:hindi|hin|telugu|tel|tamil|tam|malayalam|kannada|bengali|bangla|marathi|punjabi|urdu)\b/i;
+    function isKoreanDub(txt, lang) { return lang === "ko" && KO_DUB.test(String(txt).replace(/_/g, " ")); }
     function isWrongLangIptv(x, targetLang) {
         if (!x || x.virtual || !targetLang) return false;
         var txt = iptvTextOf(x);
+        if (isKoreanDub(txt, targetLang)) return true;
         if (targetLang === "en") {
             if (NON_EN_IPTV.test(txt)) return true;
             var ks = Object.keys(CAT_RE);
@@ -1322,7 +1327,7 @@
             var n = c.raw || c.name || "";
             if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "te" ? DUB.test(n) : /\bdub/i.test(n)))) return;
             D.itemsIn(kind, c.id).forEach(function (x) {
-                if (seen[x.id] || CAM.test(x.name || x.title || "")) return;
+                if (seen[x.id] || CAM.test(x.name || x.title || "") || isKoreanDub(iptvTextOf(x), lang)) return;
                 var yr = yearOf(x);
                 // Reject classic/catalog re-uploads (e.g. 2001/2008/2018 movies with fresh IPTV added timestamps) from Latest rows
                 if (yr > 0 && yr < minYear) return;
@@ -1443,7 +1448,7 @@
                         if (tag) code = categoryLanguage({ name: tag[1] });
                     }
                     var choice = targets[code];
-                    if (!choice) return;
+                    if (!choice || isKoreanDub(iptvTextOf(x), code)) return;
                     var tags = x.genre ? genreCodes(x.genre) : cg;
                     if (!tags.length) tags = cg;
                     if (kids && tags.concat(cg).some(function (g) { return g === 27 || g === 53 || g === 80; })) return;

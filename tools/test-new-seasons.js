@@ -27,7 +27,7 @@ async function tmdbReq(u) {
     return { total_pages: 1, results: (/[?&]air_date\.gte=/.test(u) ? /language=ja/.test(u) ? [8, 9] : [6, 5, 4, 3, 2] : [1, 7]).map(row) };
 }
 const TV = {
-    data: { catalog: () => ({ movies: { cats: [] }, series: { cats: [] } }), sources: () => [], onChange() {}, itemsIn: () => [], resumeOf: () => null, myList: () => [],
+    data: { catalog: () => ({ movies: { cats: [] }, series: { cats: [] } }), sources: () => [], onChange() {}, itemsIn: () => [], catOf: x => ({ name: x.cat || '' }), resumeOf: () => null, myList: () => [],
         continueWatching: () => [], isHidden: () => false, recentlyWatched: () => [], watched: () => false, addVirtual: x => x,
         findTitles: async (k, refs) => refs.filter(r => iptv[r.id]).map(r => ({ ...iptv[r.id], _ref: r })) },
     lang: 'en', locale: 'en-US', t: x => x, debounce: f => f, load: (k, d) => store.get(k) ?? d, save: (k, v) => store.set(k, v), profileKey: k => k,
@@ -57,7 +57,21 @@ const pick = c => TV.homeConfig.save({ categories: [c], showRecommended: false }
 
     // an IPTV copy has no air date of its own: it stands where TMDB's date puts it
     iptv[2] = { id: 'ip2', kind: 'series', name: 'Signal', title: 'Signal', year: 2016, added: 1 };
-    assert.deepEqual(await names('Latest Korean Series'), want); iptv = {};
+    assert.deepEqual(await names('Latest Korean Series'), want);
+
+    // a dubbed playlist copy never stands in the Korean row: the show itself does when it has a source, else nothing
+    const korean = async () => { home.start(); return Array.from((await home.data()).rows.find(r => r.title === 'Latest Korean Series').all, x => x.id); };
+    assert.ok((await korean()).includes('ip2'), 'a Korean copy may');
+    for (const [name, cat] of [['Signal (Hindi)', 'Korean Series'], ['Signal', 'Korean Hindi Dubbed'], ['Signal', 'Hindi Series'], ['Signal [Dubbed]', 'K-Drama']]) {
+        iptv[2] = { ...iptv[2], name, cat };
+        let ids = await korean();
+        assert.ok(!ids.includes('ip2') && ids.some(i => /st2$/.test(i)), name + ' / ' + cat);
+        TV.stremio.knownHas = (t, id) => id !== 2;
+        ids = await korean();
+        assert.ok(!ids.some(i => i === 'ip2' || /st2$/.test(i)), 'no source: ' + name + ' / ' + cat);
+        TV.stremio.knownHas = () => true;
+    }
+    iptv = {};
 
     // genre rows too, and a show asked a moment ago is not asked again
     calls = [];
