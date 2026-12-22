@@ -44,6 +44,15 @@ catalog.movies.cats.at(-1).off=true;
 add('movies','generic','Library',2,{iptvLang:'hi'});
 add('movies','unknown','General',1);
 const hc=TV.homeConfig, home=TV.views.home;
+// the categories the hourly check asks for (data.js hotRefresh): Home languages only, each language in turn
+{
+    const all = catalog.movies.cats, cfg = hc.get();
+    hc.save({ ...cfg, categories: [{ kind: 'lang', code: 'te', type: 'both', genres: [] }, { kind: 'lang', code: 'hi', type: 'both', genres: [] }] });
+    catalog.movies.cats = [{ id: 'a', name: 'IN | Telugu', count: 900 }, { id: 'b', name: 'Telugu 2026', count: 50 }, { id: 'c', name: 'Bollywood', count: 700 }, { id: 'd', name: 'US | English', count: 5 },
+        { id: 'e', name: 'Telugu Hidden', count: 1, off: true }, { id: 'f', name: 'Hindi Dubbed', count: 1 }, { id: 'g', name: 'Hindi Adult', count: 1, adult: true }];
+    assert.deepEqual(Array.from(TV.homeCategories('movies'), c => c.id), ['b', 'c', 'a']);
+    catalog.movies.cats = all; hc.save(cfg);
+}
 async function load() {
     home.start();
     const {rows}=await home.data();

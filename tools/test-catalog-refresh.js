@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), vm = require("node:vm");
 const src = fs.readFileSync(__dirname + "/../app/js/data.js", "utf8"), noop = () => {}, HOUR = 3600e3;
 
-function device({ small, channels, store = {}, idb = {}, clock = { now: Date.UTC(2026, 11, 1) }, panel }) {
+function device({ hot, small, channels, store = {}, idb = {}, clock = { now: Date.UTC(2026, 11, 1) }, panel }) {
     const timers = new Set();
     const later = (fn, ms, every) => { const t = { fn, at: clock.now + (ms || 0), every }; timers.add(t); return t; };
     class FakeDate extends Date { constructor(...a) { super(...(a.length ? a : [clock.now])); } static now() { return clock.now; } }
@@ -14,10 +14,17 @@ function device({ small, channels, store = {}, idb = {}, clock = { now: Date.UTC
         fetchJSON: async url => {
             const a = (/action=(\w+)/.exec(url) || [])[1];
             if (!a) return { user_info: { auth: 1 }, server_info: {} };
+            if (/category_id=/.test(url)) {
+                panel.hot = (panel.hot || 0) + 1;
+                if (panel.onHot) panel.onHot(TV);
+                if (a === "get_series") return [];
+                return panel.movies.map(n => ({ stream_id: n, name: "Movie " + n, category_id: panel.ignores ? "9" : "1" }));
+            }
             if (a === "get_vod_streams") { panel.reads++; if (panel.onRead) panel.onRead(store); return panel.movies.map(n => ({ stream_id: n, name: "Movie " + n, category_id: "1" })); }
             if (a === "get_live_streams") return Array.from({ length: channels }, (_, i) => ({ stream_id: i, name: "C" + i, category_id: "1" }));
             return /categories/.test(a) ? [{ category_id: "1", category_name: "Telugu" }] : [];
         } };
+    if (hot) TV.homeCategories = kind => TV.data.catalog()[kind].cats;
     const window = { TV };
     vm.runInNewContext(src, Object.assign(window, { window, document: { hidden: false, addEventListener: noop }, console, Date: FakeDate, Promise,
         setTimeout: (f, ms) => later(f, ms), clearTimeout: t => timers.delete(t), setInterval: (f, ms) => later(f, ms, ms), clearInterval: t => timers.delete(t) }));
@@ -33,7 +40,7 @@ function device({ small, channels, store = {}, idb = {}, clock = { now: Date.UTC
         }
         clock.now = end;
     }
-    return { D: TV.data, run, settle, store, idb, clock, titles: () => TV.data.catalog().movies.items.length };
+    return { TV, D: TV.data, run, settle, store, idb, clock, titles: () => TV.data.catalog().movies.items.length };
 }
 const source = () => ({ sources: [{ id: "x", type: "xtream", name: "IPTV", server: "http://panel.invalid", user: "u", pass: "p" }] });
 
@@ -65,5 +72,35 @@ const source = () => ({ sources: [{ id: "x", type: "xtream", name: "IPTV", serve
     a.store.bigRefresh = { id: "x", at: a.clock.now }; panel.reads = 0;
     await a.run(6 * 24 * HOUR); assert.equal(panel.reads, 0, "channels only after a closing");
     await a.run(2 * 24 * HOUR); assert.ok(panel.reads >= 1, "tried again a week later");
+    // the hourly check of the Home languages' categories, on those same devices
+    for (const [name, small, channels] of [["little memory", true, 5], ["big playlist", false, 20001]]) {
+        const panel = { movies: [1, 2], reads: 0 }, a = device({ hot: true, small, channels, store: source(), panel });
+        await a.D.start(noop); await a.settle();
+        panel.movies.push(3); await a.run(1.5 * HOUR);
+        assert.equal(a.titles(), 3, name + ": the new movie is there within the hour");
+        assert.equal(panel.reads, 1, name + ": without reading the whole list again");
+        const b = device({ hot: true, small, channels, store: a.store, idb: a.idb, clock: a.clock, panel });
+        await b.D.start(noop); assert.equal(b.titles(), 3, name + ": and it was saved");
+        panel.hot = 0; await b.run(5 * HOUR); assert.ok(panel.hot >= 4 && panel.hot <= 6, name + ": once an hour, asked " + panel.hot);
+        assert.equal(b.titles(), 3, name + ": nothing twice");
+        panel.movies.shift(); await b.run(26 * HOUR); assert.equal(b.titles(), 2, name + ": a title removed by the provider goes with the daily refresh");
+    }
+    {   // an ordinary device reads everything each hour already
+        const panel = { movies: [1], reads: 0 }, a = device({ hot: true, small: false, channels: 5, store: source(), panel });
+        await a.D.start(noop); await a.run(5 * HOUR); assert.equal(panel.hot, undefined);
+    }
+    {   // a server that ignores the category is not asked again
+        const panel = { movies: [1], reads: 0, ignores: true }, a = device({ hot: true, small: true, channels: 5, store: source(), panel });
+        await a.D.start(noop); await a.settle(); panel.movies.push(2);
+        await a.run(8 * HOUR); assert.equal(panel.hot, 1); assert.equal(a.titles(), 1);
+    }
+    {   // a video that starts meanwhile stops it; it goes on once the video ends
+        let playing = false;
+        const panel = { movies: [1], reads: 0 }, a = device({ hot: true, small: true, channels: 5, store: source(), panel });
+        a.TV.player = { current: () => playing, isBuffering: () => false };
+        await a.D.start(noop); await a.settle();
+        playing = true; panel.movies.push(2); await a.run(3 * HOUR); assert.equal(panel.hot, undefined, "nothing during a video");
+        playing = false; await a.run(10 * 60e3); assert.equal(a.titles(), 2);
+    }
     console.log("catalog refresh: OK");
 })().catch(e => { console.error(e); process.exit(1); });
