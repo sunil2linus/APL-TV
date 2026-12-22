@@ -110,6 +110,7 @@
         ["ja", "Japanese", /\b(japanese|anime|nhk|fuji\s*tv)\b|\(\s*(?:jpn|japanese)\s*\)/i],
         ["th", "Thai", /\b(thai|thailand)\b|\(\s*thai\s*\)/i]
     ];
+    var INDIAN = ["te", "ta", "ml", "kn", "hi", "bn", "mr", "pa"];
     function hintLangInfo(item) {
         if (!item) return null;
         var cat = TV.data && TV.data.catOf ? TV.data.catOf(item) : null;
@@ -256,23 +257,37 @@
         var p = TV.idb.get("meta:" + key).then(function (saved) {
             /* Kept in the language it was asked in: an app in Italian showed the French descriptions it kept from before
                (Reddit); one in another language is asked again */
-            var savedLangOk = !saved || saved.none || !lh || !saved.olang || saved.olang === lh.code;
+            var savedLangOk = !saved || saved.none || !lh || !saved.olang || saved.olang === lh.code || saved.dub;
+            if (saved && saved.none && lh && !saved.dub) saved = null;      // a "not found" from before dubs were looked for
             if (saved && savedLangOk && Date.now() - saved.at < MAX_AGE && (!tmdbId || String(saved.tmdbId) === String(tmdbId) || lh) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;
-            var t = S.title(item.name || item.title);
-            function bySearch() {
-                return search(kind, t.title || item.title, t.year || item.year, lh).then(function (r) {
-                    if (!r) { var none = { none: true, at: Date.now() }; TV.idb.set("meta:" + key, none); return none; }
-                    return details(kind, r.id).then(function (m) { if (m) m.lang = TV.lang; TV.idb.set("meta:" + key, m); return m; });
+            var t = S.title(item.name || item.title), title = t.title || item.title, year = t.year || item.year;
+            /* A dub: "Signal" in a Hindi category is the Korean Signal. Taken when nothing in the hinted language fits, for the
+               very same name (and year, when known). Never between Indian languages: those are other shows (Bigg Boss). */
+            function dubOf(names, olang, first) {
+                var y = parseInt(String(first || "").slice(0, 4), 10) || 0;
+                return !!olang && INDIAN.indexOf(olang) < 0 && INDIAN.indexOf(lh.code) >= 0 && names.some(function (n) { return n && S.fold(n) === S.fold(title); }) &&
+                    (!year || !y || Math.abs(y - year) <= 1);
+            }
+            function bySearch(own) {
+                return search(kind, title, year, lh).then(function (r) {
+                    if (r || !lh) return r;
+                    if (own && dubOf([own.title, own.original], own.olang, own.year)) return { id: own.tmdbId };
+                    return search(kind, title, year, null).then(function (d) {
+                        return d && dubOf([d.title || d.name, d.original_title || d.original_name], d.original_language, d.release_date || d.first_air_date) ? d : null;
+                    });
+                }).then(function (r) {
+                    if (!r) { var none = { none: true, at: Date.now(), dub: 1 }; TV.idb.set("meta:" + key, none); return none; }
+                    return details(kind, r.id).then(function (m) { if (m) { m.lang = TV.lang; if (lh && m.olang && m.olang !== lh.code) m.dub = 1; } TV.idb.set("meta:" + key, m); return m; });
                 });
             }
             if (tmdbId) {
                 return details(kind, tmdbId).then(function (m) {
                     // Xtream servers often attach the wrong language's TMDB ID (e.g. Tamil Bigg Boss on a Star MAA Telugu show):
                     // verify original_language against the title/channel hint and fall back to language-aware search on mismatch
-                    if (m && lh && m.olang && m.olang !== lh.code) return bySearch();
+                    if (m && lh && m.olang && m.olang !== lh.code) return bySearch(m);
                     if (m) { m.lang = TV.lang; TV.idb.set("meta:" + key, m); }
                     return m;
-                }, bySearch);
+                }, function () { return bySearch(); });
             }
             return bySearch();
         }).then(function (m) {

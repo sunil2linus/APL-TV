@@ -52,6 +52,7 @@ const pick = c => TV.homeConfig.save({ categories: [c], showRecommended: false }
     // the show keeps its own year: sources are matched by it
     home.start(); const { rows } = await home.data();
     const sig = rows.find(r => r.title === 'Latest Korean Series').all.find(x => x.name === 'Signal');
+    assert.equal(TV.stremio.newSeasonOf(2), 2, 'the season Home asks sources for');
     assert.equal(sig.year, 2016); assert.equal(sig.released, '2016-01-22');
 
     // an IPTV copy has no air date of its own: it stands where TMDB's date puts it
