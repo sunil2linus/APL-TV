@@ -110,6 +110,7 @@
         ["ja", "Japanese", /\b(japanese|anime|nhk|fuji\s*tv)\b|\(\s*(?:jpn|japanese)\s*\)/i],
         ["th", "Thai", /\b(thai|thailand)\b|\(\s*thai\s*\)/i]
     ];
+    var DUB_WORDS = /\b(?:hindi|telugu|tamil|malayalam|kannada|bengali|marathi|punjabi|dub(?:bed)?|s\d{1,2}|season\s*\d{1,2})\b/ig;
     var INDIAN = ["te", "ta", "ml", "kn", "hi", "bn", "mr", "pa"];
     function hintLangInfo(item) {
         if (!item) return null;
@@ -261,18 +262,20 @@
             if (saved && saved.none && lh && !saved.dub) saved = null;      // a "not found" from before dubs were looked for
             if (saved && savedLangOk && Date.now() - saved.at < MAX_AGE && (!tmdbId || String(saved.tmdbId) === String(tmdbId) || lh) && (saved.none || (saved.lang === TV.lang && saved.olang !== undefined))) return saved;
             var t = S.title(item.name || item.title), title = t.title || item.title, year = t.year || item.year;
+            // "Signal Hindi Dubbed", "Signal - Hindi", "Hindi: Signal": the show's own name, without the words about the dub
+            var bare = String(title || "").replace(DUB_WORDS, " ").replace(/^[\s:|\-]+|[\s:|\-]+$/g, "").replace(/\s+/g, " ") || title;
             /* A dub: "Signal" in a Hindi category is the Korean Signal. Taken when nothing in the hinted language fits, for the
                very same name (and year, when known). Never between Indian languages: those are other shows (Bigg Boss). */
             function dubOf(names, olang, first) {
                 var y = parseInt(String(first || "").slice(0, 4), 10) || 0;
-                return !!olang && INDIAN.indexOf(olang) < 0 && INDIAN.indexOf(lh.code) >= 0 && names.some(function (n) { return n && S.fold(n) === S.fold(title); }) &&
+                return !!olang && INDIAN.indexOf(olang) < 0 && INDIAN.indexOf(lh.code) >= 0 && names.some(function (n) { return n && S.fold(n) === S.fold(bare); }) &&
                     (!year || !y || Math.abs(y - year) <= 1);
             }
             function bySearch(own) {
                 return search(kind, title, year, lh).then(function (r) {
                     if (r || !lh) return r;
                     if (own && dubOf([own.title, own.original], own.olang, own.year)) return { id: own.tmdbId };
-                    return search(kind, title, year, null).then(function (d) {
+                    return search(kind, bare, year, null).then(function (d) {
                         return d && dubOf([d.title || d.name, d.original_title || d.original_name], d.original_language, d.release_date || d.first_air_date) ? d : null;
                     });
                 }).then(function (r) {

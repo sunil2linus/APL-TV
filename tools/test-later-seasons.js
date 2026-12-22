@@ -59,6 +59,7 @@ async function dubs() {
     assert.equal(found.id, 64840, "by name");
     assert.equal((await look("Signal", "Hindi Dubbed Series", 2016, 0, found.kept)).id, 64840, "kept");
     assert.equal((await look("Signal", "Hindi Dubbed Series", 2016, 0, { none: true, at: Date.now() })).id, 64840, "an old 'not found' is asked again");
+    for (const n of ["Signal Hindi Dubbed", "Signal - Hindi", "Hindi: Signal", "Signal (Hindi)", "Signal S01 Hindi"]) assert.equal((await look(n, "Web Series", 0, 0)).id, 64840, n);
     assert.equal((await look("Signal", "Hindi Series", 2024, 0)).id, null, "another year is another show");
     assert.equal((await look("Bigg Boss", "Telugu Series", 2017, 5)).id, null, "Indian languages stay apart");
 }
