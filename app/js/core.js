@@ -126,6 +126,24 @@
         try { var v = global.localStorage.getItem(PFX + key); memo[key] = v === null ? null : JSON.parse(v); } catch (e) { memo[key] = null; }
         return memo[key] === null ? fallback : memo[key];
     };
+    /* localStorage is full: caches are dropped until k fits, 0 when it never does. The TMDB lists and the theme go first
+       (read again in seconds). Which titles have a source goes last: it is small, and takes half an hour of checks to find
+       again. It went first until 1.5.0.88, so an update could start every check over. */
+    TV.makeRoom = function (k, raw) {
+        var ls = global.localStorage, keys = [], gone = 0, i;
+        function put() { try { ls.setItem(k, raw); return true; } catch (e) { return false; } }
+        try { for (i = 0; i < ls.length; i++) keys.push(ls.key(i)); } catch (e) { return 0; }
+        var steps = [/^(?:world|telugu|aura)_cache_|^telugu_olang_v2$|^apltv\.themeHits$/, /^apltv\.stremioHas$/, /^apltv\.stremioImdb$/];
+        for (i = 0; i < steps.length; i++) {
+            var drop = keys.filter(function (x) { return x && x !== k && steps[i].test(x); });
+            if (!drop.length) continue;
+            drop.forEach(function (x) { try { ls.removeItem(x); } catch (e) {} });
+            gone += drop.length;
+            if (TV.vodTrace) TV.vodTrace("STORAGE", "full: " + drop.length + " cache entries dropped for " + k + (i ? ", the checked titles too" : ""));
+            if (put()) return gone;
+        }
+        return 0;
+    };
     TV.save = function (key, value) {
         key = TV.storeKey(key);
         memo[key] = value;
@@ -135,25 +153,9 @@
             global.localStorage.setItem(PFX + key, raw);
             return true;
         } catch (e) {
-            // QuotaExceededError: evict rebuildable caches and retry once so user settings/resume/favorites survive
-            try {
-                var ls = global.localStorage, drop = [], i, k;
-                for (i = 0; i < ls.length; i++) {
-                    k = ls.key(i);
-                    if (!k || k === PFX + key) continue;
-                    if (k.indexOf("aura_cache_v1_") === 0 || k === "telugu_olang_v2" || k === PFX + "themeHits" || k === PFX + "stremioHas" || k === PFX + "stremioImdbs") {
-                        drop.push(k);
-                    }
-                }
-                for (i = 0; i < drop.length; i++) {
-                    try { ls.removeItem(drop[i]); } catch (e2) {}
-                }
-                if (drop.length) {
-                    ls.setItem(PFX + key, raw);
-                    TV.log("save recovered " + key + " (evicted " + drop.length + " cache entries)");
-                    return true;
-                }
-            } catch (e3) {}
+            // QuotaExceededError: evict rebuildable caches and retry so user settings/resume/favorites survive
+            var n = TV.makeRoom(PFX + key, raw);
+            if (n) { TV.log("save recovered " + key + " (evicted " + n + " cache entries)"); return true; }
             TV.log("save failed " + key + ": " + e.message);
             return false;
         }

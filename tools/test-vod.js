@@ -367,7 +367,7 @@ checks.push(
         var calls = [], bgArg = null, knownAtScrape;
         mockHttp = function (u) { calls.push(u); return Promise.resolve({ status: 200, text: JSON.stringify({ streams: [] }) }); };
         mockBridge = {
-            debridStatus: function () { return JSON.stringify({ rd: true, tb: true, scrapers: true }); },
+            debridStatus: function () { return JSON.stringify({ tb: true, scrapers: true }); },
             scrapeWithStatusAsync: function (reqId, type, imdb, title, year, season, ep, background) {
                 bgArg = background === true;
                 knownAtScrape = S.knownHas("movie", 71001);
