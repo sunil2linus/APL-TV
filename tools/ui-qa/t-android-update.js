@@ -52,6 +52,25 @@ async function test() {
     assert.deepEqual(await check(77, 77, 78, 78), ['ota', '1.5.0.78']);
     await tap(1);
     assert.deepEqual(await check(75, 79, 79, 79, true), ['apk', '1.5.0.79'], 'APK still offered with OTA off');
+
+    // Restarted after the download: the kept file opens the installer, an older one is downloaded again
+    for (const [have, label, call] of [['1.5.0.79', 'Open installer', 'reopen'], ['1.5.0.78', 'Update', 'download'], ['', 'Update', 'download']]) {
+        await page.reload();
+        await page.waitForFunction(() => window.TV && TV.updater && TV.$('alert'));
+        await page.evaluate(have => {
+            window.TV_UPDATE_RAW = '/fixture/';
+            TV.setPref('autoUpdate', false);
+            window.calls = [];
+            APLAndroid.installApkUpdate = () => calls.push('download');
+            APLAndroid.reopenApkInstaller = () => calls.push('reopen');
+            APLAndroid.readyApkVersion = () => have;
+        }, have);
+        assert.deepEqual(await check(75, 79, 79, 79), ['apk', '1.5.0.79']);
+        assert.equal(await page.locator('#alert .upd__primary').textContent(), label, 'kept file ' + have);
+        await page.waitForTimeout(400);          // taps just after the dialog opens are ignored (touch.js)
+        await tap(0);
+        assert.deepEqual(await page.evaluate(() => calls), [call]);
+    }
     await ctx.close();
     console.log('Android direct updates, progress, repeated taps and installer retry passed');
 }
