@@ -39,6 +39,8 @@ final class Debrid {
     private static final String KEY_RD = "rd_key";
     private static final String KEY_TB = "tb_key";
     private static final String KEY_SCRAPERS = "scrapers_enabled";
+    private static final String PLAYED_PREFS = "aura_debrid_played";
+    private static final int PLAYED_MAX = 300;
 
     private static final String UA = "APL TV (Android)";
     private static final int VALIDATE_TIMEOUT_MS = 8000;
@@ -134,8 +136,59 @@ final class Debrid {
                 if (!oldTb.equals(tbKey(ctx))) traffic.remove("tb:" + oldTb);
                 if (!oldRd.equals(rdKey(ctx))) traffic.remove("rd:" + oldRd);
             }
+            if (!oldTb.equals(tbKey(ctx))) playedPrefs(ctx).edit().clear().apply();      // another account's torrents
             Scraper.credentialsChanged();
         }
+    }
+
+    /* ---------- TorBox files already played: hash|season|episode -> "torrent id:file id:when" ----------
+       A replay, a resume or a renewed link then needs one request, without reading the whole library. */
+    private static SharedPreferences playedPrefs(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        return (app != null ? app : ctx).getSharedPreferences(PLAYED_PREFS, Context.MODE_PRIVATE);
+    }
+    private static String playedKey(String hash, int season, int episode) { return hash + "|" + season + "|" + episode; }
+    private static void rememberPlayed(Context ctx, String hash, int season, int episode, long torrentId, int fileId) {
+        try {
+            SharedPreferences p = playedPrefs(ctx);
+            SharedPreferences.Editor ed = p.edit();
+            Map<String, ?> all = p.getAll();
+            if (all.size() >= PLAYED_MAX) {
+                String oldest = null;
+                long at = Long.MAX_VALUE;
+                for (Map.Entry<String, ?> e : all.entrySet()) {
+                    String[] v = String.valueOf(e.getValue()).split(":");
+                    long t = 0L;
+                    try { if (v.length == 3) t = Long.parseLong(v[2]); } catch (NumberFormatException ignored) {}
+                    if (t < at) { at = t; oldest = e.getKey(); }
+                }
+                if (oldest != null) ed.remove(oldest);
+            }
+            ed.putString(playedKey(hash, season, episode), torrentId + ":" + fileId + ":" + System.currentTimeMillis()).apply();
+        } catch (RuntimeException ignored) {}
+    }
+    /** The link of a file played before, or "" when it is not known or TorBox no longer has it. */
+    private static String playedLink(Context ctx, String key, String hash, int season, int episode) throws IOException {
+        String name = playedKey(hash, season, episode);
+        String[] v = playedPrefs(ctx).getString(name, "").split(":");
+        if (v.length != 3) return "";
+        try {
+            return requestTbLink(key, Long.parseLong(v[0]), Integer.parseInt(v[1]));
+        } catch (ProviderTraffic.Blocked e) {
+            throw e;                                  // the account is on hold: the torrent itself is fine
+        } catch (IOException | NumberFormatException e) {
+            playedPrefs(ctx).edit().remove(name).apply();
+            return "";
+        }
+    }
+    private static String requestTbLink(String key, long torrentId, int fileId) throws IOException {
+        JSONObject root = tbGetJson(TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
+                + "&torrent_id=" + torrentId
+                + "&file_id=" + fileId
+                + "&zip_link=false", key);
+        String link = optStr(root, "data");
+        if (!link.startsWith("http")) throw new IOException("TorBox returned an invalid download URL");
+        return link;
     }
 
     static void setScrapersEnabled(Context ctx, boolean on) {
@@ -339,7 +392,15 @@ final class Debrid {
         }
 
         // Reuse an already-downloaded Real-Debrid torrent with the same hash (both movies and episodes)
-        JSONObject existing = findExistingRdTorrent(key, hash);
+        // (a shortcut only: when the list cannot be read, the link goes on without it)
+        JSONObject existing = null;
+        try {
+            existing = findExistingRdTorrent(key, hash);
+        } catch (ProviderTraffic.Blocked e) {
+            throw e;
+        } catch (IOException e) {
+            VodTrace.log("DEBRID", "Real-Debrid list not read, going on without it: " + VodTrace.sanitize(e.getMessage()));
+        }
         if (existing != null) {
             try {
                 String reuseLink = "";
@@ -516,23 +577,27 @@ final class Debrid {
             throw new IOException("TorBox API key not configured");
         }
 
-        // Reuse an existing TorBox torrent with the same hash so replays/failovers never consume extra active slots
-        JSONObject existing = findExistingTbTorrent(key, hash);
+        String played = playedLink(ctx, key, hash, season, episode);
+        if (!played.isEmpty()) return played;
+
+        // Reuse an existing TorBox torrent with the same hash so replays/failovers never consume extra active slots.
+        // The library is only a shortcut: when it cannot be read, the link goes on without it.
+        JSONObject existing = null;
+        try {
+            existing = findExistingTbTorrent(key, hash);
+        } catch (ProviderTraffic.Blocked e) {
+            throw e;
+        } catch (IOException e) {
+            VodTrace.log("DEBRID", "TorBox library not read, going on without it: " + VodTrace.sanitize(e.getMessage()));
+        }
         if (existing != null) {
             long existingId = existing.optLong("id", -1L);
             FileItem chosen = pickVideoFile(parseTbFiles(existing.optJSONArray("files")), season, episode);
             if (existingId >= 0L && chosen != null) {
                 try {
-                    String dlEndpoint = TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
-                            + "&torrent_id=" + existingId
-                            + "&file_id=" + chosen.id
-                            + "&zip_link=false";
-                    JSONObject dlRoot = tbGetJson(dlEndpoint, key);
-                    String downloadUrl = optStr(dlRoot, "data");
-                    if (!downloadUrl.isEmpty() && downloadUrl.startsWith("http")) {
-                        return downloadUrl;
-                    }
-                    throw new IOException("TorBox returned an invalid download URL");
+                    String downloadUrl = requestTbLink(key, existingId, chosen.id);
+                    rememberPlayed(ctx, hash, season, episode, existingId, chosen.id);
+                    return downloadUrl;
                 } catch (IOException e) {
                     policy(true, key).invalidateLibrary();
                     throw e;
@@ -582,16 +647,9 @@ final class Debrid {
                 throw new IOException("No playable video file found in TorBox torrent");
             }
 
-            String dlEndpoint = TB_BASE + "/torrents/requestdl?token=" + urlEncode(key)
-                    + "&torrent_id=" + torrentId
-                    + "&file_id=" + chosen.id
-                    + "&zip_link=false";
-            JSONObject dlRoot = tbGetJson(dlEndpoint, key);
-            String downloadUrl = optStr(dlRoot, "data");
-            if (downloadUrl.isEmpty() || !downloadUrl.startsWith("http")) {
-                throw new IOException("TorBox returned an invalid download URL");
-            }
+            String downloadUrl = requestTbLink(key, torrentId, chosen.id);
             keep = true;
+            rememberPlayed(ctx, hash, season, episode, torrentId, chosen.id);
             return downloadUrl;
         } finally {
             if (!keep) {

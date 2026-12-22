@@ -20,7 +20,7 @@
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data, K = TV.KEY;
     var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, skipPill, errBox, subsBox, popEl, nextEl, rateEl;
     var stepDownAction = null, bufTimer = null, lastSeekAt = 0;
-    var introCache = {}, skipSegs = [], skipCur = null, skipDismissed = {}, skipGen = 0;
+    var skipSegs = [], skipCur = null, skipDismissed = {}, skipGen = 0;
     var mode = null, open = false, hideTimer = null, clockTimer = null;
     var ch = null, ctx = [], prevCh = null, onClose = null, onZap = null, vlist = null, zapTimer = null;
     var vod = null;            // { item, ep, prev, next, title, sub, resumeKey, art }
@@ -1666,6 +1666,18 @@
         }
         return out;
     }
+    /* Kept on the device: an episode's marks for 60 days, "none yet" for 3 */
+    function introOf(key) {
+        var e = (TV.load("introSegs", {}) || {})[key];
+        return e && Date.now() - e.at < (e.s.length ? 60 : 3) * 86400000 ? e.s : null;
+    }
+    function keepIntro(key, segs) {
+        var m = TV.load("introSegs", {}) || {}, k;
+        m[key] = { at: Date.now(), s: segs };
+        k = Object.keys(m);
+        if (k.length > 300) k.sort(function (a, b) { return m[a].at - m[b].at; }).slice(0, k.length - 300).forEach(function (x) { delete m[x]; });
+        TV.save("introSegs", m);
+    }
     function hideSkipPill() {
         skipCur = null;
         if (skipPill) { skipPill.classList.remove("is-on"); skipPill.innerHTML = ""; }
@@ -1685,21 +1697,23 @@
         subIds().then(function (ids) {
             if (gen !== skipGen || vod !== o || !ids || !ids.imdb) return;
             var cacheKey = ids.imdb + ":" + s + ":" + e;
-            if (Object.prototype.hasOwnProperty.call(introCache, cacheKey)) {
-                skipSegs = introCache[cacheKey];
+            var kept = introOf(cacheKey);
+            if (kept) {
+                skipSegs = kept;
                 checkSkipPill(TV.player.position ? TV.player.position() : 0);
                 return;
             }
             var url = INTRODB + "?imdb_id=" + encodeURIComponent(ids.imdb) + "&season=" + s + "&episode=" + e;
-            TV.fetchJSON(url).then(function (j) {
+            TV.fetchJSON(url, { timeout: 10000 }).then(function (j) {
                 var segs = parseIntroSegments(j);
-                introCache[cacheKey] = segs;
+                keepIntro(cacheKey, segs);
                 if (gen !== skipGen || vod !== o) return;
                 skipSegs = segs;
                 if (segs.length) TV.log("introdb: " + cacheKey + " " + segs.map(function (x) { return x.kind + "=" + Math.round(x.start) + "-" + Math.round(x.end) + "s"; }).join(" "));
                 checkSkipPill(TV.player.position ? TV.player.position() : 0);
-            }, function () {
-                introCache[cacheKey] = [];
+            }, function (err) {
+                // 404: nobody marked this episode yet. Anything else is a failure: asked again at the next play.
+                if (err && err.status === 404) keepIntro(cacheKey, []);
             });
         }, function () {});
     }
@@ -2048,12 +2062,13 @@
             }
             rec.taste = vod.tasteFacts;
         }
-        D.setResume(vod.resumeKey, rec);
+        var series = null;
         if (vod.ep) {
-            if (done && vod.next) D.setResume(vod.item.id, { taste: rec.taste, pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true });
-            else if (done) D.setResume(vod.item.id, { taste: rec.taste, pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true });
-            else D.setResume(vod.item.id, { taste: rec.taste, pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true });
+            if (done && vod.next) series = { taste: rec.taste, pos: 0, dur: 0, item: base.item, ep: vod.next.ep.id, epLabel: vod.next.label, series: true, upNext: true };
+            else if (done) series = { taste: rec.taste, pos: dur, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true, done: true };
+            else series = { taste: rec.taste, pos: pos, dur: dur, item: base.item, ep: base.ep, epLabel: vod.sub || "", series: true };
         }
+        D.setResume(vod.resumeKey, rec, series && vod.item.id, series);      // both in one write of the history
     }
 
     /* The bar, built once per video; a press only changes what moved */

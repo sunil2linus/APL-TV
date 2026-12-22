@@ -1087,9 +1087,16 @@
 
     /* Resume points: id -> { pos, dur, at, item id, series episode } (seconds) */
     function resumes() { return TV.load("resume", {}) || {}; }
-    function setResume(id, info) {
-        if (info && info.item) keepVirtual(info.item);
+    /* (id2, info2): a second one in the same write (an episode and its series: the whole history is written each time) */
+    function setResume(id, info, id2, info2) {
         var r = resumes();
+        putResume(r, id, info);
+        if (id2) putResume(r, id2, info2);
+        trimResumes(r);
+        TV.save("resume", r);
+    }
+    function putResume(r, id, info) {
+        if (info && info.item) keepVirtual(info.item);
         if (!info) delete r[id];
         else {
             var prior = r[id];
@@ -1098,8 +1105,6 @@
                 (prior.replayed || (prior.done && info.dur > 0 && info.pos < info.dur * 0.2))) info.replayed = true;
             info.at = Date.now(); r[id] = info;
         }
-        trimResumes(r);
-        TV.save("resume", r);
     }
     function trimResumes(r) {
         var keys = Object.keys(r);

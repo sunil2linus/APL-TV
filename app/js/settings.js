@@ -343,7 +343,7 @@
                     label: "SDR Output Color Gamut (Experimental)",
                     value: sdrColor === "p3" ? "Display-P3 Wide SDR (Recommended Wide)" : (sdrColor === "bt2020" ? "BT.2020 SDR (Manual Projector)" : "Rec.709 (Default)"),
                     acc: "chevron",
-                    desc: "Rec.709 works on all SDR TVs. Display-P3 Wide SDR is the best automatic wide-gamut option on Shield TV (covers ~99% of HDR movies with no projector change). BT.2020 SDR outputs BT.2020 Gamma 2.2 directly (tagged where supported, or 10-bit untagged passthrough on Shield TV \u2014 set your Shield/projector to Rec.2020).",
+                    desc: "Rec.709 works on all SDR TVs. Display-P3 Wide SDR is the best automatic wide-gamut option on Shield TV (covers ~99% of HDR movies with no projector change). BT.2020 SDR outputs BT.2020 Gamma 2.2 directly (tagged where supported, or 10-bit untagged passthrough on Shield TV \u2014 set only the projector to Rec.2020 and keep the Shield on Rec.709).",
                     run: function () {
                         choose("SDR Output Color Gamut", "sdrColorMode", [
                             ["bt709", "Rec.709 (Default)"],

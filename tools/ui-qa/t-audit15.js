@@ -28,7 +28,7 @@ for(const dev of ['tv','port']){
 // R4: the updater with an old app package and the current web part
 {const {page,ctx}=await L.open('tv');
  const out=await page.evaluate(async()=>{const toasts=[];TV.toast=t=>toasts.push(String(t));TV.ANDROID=true;
-  const v=JSON.parse(JSON.stringify(window.TV_BUILD));const man={version:TV.updater.running(),platforms:{android:{reinstall:'1.0.3','package':'1.5.0.12'}},scripts:[],styles:[]};
+  const v=JSON.parse(JSON.stringify(window.TV_BUILD));const man={version:'1.5.0.12',platforms:{android:{reinstall:'1.0.3','package':'1.5.0.12'}},scripts:[],styles:[]};
   const release={body:'Aura TV 1.5.0.12 for Android',assets:[{name:'aura-tv-android.apk',size:1234,state:'uploaded'}]};
   window.fetch=url=>Promise.resolve({ok:true,text:()=>Promise.resolve(JSON.stringify(url.includes('/releases/tags/') ? release : man))});
   const res={};

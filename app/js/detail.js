@@ -621,6 +621,7 @@
         if (drawFrame) return;
         drawFrame = requestAnimationFrame(function () { drawFrame = 0; if (isOpen) draw(); });
     }
+    TV.meta.onRating(function (m) { if (isOpen && m === meta) drawSoon(); });      // a rating that came after the page
     function makePerson(c) {
         var d = el("div", "pcard"), ph = el("div", "pcard__photo");
         ph.textContent = String(c.name || "").split(/\s+/).map(function (w) { return w.charAt(0); }).join("").slice(0, 2).toUpperCase();
