@@ -669,6 +669,8 @@
        (e.g. a Torrentio "providers=…|qualityfilter=…" path) without a new APK. APKs before 1.4.17.215 lack the bridge. */
     var NATIVE_INDEXES = [
         { name: "Torrentio", url: "https://torrentio.strem.fun" },
+        // Comet with no settings in its address gives torrents by hash (P2P). ElfHosted's Comet gives debrid links only. Play / Versions only.
+        { name: "Comet", url: "https://comet.feels.legal", bg: false },
         { name: "TorrentsDB", url: "https://torrentsdb.com", bg: false },   // rate-limits hard: Play / Versions only
         { name: "Torz", url: "https://stremthru.elfhosted.com/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==", bg: false }
     ];
@@ -1827,7 +1829,15 @@
         var bonus = TV.stremio.bonus || function () { return 0; };   // fork: js/telugu.js puts a Telugu title's Telugu streams first
         var origP = (r.playable || []).filter(function (x) { return matchesTitle(x, type, titleInfo); });
         var origO = (r.others || []).filter(function (x) { return matchesTitle(x, type, titleInfo); });
+        var given = (r.playable || []).concat(r.others || []);
         r.playable = hqOnly(origP, ok720); r.others = hqOnly(origO, ok720);
+        // what the addons and scrapers gave and what was left out, for the diagnostic log (a finished answer only)
+        if (TV.vodTrace && given.length && !r.traced && given.length > r.playable.length + r.others.length) {
+            r.traced = true;
+            TV.vodTrace("VERSIONS", "id=" + id + " given=" + given.length + " kept=" + (r.playable.length + r.others.length) + " left out: " +
+                given.filter(function (x) { return r.playable.indexOf(x) < 0 && r.others.indexOf(x) < 0; }).slice(0, 5)
+                    .map(function (x) { return textOf(x).replace(/\s+/g, " ").slice(0, 90); }).join(" | "));
+        }
         // fork: if a preferred-language stream (e.g. Telugu series) is only available in 720p/WEB-DL while other dubs are 1080p, keep those preferred-language streams too
         if (!ok720 && TV.stremio.bonus && !r.playable.some(function (x) { return bonus(textOf(x), id) > 0; })) {
             var extraP = hqOnly(origP, true).filter(function (x) { return bonus(textOf(x), id) > 0 && r.playable.indexOf(x) < 0; });
@@ -1893,7 +1903,8 @@
             }
             if (r.incomplete && !r.playable.length) return r;
             // fork: if a title opened with 0 playable streams, clear any stale "yes" entry in stremioHas so it drops from the VOD rows
-            if (!r.playable.length) {
+            // (a series: only its first episode says that; the newest one not kept by the debrid service yet took the whole show off Home)
+            if (!r.playable.length && (u.type !== "series" || /:1:1$/.test(u.id))) {
                 var im = String(u.id || "").split(":")[0], ks = keysOfImdb(im), cleared = false;
                 ks.forEach(function (k) {
                     [k, k + "~720"].forEach(function (hk2) {
@@ -1901,6 +1912,15 @@
                     });
                 });
                 if (cleared) { keepSoon(); told(); }
+            }
+            // the other way round: a title Home left out for want of a source has one after all (Play / Versions ask more indexes)
+            if (r.playable.length) {
+                var found = false, top = r.playable[0];
+                keysOfImdb(String(u.id || "").split(":")[0]).forEach(function (k) {
+                    var hk3 = k + (low(u.type, k.slice(1)) ? "~720" : "");
+                    if (has[hk3] && !has[hk3][0]) { has[hk3] = [1, jitterNow(HAS_OK), 0, badgeOf(textOf(top)), languagesOf(textOf(top)).join(",")]; found = true; }
+                });
+                if (found) { keepSoon(); told(); }
             }
             cache[keyUrl] = { at: Date.now(), ttl: r.incomplete ? 60000 : 600000, r: r };
             return r;

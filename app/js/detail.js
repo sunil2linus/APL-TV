@@ -814,6 +814,7 @@
         if (it.kind === "series") {
             var sid = it.seriesId && /^tt\d+$/.test(it.seriesId) && isStremioSrc(it) ? it.seriesId : (m && m.imdbId) || "";
             if (sid && TV.stremio.rememberTitle) TV.stremio.rememberTitle(sid, dTitle, dYear, dOrig, dLang);
+            if (TV.vodTrace && m) TV.vodTrace("DETAIL", "series=" + (it.name || it.title) + " year=" + (it.year || "") + " is=" + dTitle + " " + dYear + " tmdb=" + (m.tmdbId || "") + " imdb=" + sid);
             if (sid && it._imdb !== sid) {
                 it._imdb = sid;
                 if (Object.keys(seasons).length) addStremioEps(it, my);
