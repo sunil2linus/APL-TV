@@ -340,6 +340,14 @@
         TV.pushNav(nav);
         nav.setTiles(state.tiles, 0);
         if (isApk && apkStatus && apkStatus.version === info.version) renderApkStatus(apkStatus.event);
+        else if (isApk && !apkStatus && apkReady(info.version)) renderApkStatus({ state: "ready" });
+    }
+
+    /* The app closed after the download, before Install: the file is still there (MainActivity.restoreDownloadedApk) */
+    function apkReady(version) {
+        var A = global.APLAndroid, have = "";
+        try { have = A && A.readyApkVersion && A.reopenApkInstaller ? String(A.readyApkVersion() || "") : ""; } catch (e) {}
+        return /^\d+(\.\d+)+$/.test(have) && U.cmp(have, version) >= 0;
     }
 
     function runOtaUpdate(info, state, setProgress) {

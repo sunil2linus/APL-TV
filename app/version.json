@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.82",
+ "version": "1.5.0.83",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.82: Dolby Vision Profile 7 films play their HDR10 picture on devices without Dolby Vision, and a video whose picture cannot be played says so. On phones, a tap during playback shows only the controls; Stream Info opens from its button.",
+ "notes": "Aura TV 1.5.0.83: a downloaded update is kept if the app closes before you tap Install, so you can open the installer again without a new download. The diagnostic log now says why the app closed. New IPTV movies and series now arrive every day on TVs with little memory or a big playlist.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.82",
+   "package": "1.5.0.83",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },

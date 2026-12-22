@@ -49,7 +49,8 @@ public class MainActivity extends Activity {
     // Serialize permission, download and installer transitions on the activity thread.
     private boolean apkUpdating, resumed, launchWhenFocused, installerOpen;
     private String pendingApkUrl;
-    private java.io.File downloadedApk;
+    private volatile java.io.File downloadedApk;
+    private volatile String downloadedVersion = "";
     private final Runnable installerTimeout = () -> {
         if (installerOpen && resumed && hasWindowFocus()) installerReturned();
     };
@@ -100,7 +101,8 @@ public class MainActivity extends Activity {
         VodTrace.init(this);
         VodTrace.log("LIFECYCLE", "onCreate mobile=" + isMobileMode() + " sdk=" + Build.VERSION.SDK_INT);
         Crash.install(this);              // an error no code catches: written down for the next start (js/crash.js)
-        cleanupUpdateCache();
+        Crash.traceExits(this);           // why the last run ended, in the diagnostic log
+        restoreDownloadedApk();
         if (state != null) pendingApkUrl = state.getString("pendingApkUrl");
         displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
         if (!isMobileMode()) {
@@ -341,6 +343,7 @@ public class MainActivity extends Activity {
     private void pageGone(WebView dead, boolean crashed) {
         String why = crashed ? "crashed" : "was stopped by Android (memory)";
         android.util.Log.w("APLTV", "the page " + why);
+        VodTrace.log("EXIT", "the page " + why + " visible=" + visible);
         if (stage != null) stage.removeView(dead);
         if (dead != web) { dead.destroy(); return; }
         web = null;
@@ -991,6 +994,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void installApkUpdate(String urlStr) {
             runOnUiThread(() -> downloadAndInstallApk(urlStr));
         }
+        /* The version of an update already downloaded and not installed yet, or "" (js/updater.js: Open installer) */
+        @JavascriptInterface public String readyApkVersion() {
+            java.io.File f = downloadedApk;
+            return f != null && f.isFile() ? downloadedVersion : "";
+        }
         @JavascriptInterface public void reopenApkInstaller() {
             runOnUiThread(() -> {
                 if (apkUpdating || installerOpen) return;
@@ -1004,7 +1012,8 @@ public class MainActivity extends Activity {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls();
     }
 
-    private void cleanupUpdateCache() {
+    /* An update downloaded before the app closed is kept while it is newer than the app; anything else goes */
+    private void restoreDownloadedApk() {
         try {
             java.io.File dir = new java.io.File(getCacheDir(), "updates");
             if (!dir.isDirectory()) return;
@@ -1012,6 +1021,16 @@ public class MainActivity extends Activity {
             if (files == null) return;
             for (java.io.File f : files) {
                 if (f.isFile() && f.getName().startsWith("aura-tv-update.apk")) {
+                    if (f.getName().equals("aura-tv-update.apk")) {
+                        android.content.pm.PackageInfo pkg = getPackageManager().getPackageArchiveInfo(f.getPath(), 0);
+                        if (pkg != null && getPackageName().equals(pkg.packageName) && pkg.versionName != null
+                                && pkg.versionCode > getPackageManager().getPackageInfo(getPackageName(), 0).versionCode) {
+                            downloadedVersion = pkg.versionName;
+                            downloadedApk = f;
+                            VodTrace.log("UPDATE", "Kept the downloaded APK " + pkg.versionName);
+                            continue;
+                        }
+                    }
                     //noinspection ResultOfMethodCallIgnored
                     f.delete();
                 }
@@ -1081,6 +1100,7 @@ public class MainActivity extends Activity {
         }
         pendingApkUrl = null;
         downloadedApk = null;
+        downloadedVersion = "";
         apkUpdating = true;
         VodTrace.log("UPDATE", "APK download started");
         emitUpdateState("downloading", 0, 0, 0, "");
@@ -1167,6 +1187,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     apkUpdating = false;
                     if (isDestroyed() || isFinishing()) return;
+                    downloadedVersion = pkg.versionName != null ? pkg.versionName : "";
                     downloadedApk = apkFile;
                     launchWhenFocused = true;
                     emitUpdateState("installing", 100, apkFile.length(), apkFile.length(), "");
@@ -1199,9 +1220,10 @@ public class MainActivity extends Activity {
                     this, getPackageName() + ".fileprovider", downloadedApk);
             Intent install = new Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    // Its own task: the installer stays on screen if Android closes this app behind it
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             installerOpen = true;
-            VodTrace.log("UPDATE", "Opening Android installer");
+            VodTrace.log("UPDATE", "Opening Android installer, " + Crash.memory(this));
             startActivity(install);
             // Some Android versions can decline a launch without throwing an exception.
             getWindow().getDecorView().postDelayed(installerTimeout, 3000);
