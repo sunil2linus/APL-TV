@@ -184,6 +184,16 @@
             /* A portal's stream is asked for again: its link's token was spent or ran out, and reopening it gave "start
                timeout" five times (#36: a channel or an episode stopped, and only changing channel and back played it) */
             if (/^stalker:/.test(o._via || "")) { TV.log("asking the portal for a new link"); play(o._via, o); return; }
+            /* A debrid address stops answering after a while (TorBox: 3 hours): the same file under a new one. Refused by
+               the server, or simply old; at most once a minute, so a network that is down does not ask for one each time */
+            var age = Date.now() - (o._linkAt || 0);
+            if (!o.live && o._link && TV.stremio.renewLink && (age > 15 * 60000 || (/HTTP|RESPONSE|STATUS/i.test(String(why)) && age > 60000))) {
+                TV.log("asking the debrid service for a new link");
+                o._linkAt = Date.now();
+                TV.stremio.renewLink(o._link).then(function (real) { if (cur === c) open(real, o, true); },
+                    function (e) { if (cur === c) { TV.log("new link: " + e.message); o._linkAt = 0; open(c.url, o, true); } });
+                return;
+            }
             open(c.url, o, true);
         }, wait);
     }
@@ -263,10 +273,17 @@
             opts._via = url;                                   // a portal's link is asked again after a while in the background (unshelve)
             cur = { url: url, opts: opts, token: my };
             buffering = true; emit("onBuffering", true);
-            via.resolve(url).then(function (real) { if (cur && cur.token === my) play(real, opts); },
+            via.resolve(url).then(function (real) {
+                    if (!cur || cur.token !== my) return;
+                    // the debrid file behind this address: a new address is asked for when this one runs out (reconnect)
+                    opts._link = via === TV.stremio && /^debrid:/i.test(TV.stremio._lastLink || "") ? TV.stremio._lastLink : "";
+                    opts._linkAt = Date.now(); opts._linkUrl = real;
+                    play(real, opts);
+                },
                 function (e) { if (cur && cur.token === my) { TV.log("link: " + e.message); emit("onError", e.cancel ? "cancelled" : e.message); } });
             return;
         }
+        if (opts._linkUrl !== url) opts._link = "";             // another address with the same options (a fallback): not that file
         attempts = 0;
         if (!opts.uhd && knownUhd(url)) opts.uhd = true;
         if (opts.uhd && TV.TIZEN && knownNoUhd(url)) { opts.uhd = false; opts._was4k = true; }
@@ -454,7 +471,8 @@
                     TV.log("avplay error " + type);
                     if (sdrError(type)) return;
                     // a movie's first open the provider refused (the episode before still counted): tried again too (#27)
-                    if (started || opts.live || refusedConn(type)) reconnect(String(type)); else fail(String(type));
+                    // and one already under way, opened again, keeps its other tries when the first of them is refused
+                    if (started || again || opts.live || refusedConn(type)) reconnect(String(type)); else fail(String(type));
                 },
                 onevent: function (type, data) { if (type !== "PLAYER_MSG_RESOLUTION_CHANGED") TV.log("avplay event " + type + " " + (data || "")); },
                 onsubtitlechange: function (dur, text) { if (cur && cur.token === my) emit("onSubtitle", { text: text, dur: +dur || 0 }); },

@@ -199,9 +199,10 @@
         var q = "query=" + encodeURIComponent(title + " " + langHint.name) + "&language=" + TV.locale + "&include_adult=false";
         return tmdb("/search/" + kind, q).then(function (j) {
             return pick(j && j.results || [], title, year, langHint) || pick(j && j.results || [], title + " " + langHint.name, year, langHint);
-        }, function () { return null; });
+        });                                    // a failed request is an error, never "no such title" (kept 30 days)
     }
 
+    var lateRating = {}, ratingFns = [], ratingOf = new WeakMap();      // ratingOf: a title -> its rating still on the way
     function details(kind, id) {
         var lang = TV.locale;
         return tmdb("/" + kind + "/" + id, "language=" + lang + "&append_to_response=credits,external_ids,images,videos,keywords&include_image_language=" + TV.lang + ",en,null&include_video_language=" + TV.lang + ",en,null").then(function (d) {
@@ -210,7 +211,11 @@
             return (needEn ? tmdb("/" + kind + "/" + id, "language=en-US").then(function (en) { d.overview = en.overview; d.tagline = d.tagline || en.tagline; return d; }, function () { return d; }) : Promise.resolve(d));
         }).then(function (d) {
             var imdbId = d.imdb_id || (d.external_ids && d.external_ids.imdb_id) || "";
-            return imdbRating(kind, imdbId).then(function (rating) {
+            /* The rating comes from another service (Cinemeta), sometimes slow: waited for 700 ms, then the page goes on
+               without it and gets it when it comes (lookup, onRating) */
+            var asked = imdbRating(kind, imdbId), late = false;
+            return Promise.race([asked, new Promise(function (ok) { setTimeout(function () { late = true; ok(0); }, 700); })]).then(function (rating) {
+                if (late && !rating) lateRating[kind + "/" + d.id] = asked;
                 var crew = d.credits && d.credits.crew || [];
                 var directors = crew.filter(function (c) { return c.job === "Director"; }).slice(0, 2);
                 if (!directors.length && d.created_by) directors = d.created_by.slice(0, 2);
@@ -277,6 +282,17 @@
             if (mk.length >= 250) delete memo[mk[0]];
             memo[key] = m;
             if (m) rememberId(kind, m.tmdbId, m.imdbId);
+            var lk = m && kind + "/" + m.tmdbId, rate = lk && lateRating[lk];
+            if (rate) {
+                delete lateRating[lk];
+                ratingOf.set(m, rate.then(function (r) {
+                    ratingOf.delete(m);
+                    if (!r || m.imdb) return;
+                    m.imdb = r;
+                    TV.idb.set("meta:" + key, m);
+                    ratingFns.forEach(function (f) { try { f(m); } catch (e) {} });
+                }));
+            }
             if (m && TV.data && TV.data.checkTheme) TV.data.checkTheme(item, m);
             return m;
         }, function (e) { delete inflight[fly]; TV.log("meta " + item.title + ": " + e.message); return null; });
@@ -327,6 +343,8 @@
         var key = cacheKey(item);
         function done(m) {
             cb(m);
+            var coming = m && ratingOf.get(m);
+            if (coming) { coming.then(function () { if (m.imdb) { try { cb(m); } catch (e) {} } }); return; }
             var late = fillImdb(key, m);
             if (late) late.then(function (m2) { if (m2) { try { cb(m2); } catch (e) {} } });
         }
@@ -363,6 +381,14 @@
         }).catch(function () { return null; });
     }
 
+    /* A list made of several pages (null: that page failed). All failed: nothing is kept. Some failed: kept for an hour
+       only, and never instead of a longer one from before. */
+    function keepList(key, saved, list, all, ttl) {
+        var failed = all.some(function (x) { return x === null; }), old = (saved && saved.list) || [];
+        if (failed && old.length > list.length) return old;
+        if (list.length) TV.idb.set(key, { at: failed ? Date.now() - ttl + 3600 * 1000 : Date.now(), list: list });
+        return list;
+    }
     /* ---------- the best rated, with many votes ----------
        TMDB's titles rated by at least 1,500 people (series: 400), 300 of each. data.js finds them in your
        catalog and orders them by weighted rating, the formula of IMDb's Top 250:
@@ -376,15 +402,14 @@
             var pages = []; for (var p = 1; p <= 15; p++) pages.push(p);
             return Promise.all(pages.map(function (p) {
                 return tmdb("/discover/" + kind, "language=" + TV.locale + "&sort_by=vote_average.desc&vote_count.gte=" + minVotes + "&include_adult=false&page=" + p)
-                    .then(function (j) { return j && j.results || []; }, function () { return []; });
+                    .then(function (j) { return j && j.results || []; }, function () { return null; });
             })).then(function (all) {
                 var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
+                all.forEach(function (rs) { (rs || []).forEach(function (r) {
                     if (seen[r.id]) return; seen[r.id] = 1;
                     list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0, l: r.original_language || "" });
                 }); });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
-                return list;
+                return keepList(key, saved, list, all, 7 * 86400 * 1000);
             });
         }).catch(function () { return []; });
     }
@@ -398,15 +423,14 @@
             if (saved && Date.now() - saved.at < 12 * 3600 * 1000) return saved.list;
             return Promise.all([1, 2, 3, 4, 5].map(function (p) {
                 return tmdb("/trending/" + kind + "/week", "language=" + TV.locale + "&page=" + p)
-                    .then(function (j) { return j && j.results || []; }, function () { return []; });
+                    .then(function (j) { return j && j.results || []; }, function () { return null; });
             })).then(function (all) {
                 var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
+                all.forEach(function (rs) { (rs || []).forEach(function (r) {
                     if (seen[r.id] || r.adult) return; seen[r.id] = 1;
                     list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0, l: r.original_language || "" });
                 }); });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
-                return list;
+                return keepList(key, saved, list, all, 12 * 3600 * 1000);
             });
         }).catch(function () { return []; });
     }
@@ -508,15 +532,14 @@
                 if (!filter) return Promise.resolve([]);
                 return tmdb("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=" + (sp && sp.sort || "popularity.desc") +
                             "&vote_count.gte=" + (kind === "movie" ? (sp ? 80 : 150) : (sp ? 30 : 60)) + "&include_adult=false&page=" + p)
-                    .then(function (j) { return j && j.results || []; }, function () { return []; });
+                    .then(function (j) { return j && j.results || []; }, function () { return null; });
             })).then(function (all) {
                 var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) {
+                all.forEach(function (rs) { (rs || []).forEach(function (r) {
                     if (seen[r.id]) return; seen[r.id] = 1;
                     list.push({ id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "", y: parseInt(String(r.release_date || r.first_air_date || "").slice(0, 4), 10) || 0, v: r.vote_average || 0, n: r.vote_count || 0, l: r.original_language || "" });
                 }); });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
-                return list;
+                return keepList(key, saved, list, all, 7 * 86400 * 1000);
             });
         }).catch(function () { return []; });
     }
@@ -537,11 +560,12 @@
         return TV.idb.get(key).then(function (saved) {
             // Refresh old summaries without artwork once, retaining the list on a failed refresh.
             var fresh = saved && Date.now() - saved.at < 7 * 86400 * 1000;
-            if (fresh && saved.art) return saved.list;
-            var p = "language=" + TV.locale, studio = (m.companies || [])[0];
+            // an empty list counts only when TMDB really answered (before 1.5.0.81 a failure was kept as one)
+            if (fresh && saved.art && (saved.list.length || saved.ok)) return saved.list;
+            var failed = false, p = "language=" + TV.locale, studio = (m.companies || [])[0];
             var asks = [tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=1"), tmdb("/" + kind + "/" + id + "/recommendations", p + "&page=2"), tmdb("/" + kind + "/" + id + "/similar", p + "&page=1"),
                         studio ? tmdb("/discover/" + kind, p + "&with_companies=" + studio + "&sort_by=vote_count.desc&page=1") : Promise.resolve(null)];
-            return Promise.all(asks.map(function (q) { return q.then(function (j) { return j && j.results || []; }, function () { return []; }); })).then(function (all) {
+            return Promise.all(asks.map(function (q) { return q.then(function (j) { return j && j.results || []; }, function () { failed = true; return []; }); })).then(function (all) {
                 var genres = m.genreIds || [], score = {}, byId = {};
                 function add(r, s) {
                     if (r.id === id) return;
@@ -557,8 +581,8 @@
                 all[2].forEach(function (r, i) { add(r, { base: 14 - i * 0.4 }); });
                 all[3].forEach(function (r, i) { add(r, { base: 40 - i * 0.8, studio: true }); });
                 var list = Object.keys(score).sort(function (a, b) { return score[b] - score[a]; }).map(function (k) { return byId[k]; });
-                if (!list.length && fresh && saved.list.length) return saved.list;
-                TV.idb.set(key, { at: Date.now(), list: list, art: true });
+                if (failed) return saved && saved.list && saved.list.length > list.length ? saved.list : list;     // not kept: asked again next time
+                TV.idb.set(key, { at: Date.now(), list: list, art: true, ok: true });
                 return list;
             });
         }).catch(function () { return []; });
@@ -643,12 +667,11 @@
             for (var p = 1; p <= 12; p++) asks.push("&page=" + p);
             for (var q = 1; q <= 6; q++) asks.push("&" + dateKey + since + "&page=" + q);
             return Promise.all(asks.map(function (a) {
-                return tmdb("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=popularity.desc" + a).then(function (j) { return j && j.results || []; }, function () { return []; });
+                return tmdb("/discover/" + kind, "language=" + TV.locale + "&" + filter + "&sort_by=popularity.desc" + a).then(function (j) { return j && j.results || []; }, function () { return null; });
             })).then(function (all) {
                 var list = [], seen = {};
-                all.forEach(function (rs) { rs.forEach(function (r) { if (!seen[r.id]) { seen[r.id] = 1; list.push(brief(r)); } }); });
-                if (list.length) TV.idb.set(key, { at: Date.now(), list: list });
-                return list;
+                all.forEach(function (rs) { (rs || []).forEach(function (r) { if (!seen[r.id]) { seen[r.id] = 1; list.push(brief(r)); } }); });
+                return keepList(key, saved, list, all, 7 * 86400 * 1000);
             });
         }).catch(function () { return []; });
     }
@@ -829,5 +852,5 @@
         if (!k) return Promise.resolve(false);
         return tmdbReq(API + "/configuration", k, 12000).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
+    TV.meta = { onRating: function (f) { ratingFns.push(f); }, key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
 })(window);

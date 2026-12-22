@@ -569,6 +569,8 @@
     var MOVIE_VOTES = { en: 15, hi: 2, ko: 2, te: 0, ta: 1, ml: 1, kn: 1, id: 0, ja: 3, th: 2, es: 5, fr: 5, de: 5, it: 5 };
     var SERIES_VOTES = { en: 10, hi: 2, ko: 2, te: 0, ta: 0, ml: 0, kn: 0, id: 0, ja: 2, th: 1, es: 3, fr: 3, de: 3, it: 3 };
 
+    // A genre on a Home without languages: one feed in every language, with enough votes to leave out the unknown titles
+    var ANY_LANG = [{ code: "" }];
     function homeOut(code) {
         return (code === "en"
             ? "&primary_release_date.lte=" + day() + "&release_date.lte=" + day() + "&with_release_type=4%7C5"
@@ -707,7 +709,7 @@
             }
             if (cat.kind === "genre") {
                 var gDef = GENRE_MAP[cat.id];
-                if (!gDef || !allLangs.length) return;
+                if (!gDef) return;
                 if (kids && TV.profiles.kidsDiscover("movies", "en", [cat.id]).genres.length === 0) return;   // Horror, Thriller, Crime
                 var gName = gDef.name, gtp = cat.type || "both";
                 var gMvExclude = withoutGenresParam(kids ? TV.profiles.kidsDiscover("movies", "", []).without : [99, 10762, 10764, 10767], [cat.id]);
@@ -717,11 +719,11 @@
 
                 if (gtp === "both" || gtp === "movies") {
                     var gmFeeds = [];
-                    movieLangs.forEach(function (langCfg) {
+                    (movieLangs.length ? movieLangs : ANY_LANG).forEach(function (langCfg) {
                         var c = langCfg.code;
                         if (kids && !TV.profiles.kidsDiscover("movies", c, [cat.id]).genres.length) return;   // no US rating to check
-                        var votes = MOVIE_VOTES[c] !== undefined ? MOVIE_VOTES[c] : 2;
-                        var kGm = KP + "gm_" + cat.id + "_" + c;
+                        var votes = c === "" ? 20 : MOVIE_VOTES[c] !== undefined ? MOVIE_VOTES[c] : 2;
+                        var kGm = KP + "gm_" + cat.id + "_" + (c || "any");
                         gmFeeds.push(kGm);
                         FEEDS.push({
                             key: kGm, kind: "movies", lang: c, pages: c === "en" ? 2 : 3,
@@ -745,10 +747,10 @@
 
                 if ((gtp === "both" || gtp === "series") && !kids) {        // Kids series rows stay family & animation
                     var gsFeeds = [];
-                    seriesLangs.forEach(function (langCfg) {
+                    (seriesLangs.length ? seriesLangs : ANY_LANG).forEach(function (langCfg) {
                         var c = langCfg.code;
-                        var votes = SERIES_VOTES[c] !== undefined ? SERIES_VOTES[c] : 2;
-                        var kGs = KP + "gs_" + cat.id + "_" + c;
+                        var votes = c === "" ? 10 : SERIES_VOTES[c] !== undefined ? SERIES_VOTES[c] : 2;
+                        var kGs = KP + "gs_" + cat.id + "_" + (c || "any");
                         gsFeeds.push(kGs);
                         FEEDS.push({
                             key: kGs, kind: "series", lang: c, pages: 2,
@@ -1760,8 +1762,8 @@
         return out;
     }
 
-    /* ---------- New Episodes (5-min poll for top 10 recently watched series) ---------- */
-    var NEWEP = "aura_newep_v1", NEW_FAST = 5 * 60 * 1000, NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
+    /* ---------- New Episodes (the 10 series watched last: every hour; the next 10: every 3 hours) ---------- */
+    var NEWEP = "aura_newep_v1", NEW_FAST = 3600 * 1000, NEW_RETRY = 15 * 60 * 1000, NEW_TTL = 3 * 3600 * 1000, NEW_DAYS = 60, checking = {}, newEp = null;
     function newEpStore() {
         if (!newEp) { try { newEp = JSON.parse(global.localStorage.getItem(pk(NEWEP)) || "{}") || {}; } catch (e) { newEp = {}; } }
         return newEp;
@@ -1795,6 +1797,13 @@
     function checkNew(it, r, found) {
         if (checking[it.id]) return;
         checking[it.id] = true;
+        // no answer: the episode already found stays, and the series is asked again in a quarter of an hour
+        function failed() {
+            checking[it.id] = false;
+            var had = newEpStore()[it.id];
+            newEp[it.id] = { at: Date.now(), last: r.at, ep: had && had.last === r.at ? had.ep : null, fail: 1 };
+            keepNewEp();
+        }
         function keep(ep) {
             checking[it.id] = false;
             var had = newEpStore()[it.id];
@@ -1802,14 +1811,14 @@
             keepNewEp();
             if (ep && !(had && had.ep && had.last === r.at && had.ep.season === +ep.season && had.ep.episode === +ep.episode)) found();
         }
-        D.seriesInfo(it).then(function (info) { keep(epAfter(it, r, info && info.seasons)); }, function () { keep(null); });
+        D.seriesInfo(it).then(function (info) { var s = info && info.seasons; if (s && Object.keys(s).length) keep(epAfter(it, r, s)); else failed(); }, failed);
     }
     function newEpisodes(found, readOnly) {
         var out = [], now = Date.now(), store = newEpStore();
         D.recentlyWatched("series").slice(0, 20).forEach(function (it, idx) {
             var r = D.resumeOf(it.id);
             if (!r || !r.series || !r.done || r.upNext || r.manual || now - r.at > NEW_DAYS * 864e5) return;
-            var c = store[it.id], ttl = idx < 10 ? NEW_FAST : NEW_TTL;
+            var c = store[it.id], ttl = c && c.fail ? NEW_RETRY : idx < 10 ? NEW_FAST : NEW_TTL;
             if (!readOnly && (!c || c.last !== r.at || now - c.at > ttl)) checkNew(it, r, found);
             if (c && c.last === r.at && c.ep) out.push({ item: it, resume: r, newEp: c.ep });
         });
@@ -1818,8 +1827,9 @@
     setInterval(function () {
         if (document.hidden || !view) return;
         if (TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 5000)) return;
+        if (TV.player && TV.player.current && TV.player.current()) return;      // nothing is asked while a video plays
         newEpisodes(function () { view.changed(); });
-    }, NEW_FAST);
+    }, 5 * 60 * 1000);
 
     /* ---------- My List ---------- */
     function myListItems() {

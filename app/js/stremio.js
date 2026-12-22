@@ -53,12 +53,19 @@
             try { invokeFn(id); } catch (e) { finish(false, e); }
         });
     }
+    /* Asked for every title of every Home row (account()): the app's answer is kept for 2 s, and dropped at once
+       when a key or the scrapers switch changes (clearHas), so a redraw crosses to Android once, not 2,000 times */
+    var statusKept = null, statusAt = 0, statusOf = null;
     function debridStatus() {
-        if (!TV.ANDROID || !global.APLAndroid || !global.APLAndroid.debridStatus) return null;
+        var A = global.APLAndroid, now = Date.now();
+        if (!TV.ANDROID || !A || !A.debridStatus) return null;
+        if (statusOf === A && now >= statusAt && now - statusAt < 2000) return statusKept;
         try {
-            var raw = global.APLAndroid.debridStatus();
-            return (typeof raw === "string" ? JSON.parse(raw || "{}") : raw) || null;
-        } catch (e) { return null; }
+            var raw = A.debridStatus();
+            statusKept = (typeof raw === "string" ? JSON.parse(raw || "{}") : raw) || null;
+        } catch (e) { statusKept = null; }
+        statusOf = A; statusAt = now;
+        return statusKept;
     }
     function hasNativeDebrid() {
         var s = debridStatus();
@@ -592,6 +599,7 @@
     function clearHas(keepHits) {
         providerBlocks = {};
         hasGen++;
+        statusOf = null;                       // a key or a switch changed: Android is asked again
         if (keepHits) {
             var kept = {};
             Object.keys(has).forEach(function (k) {
@@ -1081,6 +1089,13 @@
         if (hasGapTimer) return;
         if (isHiddenPaused()) {
             traceSkip("hidden");
+            return;
+        }
+        // A film or an episode is on, playing or paused: the connection and the box are its own until it closes
+        var onAir = TV.player && TV.player.current && TV.player.current();
+        if (onAir && onAir.opts && !onAir.opts.live && !onAir.failed) {
+            traceSkip("film", "");
+            if (!hasPlayTimer) hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 15000);
             return;
         }
         // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
@@ -1724,9 +1739,36 @@
     function remember(key, x) {
         var k = Object.keys(picks);
         if (k.length > 200) delete picks[k[0]];
-        picks[key] = { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || "") };
+        picks[key] = pickOf(x);
         TV.save("stremioPicks", picks);
     }
+    /* What was picked in Versions: its kind (bingeGroup), or its source with the quality and the size. The name alone
+       is not enough: every on-device stream of a source has the same one ("[TB ⚡] Torrentio"). */
+    function pickOf(x) {
+        var t = textOf(x);
+        return { m: 1, g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || ""), q: qualityOf(t), z: gigs(t), l: isDebridUri(x.link) ? x.link : "" };
+    }
+    /* The stream of this list that is the picked one, or the nearest to it (the next episode's); none: null */
+    function pickedIn(p, list) {
+        if (!p) return null;
+        var hit = p.l && list.filter(function (x) { return x.link === p.l; })[0];
+        if (!hit && p.g) hit = list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0];
+        if (hit) return hit;
+        var same = list.filter(function (x) { return x.addon === p.a; });
+        // kept by an older version, without quality or size
+        if (p.q === undefined) return same.filter(function (x) { return String(x.s.name || "") === p.n; })[0] || null;
+        var best = null, bestD = Infinity;
+        same.forEach(function (x) {
+            var t = textOf(x), z = gigs(t);
+            if (qualityOf(t) !== p.q) return;
+            var d = (p.z && z ? Math.abs(Math.log(z / p.z)) : p.z || z ? 1 : 0) + (String(x.s.name || "") === p.n ? 0 : 0.1);
+            if (d < bestD) { bestD = d; best = x; }
+        });
+        return best;
+    }
+    /* A series' pick made by hand. Before 1.5.0.81 the first stream played was kept as one too, with nothing to tell
+       them apart: those are left out. */
+    function seriesPick(key) { var p = key && picks[key]; return p && p.m ? p : null; }
     function parseUrl(url) {
         var m = String(url).match(/^stremio:([^:]+):(movie|series):(.+)$/);
         if (!m) return null;
@@ -1864,7 +1906,7 @@
         if (x && x.link) noteStreamMeta(x.link, streamFullText(x));
         var r = cache[cu] && cache[cu].r;
         if (r && r.showKey) remember(r.showKey, x);
-        else { picks["t:" + cu] = { g: (x.s.behaviorHints || {}).bingeGroup || "", a: x.addon, n: String(x.s.name || "") }; TV.save("stremioPicks", picks); }
+        else remember("t:" + cu, x);
     }
     function chosenOf(url) { return chosen[canonUrl(url)] || chosen[url] || ""; }
     /* Stremio for every title: the linked account, a title's Stremio address from its IMDb id (a movie "tt…", an episode
@@ -1881,7 +1923,9 @@
         var cu = canonUrl(url);
         if (chosen[cu] || chosen[url]) return (chosen[cu] || chosen[url]) === x.link;
         var p = picks["t:" + cu] || picks["t:" + url];
-        return !!p && ((p.g && (x.s.behaviorHints || {}).bingeGroup === p.g) || (x.addon === p.a && String(x.s.name || "") === p.n));
+        if (!p) return false;
+        var r = cache[cu] && cache[cu].r, list = r && r.playable && r.playable.indexOf(x) >= 0 ? r.playable : [x];
+        return pickedIn(p, list) === x;
     }
     /* Back to the playlist's version for this title */
     function forget(url) {
@@ -2030,9 +2074,8 @@
                 throw e1;
             }
             // Order candidates: preferred pick first, then remaining best links, capped at 5 attempts max
-            var p = (r.showKey && picks[r.showKey]) || picks["t:" + keyUrl] || picks["t:" + url];
-            var same = p && ((p.g && list.filter(function (x) { return (x.s.behaviorHints || {}).bingeGroup === p.g; })[0]) ||
-                             list.filter(function (x) { return x.addon === p.a && String(x.s.name || "") === p.n; })[0]);
+            var p = seriesPick(r.showKey) || picks["t:" + keyUrl] || picks["t:" + url];
+            var same = pickedIn(p, list);
             var ordered = same ? [same].concat(list.filter(function (x) { return x !== same; })) : list.slice();
             /* fork: the best streams this connection keeps up with first, the heavier ones after, lightest first.
                Only the order changes: a manual pick in Versions still wins and every link stays in the list. */
@@ -2090,7 +2133,6 @@
                 return resolveLink(x.link).then(function (resolved) {
                     TV.stremio._lastLink = x.link;
                     TV.stremio._lastStreamText = streamFullText(x);
-                    if (r.showKey && !p) remember(r.showKey, x);
                     return resolved;
                 }, function (err) {
                     lastErr = err;
@@ -2179,7 +2221,13 @@
         if (hkF) failedHashes[hkF] = now;
         delete resolvedDebrid[link];
     }
-    TV.stremio = { setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
+    /* A new address for a debrid file already playing: TorBox's stop answering after 3 hours (js/player.js) */
+    function renewLink(link) {
+        if (!isDebridUri(link)) return Promise.reject(new Error("not a debrid link"));
+        delete resolvedDebrid[link];
+        return resolveLink(link);
+    }
+    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
