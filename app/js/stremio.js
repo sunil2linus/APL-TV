@@ -649,9 +649,14 @@
         var e = has[hasK(type, tmdbId)];
         return !!(e && e[0] && Date.now() < hasExpires(e));
     }
+    function newSeason(type, tmdbId) {
+        var n = type === "series" && TV.stremio && TV.stremio.newSeasonOf ? +TV.stremio.newSeasonOf(tmdbId) || 0 : 0;
+        return n > 1 ? n : 0;
+    }
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
         if (!e) return null;
+        if (!e[0] && (e[6] || 0) < newSeason(type, tmdbId)) return null;     // a "no" from before the new season
         if (Date.now() >= hasExpires(e)) {
             if (e[0] && mobileUi() && Date.now() < hasExpires(e) + STALE_GRACE && account()) { recheckStale(type, tmdbId); return true; }
             return null;
@@ -850,7 +855,9 @@
                 }
                 return nextShared();
             }
-            function runNative() {
+            // season: a series is asked by its first episode; an old show with a new season (js/homevod.js) by that one's too,
+            // as a ten-year-old first season is often no longer kept by the debrid service
+            function runNative(season) {
                 if (job.expired || !hasNativeDebrid()) return Promise.resolve(false);
                 if (job.deadline && job.deadline - Date.now() < 3500) {
                     nativeFailed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
@@ -862,7 +869,7 @@
                         if (hold) return Promise.resolve({ streams: [], incomplete: true, retryAt: Date.now() + hold });
                         onSend();
                         var n = type === "series" ? 1 : 0;
-                        return nativeScrape(type, imdb, titleInfo, n, n, remMs(12000), true);
+                        return nativeScrape(type, imdb, titleInfo, season || n, n, remMs(12000), true);
                     });
                 }, job).then(function (result) {
                     if (job.expired) return false;
@@ -884,8 +891,9 @@
                                 if (result.holdHost) nativeHoldHost = result.holdHost;
                             }
                         }
+                        return false;
                     }
-                    return false;
+                    return !season && newSeason(type, tmdbId) ? runNative(newSeason(type, tmdbId)) : false;
                 }, function () {
                     if (jobInterrupted(job)) { job.interrupted = true; return false; }
                     nativeFailed = true;
@@ -935,6 +943,7 @@
                     entry[5] = r.retryAt;
                     wakeAtNativeRetry(r.retryAt);
                 }
+                if (!v && newSeason(type, tmdbId)) entry[6] = newSeason(type, tmdbId);     // the new season was asked for too
                 has[hasK(type, tmdbId)] = entry;
                 keepSoon();
             }
@@ -1620,6 +1629,7 @@
         if (fo.length < 4 || fo === foldT(info.title)) return false;
         return foldT(full).indexOf(fo) >= 0;
     }
+    var LATER_SEASON_RE = /(?:^|[^a-z0-9])(?:s|season[ ._-]*)0?(?:[2-9]|[1-9]\d)(?=$|[^0-9])/i;
     function matchesTitle(x, type, info) {
         if (!x || !x.s) return true;
         var full = streamFullText(x);
@@ -1641,6 +1651,8 @@
             var foundYears = extractYears(full).filter(function (y) { return titleYears.indexOf(y) < 0; });
             if (foundYears.length) {
                 yearMatched = foundYears.some(function (y) { return Math.abs(y - info.year) <= 1; });
+                // info.year is the show's first year; a later season's release names its own ("Signal.2026.S02E01", a show of 2016)
+                if (!yearMatched && type === "series" && LATER_SEASON_RE.test(full)) yearMatched = foundYears.some(function (y) { return y > info.year; });
                 if (!yearMatched) return false;
             }
         }

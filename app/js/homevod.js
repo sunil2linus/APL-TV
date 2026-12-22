@@ -492,6 +492,7 @@
         it: /italy/i
     };
     if (TV.stremio) {
+        TV.stremio.newSeasonOf = function (tmdbId) { var r = REFS["s" + tmdbId]; return r && r.sn || 0; };
         TV.stremio.imdbFallback = function (type, tmdbId, job) {
             var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
             if (!r) return Promise.resolve("");
@@ -564,7 +565,7 @@
             ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0, n: r.vote_count || 0, pop: r.popularity || 0,
             g: Array.isArray(r.genre_ids) ? r.genre_ids.slice(0, 3) : []
         };
-        if (r._season) o.s = r._season;     // the new season's date; y and d stay the show's own, sources are matched by them
+        if (r._season) { o.s = r._season[0]; o.sn = r._season[1]; }     // the new season's date; y and d stay the show's own, sources are matched by them
         return o;
     }
 
@@ -573,40 +574,40 @@
        season (December 2026) stood at 2016 and never showed. A `seasons` feed asks for older shows with an episode in the
        last SEASON_DAYS and keeps those whose latest season started in that time (a weekly show airs all year without a
        new one). The date comes from the show's own page, asked once per SEASON_TTL. */
-    var SEASON_DAYS = 120, SEASON_KEEP = 600, SEASON_TTL = 12 * 3600 * 1000, SEASONS = "aura_seasons_v1", seasonDates = null;
+    var SEASON_DAYS = 120, SEASON_KEEP = 600, SEASON_TTL = 12 * 3600 * 1000, SEASONS = "aura_seasons_v2", seasonDates = null;
     var AIR = {};       // item id -> when its show or newest season started, for the series rows' order
     var keepSeasons = TV.debounce(function () {
         var ks = Object.keys(seasonDates);
-        if (ks.length > SEASON_KEEP) ks.sort(function (a, b) { return seasonDates[a][1] - seasonDates[b][1]; })
+        if (ks.length > SEASON_KEEP) ks.sort(function (a, b) { return seasonDates[a][2] - seasonDates[b][2]; })
             .slice(0, ks.length - SEASON_KEEP).forEach(function (k) { delete seasonDates[k]; });
         try { global.localStorage.setItem(SEASONS, JSON.stringify(seasonDates)); } catch (e) {}
     }, 2000);
     function newestSeason(show) {
-        var today = day(), best = "";
+        var today = day(), best = ["", 0];
         ((show && show.seasons) || []).forEach(function (s) {
             var d = String(s && s.air_date || "");
-            if (s && s.season_number > 0 && d && d <= today && d > best) best = d;      // season 0 is the specials
+            if (s && s.season_number > 0 && d && d <= today && d > best[0]) best = [d, s.season_number];      // season 0 is the specials
         });
         return best;
     }
     function seasonDate(id) {
         if (!seasonDates) { try { seasonDates = JSON.parse(global.localStorage.getItem(SEASONS) || "{}") || {}; } catch (e) { seasonDates = {}; } }
         var c = seasonDates[id];
-        if (c && Date.now() - c[1] < SEASON_TTL) return Promise.resolve(c[0]);
+        if (c && Date.now() - c[2] < SEASON_TTL) return Promise.resolve(c);
         return tmdb(API + "/tv/" + id + "?language=" + (TV.locale || "en-US")).then(function (show) {
             if (!show) throw new Error("TMDB did not answer");
-            var d = newestSeason(show);
-            seasonDates[id] = [d, Date.now()];
+            var s = newestSeason(show);
+            seasonDates[id] = [s[0], s[1], Date.now()];
             keepSeasons();
-            return d;
+            return s;
         });
     }
     function withNewSeason(results) {
         var since = day(SEASON_DAYS), failed = 0, list = (results || []).filter(function (x) { return x && x.id && (x.poster_path || x.backdrop_path); });
         return Promise.all(list.map(function (x) {
-            return seasonDate(x.id).then(function (d) {
-                if (d < since) return null;
-                x._season = d;
+            return seasonDate(x.id).then(function (s) {
+                if (s[0] < since) return null;
+                x._season = s;
                 return x;
             }, function () { failed++; return null; });
         })).then(function (out) {
@@ -1040,6 +1041,7 @@
             donePages[f.key] = donePages[f.key] || {};
             for (var ci = 1; ci <= cp; ci++) donePages[f.key][ci] = 1;
         }
+        if (c && f.seasons && (c.list || []).some(function (r) { return !r.sn; })) c = null;     // kept by 1.5.0.85, without the season's number
         if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
         loading[f.key] = true;
         replacePageOne[f.key] = true;
@@ -1109,9 +1111,14 @@
         var c = (D.catOf && D.catOf(x)) || {};
         return String(x.name || x.title || "") + " " + String(c.raw || c.name || "") + " " + String(c.tag || "");
     }
+    /* Korean rows are for the Korean sound (Sunil, 1.5.0.86): a playlist copy that says it is a dub, or names an Indian
+       language, stays out even from a "Korean" category ("Korean Hindi Dubbed"). Search still finds it. */
+    var KO_DUB = /\bdub|\b(?:hindi|hin|telugu|tel|tamil|tam|malayalam|kannada|bengali|bangla|marathi|punjabi|urdu)\b/i;
+    function isKoreanDub(txt, lang) { return lang === "ko" && KO_DUB.test(String(txt).replace(/_/g, " ")); }
     function isWrongLangIptv(x, targetLang) {
         if (!x || x.virtual || !targetLang) return false;
         var txt = iptvTextOf(x);
+        if (isKoreanDub(txt, targetLang)) return true;
         if (targetLang === "en") {
             if (NON_EN_IPTV.test(txt)) return true;
             var ks = Object.keys(CAT_RE);
@@ -1320,7 +1327,7 @@
             var n = c.raw || c.name || "";
             if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "te" ? DUB.test(n) : /\bdub/i.test(n)))) return;
             D.itemsIn(kind, c.id).forEach(function (x) {
-                if (seen[x.id] || CAM.test(x.name || x.title || "")) return;
+                if (seen[x.id] || CAM.test(x.name || x.title || "") || isKoreanDub(iptvTextOf(x), lang)) return;
                 var yr = yearOf(x);
                 // Reject classic/catalog re-uploads (e.g. 2001/2008/2018 movies with fresh IPTV added timestamps) from Latest rows
                 if (yr > 0 && yr < minYear) return;
@@ -1441,7 +1448,7 @@
                         if (tag) code = categoryLanguage({ name: tag[1] });
                     }
                     var choice = targets[code];
-                    if (!choice) return;
+                    if (!choice || isKoreanDub(iptvTextOf(x), code)) return;
                     var tags = x.genre ? genreCodes(x.genre) : cg;
                     if (!tags.length) tags = cg;
                     if (kids && tags.concat(cg).some(function (g) { return g === 27 || g === 53 || g === 80; })) return;

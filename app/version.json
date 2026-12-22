@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.85",
+ "version": "1.5.0.86",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.85: the Latest Series rows now also show older series whose new season just started, such as Signal 2, placed by the date of the new season.",
+ "notes": "Aura TV 1.5.0.86: finds more sources for new seasons of older shows such as Signal 2, on Home and in Versions, recognizes Hindi-dubbed IPTV copies in Search, and keeps dubbed copies out of the Korean rows.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
