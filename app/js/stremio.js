@@ -339,7 +339,7 @@
        A title of a TMDB list (Trending, a genre, More Like This, an actor's films…) that your playlist doesn't have is shown
        only when one of your addons has a stream for it that plays here (a direct link, or a torrent with a streaming
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
-    var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], deepQueue = [], deepRunning = 0, hasWaiting = {}, hasRunning = 0, hasListeners = [];
+    var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], deepQueue = [], deepRunning = 0, slowQueue = [], slowRunning = 0, slowTimer = null, hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
     var cacheVersion = TV.load("stremioHasV", 0) || 0;
     if (cacheVersion < 10) {
@@ -574,7 +574,7 @@
         if (natOn && ds.tb) natProv.push("TorBox");
         var o = {
             yes: 0, no: 0, noImdb: 0, failed: 0,
-            queue: hasQueue.length + deepQueue.length + retryQueue.length, running: hasRunning + deepRunning, timeouts: hasTimeouts,
+            queue: hasQueue.length + deepQueue.length + slowQueue.length + retryQueue.length, running: hasRunning + deepRunning + slowRunning, timeouts: hasTimeouts,
             addons: [], down: [], native: natOn, nativeProviders: natProv,
             nativeHoldMs: Math.max(nativeHoldMs(), nativePartialCooldownUntil > now ? nativePartialCooldownUntil - now : 0),
             nativeHoldHost: nativePartialCooldownUntil > now ? nativeHoldHost : "",
@@ -610,13 +610,14 @@
             has = {};
         }
         cache = {}; inflightVersions = {};
-        hasQueue = []; deepQueue = []; hasWaiting = {}; retryQueue = []; staleTried = {};
+        hasQueue = []; deepQueue = []; slowQueue = []; hasWaiting = {}; retryQueue = []; staleTried = {};
         syncCatalog(true);
         failedDebrid = {}; failedHashes = {}; resolvedDebrid = {}; resolvingDebrid = {};
         addonFails = {}; addonDownUntil = {}; addonParkCycles = {};
         hasTimeouts = 0; nativePartialCooldownUntil = 0; nativeHoldHost = "";
         clearTimeout(retryTimer); retryTimer = null;
         clearTimeout(hasGapTimer); hasGapTimer = null;
+        clearTimeout(slowTimer); slowTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
         TV.save("stremioHas", has);
         if (TV.vodTrace) TV.vodTrace("CLEAR_HAS", keepHits ? "misses wiped (kept=" + Object.keys(has).length + ")" : "cache wiped by clearHas");
@@ -681,10 +682,32 @@
         return m && !/^mediafusion\.elfhosted\.com\.?$/i.test(m[1]) && !/\/\.\.?\//.test(value)
             ? value.replace(/\/manifest\.json$/i, "") : "";
     }
+    /* Torrentio refuses this address for minutes (429) after about 160 questions in 5 minutes (Shield logs, 2026-12-22),
+       and Play is refused with it. The linked Torrentio and the on-device one are the same server, so both count here:
+       the first INDEX_BURST go at once, the next are spread out, and INDEX_MAX are never passed. */
+    var INDEX_HOST = /^https:\/\/torrentio\.strem\.fun(?:[\/:]|$)/i, INDEX_WINDOW = 5 * 60000, INDEX_BURST = 120, INDEX_MAX = 140, INDEX_GAP = 4000;
+    var indexAsks = [], indexQuiet = false;
+    function noteIndexAsk() { indexAsks.push(Date.now()); }
+    function indexDelay() {
+        var now = Date.now();
+        while (indexAsks.length && (indexAsks[0] <= now - INDEX_WINDOW || indexAsks[0] > now)) indexAsks.shift();
+        var n = indexAsks.length;
+        if (n < INDEX_BURST) return 0;
+        return Math.max(0, n < INDEX_MAX ? indexAsks[n - 1] + INDEX_GAP - now : indexAsks[0] + INDEX_WINDOW - now);
+    }
+    /* The linked Torrentio has nothing at all for a title: the on-device check leaves the same server out (Play and
+       Versions always ask it). Not when its address narrows what it lists. */
+    function wholeIndex(url) { return INDEX_HOST.test(url) && !/providers=|qualityfilter=[^|\/]*(?:4k|1080p|720p|unknown)|language=|limit=/i.test(decodeURIComponent(String(url).replace(/%(?![0-9a-f]{2})/gi, "%25"))); }
+    function quietIndex(on) {
+        if (on === indexQuiet) return;
+        indexQuiet = on;
+        if (!syncNativeIndexes(TV.load("mfIndex", ""))) syncNativeIndexes("");
+    }
     function syncNativeIndexes(value) {
         var b = global.APLAndroid, url = mfIndex(value), indexes = NATIVE_INDEXES.slice();
         if (!TV.ANDROID || !b || !b.setScraperIndexes || (value && !url)) return false;
         if (url) indexes.push({ name: "MediaFusion", url: url, bg: false });
+        if (indexQuiet) indexes = indexes.map(function (x) { return INDEX_HOST.test(x.url) ? { name: x.name, url: x.url, bg: false } : x; });
         try { b.setScraperIndexes(JSON.stringify(indexes)); return true; } catch (e) { return false; }
     }
     function setMediaFusion(value) {
@@ -697,9 +720,9 @@
     var NATIVE_SCRAPER_HOSTS = ["https://api.knaben.org", "https://eztvx.to"].concat(
         NATIVE_INDEXES.filter(function (x) { return x.bg !== false; }).map(function (x) { return x.url; })
     );
-    function nativeHoldMs() {
+    function nativeHoldMs(noIndex) {
         var longest = 0;
-        NATIVE_SCRAPER_HOSTS.forEach(function (url) { longest = Math.max(longest, TV.vodBudget.wait(url)); });
+        NATIVE_SCRAPER_HOSTS.forEach(function (url) { if (!(noIndex && INDEX_HOST.test(url))) longest = Math.max(longest, TV.vodBudget.wait(url)); });
         return longest;
     }
     /* background: the Home check (js/stremio.js checkHas) only needs one cached 1080p+ hit, so APKs from 1.4.17.208 return
@@ -763,12 +786,18 @@
             /* fork: 2 passes (pumpHas). "fast": only the direct addons (Tier 1 + 2), a miss goes to the deep queue uncached;
                "deep": only the shared addons (Tier 3, paced) and the on-device scrapers (Tier 4), carrying the fast pass's
                failures so a timed-out direct addon still blocks a 24-hour miss. No pass (or no direct addon, or nothing slow
-               to fall back on): all tiers in one go, as before. */
+               to fall back on): all tiers in one go, as before.
+               "slow": only the shared addons. They take one question per 6 s, so a title the scrapers did not find waits for
+               them in a queue of its own (needSlow), and the scrapers go on with the next title meanwhile. */
             var directList = list.filter(function (ad) { return !isSharedProxyAddon(ad); });
             var sharedList = list.filter(function (ad) { return isSharedProxyAddon(ad); });
-            var pass = job.pass === "deep" ? "deep"
+            var pass = job.pass === "deep" || job.pass === "slow" ? job.pass
                 : job.pass === "fast" && directList.length && (sharedList.length || hasNativeDebrid()) ? "fast" : "full";
-            if (pass === "deep" && job.prior) {
+            var noIndex = !!(job.prior && job.prior.noIndex), toSlow = false,
+                sharedDone = !!(job.prior && job.prior.sharedDone);       // asked before the others (pumpSlow), and they had nothing
+            if ((pass === "deep" || pass === "slow") && job.prior) {
+                if (job.prior.nativeFailed) nativeFailed = true;
+                if (sharedDone) ranAioOk = true;
                 if (job.prior.failed) failed = true;
                 if (job.prior.rateLimited) rateLimited = true;
                 if (job.prior.deferred) deferred = true;
@@ -795,12 +824,14 @@
             function probeOneAddon(ad, timeoutMs) {
                 if (job.expired) return Promise.resolve(false);
                 var shared = isSharedProxyAddon(ad);
-                var adWait = TV.vodBudget.wait(ad.url);
+                var adWait = TV.vodBudget.wait(ad.url), askedAt = Date.now(), isIndex = INDEX_HOST.test(ad.url);
+                function counted() { if (isIndex && Date.now() - askedAt >= 40) noteIndexAsk(); }      // sooner: the screen's own HTTP cache answered
                 if (adWait) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + adWait); return Promise.resolve(false); }
                 function req(onSend) {
                     return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", remMs(timeoutMs), false, job, onSend);
                 }
                 return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
+                    counted();
                     if (job.expired) return false;
                     if (jobInterrupted(job)) { job.interrupted = true; return false; }
                     if (r && r.skipped) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + (TV.vodBudget.wait(ad.url) || HAS_RETRY)); return false; }
@@ -812,9 +843,11 @@
                     } else if (r && Array.isArray(r.streams) && !r.limited) {
                         noteAddonOk(ad.url);
                         if (isAioAddon(ad)) ranAioOk = true;
+                        if (!r.streams.length && wholeIndex(ad.url)) noIndex = true;
                     }
                     return res.ok;
                 }, function (e) {
+                    counted();
                     if (jobInterrupted(job)) {
                         job.interrupted = true;
                         return false;
@@ -867,9 +900,11 @@
                 }
                 return paceNative(function (onSend) {
                     return sendRequest(null, false, job, function () {
-                        var hold = nativeHoldMs();
+                        var quiet = noIndex && !season && !!scrapeTitleOf(titleInfo), hold = nativeHoldMs(quiet);
                         if (hold) return Promise.resolve({ streams: [], incomplete: true, retryAt: Date.now() + hold });
                         onSend();
+                        quietIndex(quiet);
+                        if (!quiet) noteIndexAsk();
                         var n = type === "series" ? 1 : 0;
                         return nativeScrape(type, imdb, titleInfo, season || n, n, remMs(12000), true);
                     });
@@ -909,21 +944,30 @@
                 if (!hasNativeDebrid()) return runShared();
                 return runNative().then(function (ok) {
                     if (ok || job.expired || job.interrupted || !sharedList.length) return ok;
+                    if (sharedDone) return false;
+                    if (job.split) { toSlow = true; return false; }
                     return runShared();
                 });
             }
             function next() {
                 if (job.expired) return Promise.resolve(false);
                 if (pass === "fast") return runDirect();
+                if (pass === "slow") return runShared();
                 if (pass === "deep") return runDeep();
                 return runDirect().then(function (ok) { return ok || job.expired || job.interrupted ? ok : runDeep(); });
             }
             return next().then(function (v) {
                 if (!v && (job.interrupted || jobInterrupted(job))) return { v: false, requeue: true };
+                if (!v && toSlow) {
+                    return { v: false, needSlow: true, imdb: imdb, failed: failed, nativeFailed: nativeFailed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt };
+                }
+                if (!v && pass === "slow" && job.prior && job.prior.first && !job.expired) {
+                    return { v: false, needDeep: true, imdb: imdb, sharedDone: ranAioOk && !failed, noIndex: noIndex };
+                }
                 if (!v && nativeFailed && !ranAioOk) failed = true;
                 // Fast pass missed: nothing is kept yet; pumpHas() hands the title (its IMDb id found) to the deep queue.
                 if (pass === "fast" && !v && !job.expired) {
-                    return { v: false, needDeep: true, imdb: imdb, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt };
+                    return { v: false, needDeep: true, imdb: imdb, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt, noIndex: noIndex };
                 }
                 // Never save a 24-hour "no good stream" miss when any eligible video addon failed or was parked/cooling down.
                 if (!v && skippedDown) {
@@ -935,7 +979,7 @@
             });
         }).then(function (r) {
             if (job.expired || (job.gen !== undefined && job.gen !== hasGen)) return false;
-            if (r && (r.needDeep || r.requeue)) return r;
+            if (r && (r.needDeep || r.needSlow || r.requeue)) return r;
             var v = r === false ? false : r.v, isFail = !v && r && r.failed;
             // Failed native checks may carry an absolute retry time in slot 5.
             if (!isFail || knownHas(type, tmdbId) !== true) {
@@ -955,7 +999,7 @@
     var hasTimeouts = 0;
     function boundedCheck(j, limitRequests, fast) {
         var myGen = hasGen, cancel, job = { expired: false, limitRequests: limitRequests, fast: !!fast, gen: myGen, hiddenEpoch: hiddenEpoch, deadline: Date.now() + 45000,
-            pass: j.pass === "deep" ? "deep" : "fast", prior: j.prior || null };
+            pass: j.pass === "deep" || j.pass === "slow" ? j.pass : "fast", prior: j.prior || null, split: true };
         job.stop = new Promise(function (resolve) { cancel = resolve; });
         return new Promise(function (resolve) {
             var timer = setTimeout(function () { fail(true); }, 45000);
@@ -988,7 +1032,7 @@
         });
     }
     function scheduleRetries() {
-        if (hasRunning || deepRunning || hasQueue.length || deepQueue.length || !retryQueue.length || retryTimer) return;
+        if (hasRunning || deepRunning || slowRunning || hasQueue.length || deepQueue.length || slowQueue.length || !retryQueue.length || retryTimer) return;
         retryTimer = setTimeout(function () {
             retryTimer = null;
             if (!retryQueue.length) return;
@@ -1010,7 +1054,7 @@
         var now = Date.now();
         if (reason !== lastPumpSkip || now - lastPumpSkipAt > 15000) {
             lastPumpSkip = reason; lastPumpSkipAt = now;
-            TV.vodTrace("PUMP_WAIT", "reason=" + reason + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + retryQueue.length + " run=" + hasRunning + "/" + deepRunning + (extra ? " " + extra : ""));
+            TV.vodTrace("PUMP_WAIT", "reason=" + reason + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + retryQueue.length + " run=" + hasRunning + "/" + deepRunning + " slow=" + slowQueue.length + "/" + slowRunning + (extra ? " " + extra : ""));
         }
     }
     function onVisibilityChange() {
@@ -1021,7 +1065,7 @@
         } else {
             if (hasPlayTimer) { clearTimeout(hasPlayTimer); hasPlayTimer = null; }
             if (hasGapTimer) { clearTimeout(hasGapTimer); hasGapTimer = null; }
-            if (hasQueue.length || deepQueue.length) pumpHas();
+            if (hasQueue.length || deepQueue.length || slowQueue.length) pumpHas();
             else scheduleRetries();
         }
     }
@@ -1036,6 +1080,7 @@
         if (st.nativeHoldMs > 0) holds.push((st.nativeHoldHost || "native") + ":" + Math.round(st.nativeHoldMs / 1000) + "s");
         TV.vodTrace("HEARTBEAT", "hidden=" + (typeof document !== "undefined" && !!document.hidden) + " wifi=" + (TV.isWifi ? !!TV.isWifi() : true) +
             " run=" + hasRunning + "/" + deepRunning + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + retryQueue.length +
+            " slow=" + slowQueue.length + "/" + slowRunning + " idx=" + indexAsks.length +
             " yes=" + st.yes + " no=" + st.no + " noImdb=" + st.noImdb + " fail=" + st.failed + " to=" + st.timeouts +
             (holds.length ? " holds=" + holds.join(",") : ""));
     }, 30000);
@@ -1071,7 +1116,7 @@
         return typeof document !== "undefined" && !!document.hidden && !catalogActive();
     }
     function freshWaiting() {
-        var n = deepQueue.length;
+        var n = deepQueue.length + slowQueue.length;
         hasQueue.forEach(function (j) { if (!j.stale) n++; });
         return n;
     }
@@ -1102,13 +1147,6 @@
             traceSkip("hidden");
             return;
         }
-        // A film or an episode is on, playing or paused: the connection and the box are its own until it closes
-        var onAir = TV.player && TV.player.current && TV.player.current();
-        if (onAir && onAir.opts && !onAir.opts.live && !onAir.failed) {
-            traceSkip("film", "");
-            if (!hasPlayTimer) hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, 15000);
-            return;
-        }
         // Background VOD probing only runs on Wi-Fi / unmetered networks (explicit movie/Live TV playback still works on mobile data)
         if (TV.isWifi && !TV.isWifi()) {
             // hidden: Android 15+ blocks a backgrounded app's network (no foreground service), so this is usually that
@@ -1121,13 +1159,15 @@
         }
         var isMob = typeof document !== "undefined" && !!(document.body && document.body.classList.contains("is-mobile"));
         var pState = (TV.player && TV.player.state) ? TV.player.state() : "";
-        var browsing = !!(TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 2000));
+        // A title page has the connection to itself for its first 5 s, and while it looks for its streams (interactiveStreams).
+        // Then the checks go on, as they do behind a film that plays smoothly or is paused.
+        var onPage = !!(TV.detail && TV.detail.isOpen && TV.detail.isOpen());
+        var browsing = !!(TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < (onPage ? 5000 : 2000)));
         var busy = (TV.player && TV.player.isBuffering && TV.player.isBuffering())
-            || (TV.detail && TV.detail.isOpen && TV.detail.isOpen())
             || interactiveStreams > 0
             || pState === "OPENING" || pState === "BUFFERING";
         if (busy || browsing) {
-            traceSkip(browsing ? "browsing" : "busy", "pState=" + pState + " detail=" + !!(TV.detail && TV.detail.isOpen && TV.detail.isOpen()) + " iSt=" + interactiveStreams);
+            traceSkip(browsing ? "browsing" : "busy", "pState=" + pState + " detail=" + onPage + " iSt=" + interactiveStreams);
             if (!hasPlayTimer) {
                 hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, browsing ? 1500 : 3000);
             }
@@ -1143,29 +1183,33 @@
         var gap = isMob ? 250 : HAS_GAP;
         // fork: 2-pass queue. Fast Pass (hasQueue, direct addons only) always goes first; the Deep Pass (deepQueue: AIOStreams /
         // shared addons, then the on-device scrapers) runs one title at a time and only while no fast check waits, so a new page
-        // of TMDB titles is answered by Torrentio & co. before the next slow, paced fallback starts.
-        var useDeep = !hasQueue.length;
+        // of TMDB titles is answered by Torrentio & co. before the next fallback starts. With both the scrapers and shared
+        // addons, the titles the scrapers miss go on to a third queue (slowQueue) for the shared ones.
+        var fastFill = Object.keys(has).length < 600 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
+        var limitMob = isMob && !fastFill;
         syncCatalog();
-        if (useDeep ? (!deepQueue.length || deepRunning >= 1) : hasRunning >= maxRun) {
-            if (!hasQueue.length && !deepQueue.length) scheduleRetries();
-            return;
-        }
-        var queue = useDeep ? deepQueue : hasQueue;
-        // Pick the first ready job across the entire queue so parked jobs never block ready jobs behind them.
         var a = account(), allAddons = (a && a.addons) || [];
-        var pickIdx = -1, pickHostUrl = "", minDelay = Infinity;
         function eligibleOf(item) {
             var info = lookupTitle(item.type, item.id, item.imdb);
             var list = probeAddonsOf(allAddons.filter(function (ad) { return gives(ad, "stream", item.type, item.imdb || ""); }));
             var langList = list.filter(function (ad) { return addonMatchesLang(ad, info && info.lang); });
             list = langList.length ? langList : list;
-            // the deep pass asks only the shared addons (and the on-device scrapers)
-            return item.pass === "deep" ? list.filter(function (ad) { return isSharedProxyAddon(ad); }) : list;
+            // the deep and the slow pass ask only the shared addons (the deep one the on-device scrapers first)
+            return item.pass === "deep" || item.pass === "slow" ? list.filter(function (ad) { return isSharedProxyAddon(ad); }) : list;
+        }
+        function nativeWait(item) {
+            var skip = !!(item.prior && item.prior.noIndex);
+            return Math.max(nativeHoldMs(skip), nativePartialCooldownUntil - Date.now(), skip ? 0 : indexDelay());
         }
         function jobDelayOf(item) {
             var eligible = eligibleOf(item), live = eligible.filter(function (ad) { return !addonIsDown(ad.url); });
             var d = !item.imdb && !imdbs[item.k] ? TV.vodBudget.wait("https://api.themoviedb.org") : 0;
-            var canNative = hasNativeDebrid() && (item.pass === "deep" || !eligible.some(function (ad) { return !isSharedProxyAddon(ad); }));
+            var direct = eligible.filter(function (ad) { return !isSharedProxyAddon(ad); });
+            var canNative = hasNativeDebrid() && (item.pass === "deep" || !direct.length);
+            if (item.pass === "deep" && canNative && live.length) {
+                return { d: Math.max(d, nativeWait(item)), hostUrl: "" };       // the slow queue asks the shared addons meanwhile
+            }
+            if (direct.length && INDEX_HOST.test(direct[0].url) && !TV.vodBudget.wait(direct[0].url)) d = Math.max(d, indexDelay());
             if (live.length) {
                 var soonest = Math.min.apply(null, live.map(function (ad) { return TV.vodBudget.wait(ad.url); }));
                 if (canNative) soonest = Math.min(soonest, nativeHoldMs());
@@ -1174,65 +1218,124 @@
                 var soonDown = Math.min.apply(null, eligible.map(function (ad) { return Math.max(0, (addonDownUntil[ad.url] || 0) - Date.now()); }));
                 d = Math.max(d, soonDown);
             } else if (canNative) {
-                d = Math.max(d, nativeHoldMs());
+                d = Math.max(d, nativeWait(item));
             }
             return { d: d, hostUrl: (live.length && !(canNative && !nativeHoldMs())) ? live[0].url : "" };
         }
-        // new titles first: a quiet recheck (job.stale, phones) only when no new title is ready
-        for (var staleRound = 0; staleRound < 2 && pickIdx < 0; staleRound++) {
-            for (var qi = 0; qi < queue.length; qi++) {
-                if (!!queue[qi].stale !== (staleRound === 1)) continue;
-                var jd = jobDelayOf(queue[qi]);
-                if (jd.d === 0) { pickIdx = qi; pickHostUrl = jd.hostUrl; minDelay = 0; break; }
-                if (jd.d < minDelay) minDelay = jd.d;
+        // The first ready job of a queue, so a parked one never blocks those behind it. New titles first: a quiet recheck
+        // (job.stale, phones) only when no new title is ready.
+        function pickOfQueue(queue) {
+            var p = { queue: queue, i: -1, host: "", min: Infinity };
+            for (var staleRound = 0; staleRound < 2 && p.i < 0; staleRound++) {
+                for (var qi = 0; qi < queue.length; qi++) {
+                    if (!!queue[qi].stale !== (staleRound === 1)) continue;
+                    var jd = jobDelayOf(queue[qi]);
+                    if (jd.d === 0) { p.i = qi; p.host = jd.hostUrl; p.min = 0; break; }
+                    if (jd.d < p.min) p.min = jd.d;
+                }
+            }
+            return p;
+        }
+        function repump() {
+            if (hasQueue.length || deepQueue.length || slowQueue.length) {
+                if (!isHiddenPaused() && !hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
+            } else {
+                scheduleRetries();
             }
         }
-        var fastFill = Object.keys(has).length < 600 && !(TV.vodBudget && TV.vodBudget.activeHolds && TV.vodBudget.activeHolds().length);
-        var limitMob = isMob && !fastFill;
-        var delay = pickIdx < 0 ? (isFinite(minDelay) ? minDelay : 1000) : (limitMob ? Math.max(TV.vodBudget.delay(pickHostUrl, false), nextMobileJobAt - Date.now()) : 0);
-        if (delay) {
-            traceSkip("delay", "ms=" + delay + " pick=" + pickIdx + " host=" + pickHostUrl + " limitMob=" + limitMob);
-            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
-            return;
-        }
-        var j = queue.splice(pickIdx, 1)[0];
-        var myGen = hasGen, jobT0 = Date.now();
-        lastPumpSkip = "";
-        if (TV.vodTrace) TV.vodTrace("JOB_START", "k=" + j.k + " pass=" + (useDeep ? "deep" : "fast") + " imdb=" + (j.imdb || "") + " q=" + hasQueue.length + "/" + deepQueue.length + " maxRun=" + maxRun + " fastFill=" + fastFill);
-        // Pace steady-state mobile maintenance without throttling initial Wi-Fi catalog fill.
-        if (limitMob) nextMobileJobAt = Date.now() + 750;
-        if (useDeep) deepRunning++; else hasRunning++;
-        (function (j, g, deep, t0) {
+        function start(j, lane) {
+            var g = hasGen, t0 = Date.now();
+            lastPumpSkip = "";
+            if (TV.vodTrace) TV.vodTrace("JOB_START", "k=" + j.k + " lane=" + lane + " imdb=" + (j.imdb || "") + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + slowQueue.length + " maxRun=" + maxRun + " fastFill=" + fastFill);
+            function running(n) { if (lane === "slow") slowRunning += n; else if (lane === "deep") deepRunning += n; else hasRunning += n; }
+            running(1);
             boundedCheck(j, limitMob, false).then(function (res) {
-                if (deep) deepRunning--; else hasRunning--;
+                running(-1);
                 if (g !== hasGen) return;
-                if (TV.vodTrace) TV.vodTrace("JOB_DONE", "k=" + j.k + " pass=" + (deep ? "deep" : "fast") + " v=" + !!(res && res.v) + " fail=" + !!(res && res.failed) + " rl=" + !!(res && res.rateLimited) + " to=" + !!(res && res.timedOut) + " needDeep=" + !!(res && res.needDeep) + " requeue=" + !!(res && res.requeue) + " ms=" + (Date.now() - t0) + " q=" + hasQueue.length + "/" + deepQueue.length);
-                if (res && res.requeue) {
+                res = res || {};
+                if (TV.vodTrace) TV.vodTrace("JOB_DONE", "k=" + j.k + " lane=" + lane + " v=" + !!res.v + " fail=" + !!res.failed + " rl=" + !!res.rateLimited + " to=" + !!res.timedOut +
+                    " next=" + (res.needDeep ? "deep" : res.needSlow ? "slow" : res.requeue ? "again" : "") + " ms=" + (Date.now() - t0) + " q=" + hasQueue.length + "/" + deepQueue.length + "/" + slowQueue.length);
+                if (res.requeue) {
                     // Interrupted by app backgrounding/freeze (without CatalogService): re-queue cleanly keeping callbacks
-                    if (deep) deepQueue.unshift(j);
-                    else hasQueue.unshift(j);
-                } else if (res && res.needDeep) {
-                    // fast pass missed: the title waits (callbacks kept, nothing cached) for the deep pass, IMDb id already found
-                    deepQueue.push({ k: j.k, type: j.type, id: j.id, imdb: res.imdb || j.imdb || "", tries: j.tries || 0, pass: "deep",
-                                     prior: { failed: !!res.failed, rateLimited: !!res.rateLimited, deferred: !!res.deferred, retryAt: res.retryAt || 0 } });
+                    (lane === "slow" ? slowQueue : lane === "deep" ? deepQueue : hasQueue).unshift(j);
+                } else if (res.needDeep || res.needSlow) {
+                    // missed so far: the title waits (callbacks kept, nothing cached) for its next pass, IMDb id already found
+                    var nj = { k: j.k, type: j.type, id: j.id, imdb: res.imdb || j.imdb || "", tries: j.tries || 0, pass: res.needSlow ? "slow" : "deep",
+                        prior: { failed: !!res.failed, nativeFailed: !!res.nativeFailed, rateLimited: !!res.rateLimited, deferred: !!res.deferred, retryAt: res.retryAt || 0, noIndex: !!res.noIndex, sharedDone: !!res.sharedDone } };
+                    // those Torrentio has torrents for first: they are the likely ones to play
+                    var at = res.needDeep && !res.noIndex ? deepQueue.map(function (q) { return !!(q.prior && q.prior.noIndex); }).indexOf(true) : -1;
+                    if (res.needSlow) slowQueue.push(nj); else if (at >= 0) deepQueue.splice(at, 0, nj); else deepQueue.push(nj);
                 } else {
-                    var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
-                    var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
-                    if (failed && !res.timedOut && !res.deferred && !rl && (j.tries || 0) < 2) {
+                    var v = !!res.v, cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];
+                    if (res.failed && !res.timedOut && !res.deferred && !res.rateLimited && (j.tries || 0) < 2) {
                         retryQueue.push({ k: j.k, type: j.type, id: j.id, imdb: j.imdb, tries: (j.tries || 0) + 1, cbs: cbs });
                     } else {
                         cbs.forEach(function (cb) { try { cb(v); } catch (e) {} });
                     }
                     if (v) told();
                 }
-                if (hasQueue.length || deepQueue.length) {
-                    if (!isHiddenPaused() && !hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
-                } else {
-                    scheduleRetries();
-                }
+                repump();
                 syncCatalog();
             });
-        })(j, myGen, useDeep, jobT0);
+        }
+        /* The slow queue: one title at a time beside the other two, as fast as the shared addons allow (paceShared).
+           With nothing waiting here, it takes the titles that wait for the scrapers' hold or for Torrentio's limit. */
+        function pumpSlow() {
+            if (slowRunning) return;
+            var p = pickOfQueue(slowQueue), j = null;
+            if (p.i >= 0) j = slowQueue.splice(p.i, 1)[0];
+            else if (!slowQueue.length) {
+                [deepQueue, hasQueue].forEach(function (queue) {
+                    for (var i = 0; i < queue.length && !j; i++) {
+                        var x = queue[i], wait = x.stale || (x.prior && x.prior.sharedDone) ? 0 : jobDelayOf(x).d;
+                        if (wait <= 0 || !eligibleOf(x).some(function (ad) { return isAioAddon(ad) && !addonIsDown(ad.url) && !TV.vodBudget.wait(ad.url); })) continue;
+                        j = queue.splice(i, 1)[0];
+                        j.pass = "slow"; j.prior = j.prior || {};
+                        if (wait <= 15 * 60000) j.prior.first = true;       // a miss goes back to wait for the others
+                        else j.prior.nativeFailed = true;                    // too long a hold: decided without them
+                    }
+                });
+            }
+            if (j) { start(j, "slow"); return; }
+            if (slowQueue.length && !slowTimer) slowTimer = setTimeout(function () { slowTimer = null; pumpHas(); }, 3000);
+        }
+        // The linked Torrentio and the on-device check read the same index, and with Real-Debrid the on-device one takes
+        // whatever it lists: asking both spends Torrentio's limit twice, so the on-device check stands for both.
+        var ds = hasQueue.length ? debridStatus() : null;
+        if (ds && ds.rd && hasNativeDebrid() && !nativeHoldMs() && nativePartialCooldownUntil <= Date.now()) {
+            var moved = [];
+            hasQueue = hasQueue.filter(function (x) {
+                var direct = eligibleOf(x).filter(function (ad) { return !isSharedProxyAddon(ad); });
+                if (direct.length !== 1 || !wholeIndex(direct[0].url)) return true;
+                x.pass = "deep"; moved.push(x);
+                return false;
+            });
+            deepQueue = moved.filter(function (x) { return x.first; }).concat(deepQueue, moved.filter(function (x) { return !x.first; }));
+        }
+        pumpSlow();
+        var pick = null, lane = "fast";
+        // Near Torrentio's limit its next question goes to a title it is known to have torrents for, not to a new one
+        var likely = indexAsks.length >= INDEX_BURST && !deepRunning && deepQueue.length && !(deepQueue[0].prior && deepQueue[0].prior.noIndex);
+        if (hasQueue.length && hasRunning < maxRun && !likely) pick = pickOfQueue(hasQueue);
+        // the on-device scrapers: when no fast check waits, or those that wait cannot go yet
+        if (deepQueue.length && !deepRunning && (!hasQueue.length || likely || (pick && pick.i < 0))) {
+            var dp = pickOfQueue(deepQueue);
+            if (dp.i >= 0 || !pick) { pick = dp; lane = "deep"; }
+            else pick.min = Math.min(pick.min, dp.min);
+        }
+        if (!pick) {
+            if (!hasQueue.length && !deepQueue.length) scheduleRetries();
+            return;
+        }
+        var delay = pick.i < 0 ? (isFinite(pick.min) ? pick.min : 1000) : (limitMob ? Math.max(TV.vodBudget.delay(pick.host, false), nextMobileJobAt - Date.now()) : 0);
+        if (delay > 0) {
+            traceSkip("delay", "ms=" + delay + " pick=" + pick.i + " host=" + pick.host + " limitMob=" + limitMob);
+            hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, Math.min(3000, delay));
+            return;
+        }
+        // Pace steady-state mobile maintenance without throttling initial Wi-Fi catalog fill.
+        if (limitMob) nextMobileJobAt = Date.now() + 750;
+        start(pick.queue.splice(pick.i, 1)[0], lane);
         if ((hasQueue.length && hasRunning < maxRun) || (!hasQueue.length && deepQueue.length && !deepRunning)) {
             if (!hasGapTimer) hasGapTimer = setTimeout(function () { hasGapTimer = null; pumpHas(); }, gap);
         }
@@ -1244,7 +1347,7 @@
         if (!account()) { if (cb) cb(false); return; }
         if (hasWaiting[k]) { if (cb) hasWaiting[k].push(cb); return; }
         hasWaiting[k] = cb ? [cb] : [];
-        var job = { k: k, type: type === "series" ? "series" : "movie", id: tmdbId, imdb: imdb || "" };
+        var job = { k: k, type: type === "series" ? "series" : "movie", id: tmdbId, imdb: imdb || "", first: !!first };
         if (first) hasQueue.unshift(job); else hasQueue.push(job);
         pumpHas();
     }
@@ -1472,6 +1575,8 @@
         interactiveStreams++;
         var list = (src.addons || []).filter(function (a) { return gives(a, "stream", type, id); });
         var nativeOn = hasNativeDebrid(), incomplete = false;
+        list.forEach(function (a) { if (INDEX_HOST.test(a.url)) noteIndexAsk(); });
+        if (nativeOn) noteIndexAsk();
         var got = list.map(function () { return []; });
         if (nativeOn) got.push([]);
         function sortOut(all) {
@@ -2269,8 +2374,8 @@
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, clearMisses: clearMisses,
                    _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,
                            setHasEntry: function (k, e) { has[k] = e; }, queued: function () { return hasQueue.map(function (j) { return j.k + (j.stale ? ":stale" : ""); }); },
-                           deepQueued: function () { return deepQueue.map(function (j) { return j.k; }); },
+                           deepQueued: function () { return deepQueue.map(function (j) { return j.k; }); }, indexDelay: indexDelay, noteIndexAsk: noteIndexAsk, wholeIndex: wholeIndex,
                            freshWaiting: freshWaiting, syncCatalog: syncCatalog, catalogOn: function () { return catalogOn; }, catalogActive: catalogActive,
                            onVisibilityChange: onVisibilityChange, nativeScraperHosts: function () { return NATIVE_SCRAPER_HOSTS.slice(); },
-                           setPace: function (sharedGapMs) { SHARED_GAP = sharedGapMs; lastSharedAt = 0; lastNativeAt = 0; } } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
+                           setPace: function (sharedGapMs) { SHARED_GAP = sharedGapMs; lastSharedAt = 0; lastNativeAt = 0; indexAsks = []; } } };   // fork: isCam, cinemetaFind (js/telugu.js, js/world.js)
 })(window);

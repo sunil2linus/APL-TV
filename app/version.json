@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.87",
+ "version": "1.5.0.88",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.87: more Hindi-dubbed playlist copies open as the show they are, shows stay in the Latest Series rows when TMDB is slow or an episode has no source yet, Comet is a new on-device source for Play and Versions, and the Diagnostic Log says why a show is left out.",
+ "notes": "Aura TV 1.5.0.88: finding titles to watch is fast again. It goes on while a film plays or is paused and on an open title page, a slow source no longer holds up the others, and the titles found so far are kept when an update needs room.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
