@@ -132,8 +132,9 @@
             iptvLang: /^[a-z]{2}$/.test(lang) ? lang : undefined
         };
     }
-    /* liveOnly (a device with little memory, the automatic refresh): its channels only, the movies and series from before
-       stay. Reading 100,000 movies again while the old ones are still in memory is what Android stopped the page for. */
+    /* liveOnly (a device with little memory or a big account, the automatic refresh between two full ones, see fullDue):
+       its channels only, the movies and series from before stay. Reading 100,000 movies again while the old ones are still
+       in memory is what Android stopped the page for. */
     function loadXtream(src, progress, liveOnly) {
         // Bound synopsis text retained from large bulk responses. Full plots remain available on open.
         var plots = { left: TV.SMALL ? 500000 : 2000000 };
@@ -167,7 +168,7 @@
                     logo: c.stream_icon || "", cat: src.id + ":" + c.category_id, epg: c.epg_channel_id || "", arch: parseInt(c.tv_archive, 10) ? (parseInt(c.tv_archive_duration, 10) || 1) : 0
                 });
             });
-            if (keepVod) { out.keptVod = true; TV.log("refresh of " + src.name + ": its channels only (" + (TV.SMALL ? "little memory" : "a big playlist, its movies once a day") + "), its movies and series stay"); return null; }
+            if (keepVod) { out.keptVod = true; TV.log("refresh of " + src.name + ": its channels only (" + (TV.SMALL ? "little memory" : "a big playlist") + ", its movies once a day), its movies and series stay"); return null; }
             progress(T("Loading movies…"));
             return Promise.all([xApi(src, "get_vod_categories"), xApi(src, "get_vod_streams")]).then(lists("movies")).catch(lost("movies"));
         }).then(function (r) {
@@ -496,6 +497,8 @@
             if (missed.indexOf("movies") >= 0 && !c.movies.items.length) TV.toast(T("{name}: the movies did not arrive ({error}). APL TV tries again in 10 minutes.", { name: src.name, error: failed.movies || T("no list") }), true);
             if (missed.indexOf("series") >= 0 && !c.series.items.length) TV.toast(T("{name}: the series did not arrive ({error}). APL TV tries again in 10 minutes.", { name: src.name, error: failed.series || T("no list") }), true);
         }
+        // when the movies came: a refresh of the channels alone must not make them look fresh (fullDue)
+        c.vodAt = vodKept || (missed.indexOf("movies") >= 0 && prev) ? prev.vodAt || 0 : c.at;
         cats[src.id] = c;
         updateSource(src.id, { error: "", at: c.at, counts: { live: c.live.chans.length, movies: c.movies.items.length, series: c.series.items.length }, account: c.account || null });
         return saveCatalog(c, vodKept).then(function () { return c; });
@@ -573,7 +576,7 @@
             return saveHead();
         });
         function saveHead() {
-            var head = { id: id, v: c.v || 1, at: c.at, type: c.type, account: c.account || null, epgUrl: c.epgUrl || "", live: pack(c.live, "live", id), parts: 3, saved: saved };
+            var head = { id: id, v: c.v || 1, at: c.at, vodAt: c.vodAt || 0, type: c.type, account: c.account || null, epgUrl: c.epgUrl || "", live: pack(c.live, "live", id), parts: 3, saved: saved };
             if (c.unfinished) head.unfinished = true;
             return TV.idb.set("cat:" + id, head).then(function (r) {
                 TV.log("catalog saved: channels " + (r !== false) + ", movies " + saved.movies + ", series " + saved.series + (vodKept ? " (as they were)" : "") + (c.unfinished ? ", unfinished" : ""));
@@ -627,11 +630,11 @@
         if (TV.isWifi && !TV.isWifi()) return;
         var old = sources().filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
         if (!old.length) return;
-        var heavy = old.some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
-        if (mark && Date.now() - mark.at < DAY) TV.log("the last full refresh of a big playlist closed APL TV: its channels only today");
+        var heavy = TV.SMALL || old.some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
+        if (mark && Date.now() - mark.at < DAY) TV.log("the last full refresh of a playlist closed APL TV: its channels only for now");
         refreshBusy = true;
         whenQuiet(function () {
-            refresh(old, function () {}, function (s) { return TV.SMALL || (big(cats[s.id]) && !fullDue(s)); })
+            refresh(old, function () {}, function (s) { return (TV.SMALL || big(cats[s.id])) && !fullDue(s); })
                 .then(function () { refreshBusy = false; }, function () { refreshBusy = false; });
         }, heavy);
     }
@@ -649,12 +652,15 @@
        or two after the start, with a channel playing and the public guides loading, and the TV closed APL TV. Closed
        before the save, the catalog stayed old and the next start did the same: 8 closings in an hour on one TV.
        Now its refresh brings its channels, its movies and series once a day only, never while a video plays nor with
-       the public guides loading; and after a full refresh that closed APL TV, its channels only for a day. */
+       the public guides loading; and after a full refresh that closed APL TV, its channels only for a day.
+       A device with little memory does the same, whatever the size of its playlist (a week after a closing): its movies
+       and series were never read again by themselves, so new ones never came. The day counts from when the movies
+       came (vodAt), not from the hourly refresh of the channels: that one put it off for as long as the app was used. */
     function big(c) { return !!c && ((c.live && c.live.chans.length || 0) > 20000 || ((c.movies && c.movies.items.length || 0) + (c.series && c.series.items.length || 0)) > 80000); }
     function fullDue(s) {
         var c = cats[s.id], mark = TV.load("bigRefresh", null);
-        if (mark && mark.id === s.id && Date.now() - mark.at < DAY) return false;
-        return !c || !!c.unfinished || Date.now() - (c.at || 0) > DAY || (c.v || 1) < CATALOG_V;
+        if (mark && mark.id === s.id && Date.now() - mark.at < (TV.SMALL ? 7 : 1) * DAY) return false;
+        return !c || !!c.unfinished || Date.now() - (c.vodAt || 0) > DAY || (c.v || 1) < CATALOG_V;
     }
     function whenQuiet(fn, heavy) {
         var since = Date.now();
@@ -674,7 +680,7 @@
     function refresh(list, progress, liveOnly) {
         list = (list || sources()).filter(function (s) { return !s.off; });
         return sequence(list, function (s) {
-            var only = typeof liveOnly === "function" ? liveOnly(s) : liveOnly, watch = !only && big(cats[s.id]);
+            var only = typeof liveOnly === "function" ? liveOnly(s) : liveOnly, watch = !only && (TV.SMALL || big(cats[s.id]));
             if (watch) TV.save("bigRefresh", { id: s.id, at: Date.now() });       // still there at the next start: it closed APL TV
             if (watch) unfold();                    // ~15 MB less at the refresh's peak; made again when Search opens
             return loadSource(s, progress || function () {}, false, only).then(function () { if (watch) TV.drop("bigRefresh"); }, function (e) { if (watch) TV.drop("bigRefresh"); TV.log("refresh " + s.name + ": " + e.message); });
