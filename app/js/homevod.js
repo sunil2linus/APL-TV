@@ -557,12 +557,70 @@
     }
     function ref(r) {
         var d = r.release_date || r.first_air_date || "";
-        return {
+        var o = {
             id: r.id, t: r.title || r.name || "", o: r.original_title || r.original_name || "",
             y: +(d.slice(0, 4)) || 0, d: d, l: r.original_language || "",
             p: r.poster_path || "", b: r.backdrop_path || "",
             ov: String(r.overview || "").slice(0, 400), v: r.vote_average || 0, n: r.vote_count || 0, pop: r.popularity || 0,
             g: Array.isArray(r.genre_ids) ? r.genre_ids.slice(0, 3) : []
+        };
+        if (r._season) o.s = r._season;     // the new season's date; y and d stay the show's own, sources are matched by them
+        return o;
+    }
+
+    /* ---------- New seasons of older shows ----------
+       "Latest … Series" asks TMDB for the newest first_air_date, which is the show's, not the season's: Signal's second
+       season (December 2026) stood at 2016 and never showed. A `seasons` feed asks for older shows with an episode in the
+       last SEASON_DAYS and keeps those whose latest season started in that time (a weekly show airs all year without a
+       new one). The date comes from the show's own page, asked once per SEASON_TTL. */
+    var SEASON_DAYS = 120, SEASON_KEEP = 600, SEASON_TTL = 12 * 3600 * 1000, SEASONS = "aura_seasons_v1", seasonDates = null;
+    var AIR = {};       // item id -> when its show or newest season started, for the series rows' order
+    var keepSeasons = TV.debounce(function () {
+        var ks = Object.keys(seasonDates);
+        if (ks.length > SEASON_KEEP) ks.sort(function (a, b) { return seasonDates[a][1] - seasonDates[b][1]; })
+            .slice(0, ks.length - SEASON_KEEP).forEach(function (k) { delete seasonDates[k]; });
+        try { global.localStorage.setItem(SEASONS, JSON.stringify(seasonDates)); } catch (e) {}
+    }, 2000);
+    function newestSeason(show) {
+        var today = day(), best = "";
+        ((show && show.seasons) || []).forEach(function (s) {
+            var d = String(s && s.air_date || "");
+            if (s && s.season_number > 0 && d && d <= today && d > best) best = d;      // season 0 is the specials
+        });
+        return best;
+    }
+    function seasonDate(id) {
+        if (!seasonDates) { try { seasonDates = JSON.parse(global.localStorage.getItem(SEASONS) || "{}") || {}; } catch (e) { seasonDates = {}; } }
+        var c = seasonDates[id];
+        if (c && Date.now() - c[1] < SEASON_TTL) return Promise.resolve(c[0]);
+        return tmdb(API + "/tv/" + id + "?language=" + (TV.locale || "en-US")).then(function (show) {
+            if (!show) throw new Error("TMDB did not answer");
+            var d = newestSeason(show);
+            seasonDates[id] = [d, Date.now()];
+            keepSeasons();
+            return d;
+        });
+    }
+    function withNewSeason(results) {
+        var since = day(SEASON_DAYS), failed = 0, list = (results || []).filter(function (x) { return x && x.id && (x.poster_path || x.backdrop_path); });
+        return Promise.all(list.map(function (x) {
+            return seasonDate(x.id).then(function (d) {
+                if (d < since) return null;
+                x._season = d;
+                return x;
+            }, function () { failed++; return null; });
+        })).then(function (out) {
+            if (failed && failed === list.length) throw new Error("TMDB did not answer");
+            return out.filter(Boolean);
+        });
+    }
+    function seasonFeed(key, lang, votes, w, ex) {
+        return {
+            key: key, kind: "series", lang: lang, pages: 3, seasons: true,
+            q: function () {
+                return "sort_by=popularity.desc&air_date.gte=" + day(SEASON_DAYS) + "&air_date.lte=" + day() +
+                    "&first_air_date.lte=" + day(SEASON_DAYS) + "&vote_count.gte=" + votes + w + ex;
+            }
         };
     }
 
@@ -760,6 +818,9 @@
                                 };
                             })(votes, gTvWith, gTvExclude)
                         });
+                        var kGn = KP + "gn_" + cat.id + "_" + (c || "any");
+                        gsFeeds.push(kGn);
+                        FEEDS.push(seasonFeed(kGn, c, votes, gTvWith, gTvExclude));
                     });
                     ROWDEFS.push({
                         title: "Latest " + gName + " Series",
@@ -859,12 +920,15 @@
                         };
                     })(tvVotes, tvWith, tvExclude)
                 });
+                var kNs = KP + "ns_" + code + "_" + gSig;
+                FEEDS.push(seasonFeed(kNs, code, tvVotes, tvWith, tvExclude));
                 ROWDEFS.push({
                     title: "Latest " + lName + " Series",
                     kind: "series",
                     lang: code,
-                    feeds: [kLs],
-                    hero: tp === "series"
+                    feeds: [kLs, kNs],
+                    hero: tp === "series",
+                    byDate: true
                 });
             }
         });
@@ -913,8 +977,10 @@
         if (inFlightPage[pk]) return inFlightPage[pk];
         var reqUrl = f.collectionId ? feedUrl(f) : (feedUrl(f) + "&page=" + n);
         var pr = tmdb(reqUrl).then(function (j) {
-            delete inFlightPage[pk];
             if (!j) throw new Error("TMDB did not answer");
+            return f.seasons ? withNewSeason(j.results).then(function (l) { return { results: l, total_pages: j.total_pages }; }) : j;
+        }).then(function (j) {
+            delete inFlightPage[pk];
             var isCol = !!f.collectionId;
             if (j.total_pages) totalPagesOf[f.key] = j.total_pages;
             else if (isCol) totalPagesOf[f.key] = 1;
@@ -1175,6 +1241,7 @@
                 x = x || virtual(f.kind, r);
                 if (!x || used[x.id]) return;
                 used[x.id] = 1;
+                if (type === "series") AIR[x.id] = Math.max(AIR[x.id] || 0, Date.parse(r.s || r.d) || 0);
                 if (r.ov && !x.plot) x.plot = r.ov;
                 if (r.g && r.g.length && !(x._genres && x._genres.length)) x._genres = genreNamesOf(r.g);
                 if (l && l !== "en") SOUND_LANG[x.id] = l;
@@ -1432,6 +1499,7 @@
         return String(x.title || x.name || "").toLowerCase().replace(/\(\d{4}\)|\[[^\]]*\]/g, "").replace(/[^a-z0-9\u0c00-\u0c7f\uac00-\ud7af]+/g, "");
     }
     function dateOf(x) {
+        if (AIR[x.id]) return AIR[x.id];
         var d = x.released ? Date.parse(x.released) : 0;
         if (d) return d;
         var yr = yearOf(x), curYr = new Date().getFullYear();
