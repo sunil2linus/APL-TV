@@ -858,7 +858,8 @@
                 return;
             }
         }
-        if (!osdEl.classList.contains("is-shown")) { sendKey(K.INFO); return; }
+        // controls hidden: the tap only brings them up (the remote's INFO key would open Stream Info too)
+        if (!osdEl.classList.contains("is-shown")) { if (TV.osd.touchShow) TV.osd.touchShow(); return; }
         // a tap on the picture, on no button: a button left selected (CC, Audio…) lets go and is never pressed;
         // with none, the tap plays / pauses as before
         if (TV.osd.touchOutside && TV.osd.touchOutside()) return;
