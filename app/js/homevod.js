@@ -1296,6 +1296,25 @@
         if (/\b(usa?|uk|gb)\b/i.test(text)) return "en";
         return LANG_MAP[c.lang] && !/^(IN|IND)$/i.test(c.tag || "") ? c.lang : "";
     }
+    /* The playlist categories of your Home languages, for the hourly check (data.js hotRefresh): each language in turn,
+       its smallest category first, so one language with huge categories does not leave the others out */
+    TV.homeCategories = function (kind) {
+        var cat = D.catalog && D.catalog(), out = [], taken = {};
+        if (!cat || !cat[kind]) return out;
+        var lists = getCfg().languages.filter(function (l) { return l.type !== (kind === "movies" ? "series" : "movies"); }).map(function (l) {
+            return cat[kind].cats.filter(function (c) {
+                var n = c.raw || c.name || "";
+                if (c.off || c.media || c.adult || (kidsOn() && !TV.profiles.kidsCatOk(c))) return false;
+                if (l.code === "te" && kind === "movies" ? DUB.test(n) : /\bdub/i.test(n)) return false;
+                return (CAT_RE[l.code] && CAT_RE[l.code].test(n)) || categoryLanguage(c) === l.code;
+            }).sort(function (a, b) { return a.count - b.count; });
+        });
+        for (var i = 0, more = true; more; i++) {
+            more = false;
+            lists.forEach(function (l) { if (l[i]) { more = true; if (!taken[l[i].id]) { taken[l[i].id] = 1; out.push(l[i]); } } });
+        }
+        return out;
+    };
     function genreCodes(text) {
         return localGenre.filter(function (g) { return g.re.test(text); }).map(function (g) { return g.id; });
     }

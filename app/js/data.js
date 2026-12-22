@@ -132,6 +132,28 @@
             iptvLang: /^[a-z]{2}$/.test(lang) ? lang : undefined
         };
     }
+    /* One movie, one series of the provider's lists, as APL TV keeps them (the full load and the hourly check, hotRefresh) */
+    function xMovie(src, m, plots) {
+        if (!m || S.isSeparator(m.name)) return null;
+        var fields = providerFields(m, plots), t = S.title(m.name), tm = parseInt(m.tmdb || m.tmdb_id, 10);
+        return {
+            // the provider's year first, then one in the name (#60); its TMDB id kept, to tell a remake of the same name (#61)
+            id: src.id + "|m" + m.stream_id, src: src.id, sid: m.stream_id, kind: "movie", name: m.name, title: t.title !== m.name ? t.title : undefined, year: yearOf(m.year || m.releaseDate || m.release_date) || t.year,
+            tmdb: tm > 0 ? tm : undefined,
+            backdrop: fields.backdrop, plot: fields.plot, genre: fields.genre, iptvLang: fields.iptvLang,
+            poster: m.stream_icon || "", cat: src.id + ":" + m.category_id, rating: parseFloat(m.rating) || 0, added: parseInt(m.added, 10) || 0, ext: m.container_extension || "mp4"
+        };
+    }
+    function xSeries(src, s, plots) {
+        if (!s || S.isSeparator(s.name)) return null;
+        var fields = providerFields(s, plots), t = S.title(s.name), y = yearOf(s.year || s.releaseDate || s.release_date) || t.year || 0;
+        return {
+            id: src.id + "|s" + s.series_id, src: src.id, seriesId: s.series_id, kind: "series", name: s.name, title: t.title !== s.name ? t.title : undefined, year: y,
+            poster: s.cover || "", cat: src.id + ":" + s.category_id, rating: parseFloat(s.rating) || 0,
+            added: parseInt(s.last_modified, 10) || 0,
+            backdrop: fields.backdrop, plot: fields.plot, genre: fields.genre, iptvLang: fields.iptvLang
+        };
+    }
     /* liveOnly (a device with little memory or a big account, the automatic refresh between two full ones, see fullDue):
        its channels only, the movies and series from before stay. Reading 100,000 movies again while the old ones are still
        in memory is what Android stopped the page for. */
@@ -174,32 +196,13 @@
         }).then(function (r) {
             if (!r) return null;
             out.movies.cats = catList(r[0], src.id, "movie");
-            (r[1] || []).forEach(function (m) {
-                if (!m || S.isSeparator(m.name)) return;
-                var fields = providerFields(m, plots), t = S.title(m.name), tm = parseInt(m.tmdb || m.tmdb_id, 10);
-                out.movies.items.push({
-                    // the provider's year first, then one in the name (#60); its TMDB id kept, to tell a remake of the same name (#61)
-                    id: src.id + "|m" + m.stream_id, src: src.id, sid: m.stream_id, kind: "movie", name: m.name, title: t.title !== m.name ? t.title : undefined, year: yearOf(m.year || m.releaseDate || m.release_date) || t.year,
-                    tmdb: tm > 0 ? tm : undefined,
-                    backdrop: fields.backdrop, plot: fields.plot, genre: fields.genre, iptvLang: fields.iptvLang,
-                    poster: m.stream_icon || "", cat: src.id + ":" + m.category_id, rating: parseFloat(m.rating) || 0, added: parseInt(m.added, 10) || 0, ext: m.container_extension || "mp4"
-                });
-            });
+            (r[1] || []).forEach(function (m) { var x = xMovie(src, m, plots); if (x) out.movies.items.push(x); });
             progress(T("Loading series…"));
             return Promise.all([xApi(src, "get_series_categories"), xApi(src, "get_series")]).then(lists("series")).catch(lost("series"));
         }).then(function (r) {
             if (!r) return out;
             out.series.cats = catList(r[0], src.id, "series");
-            (r[1] || []).forEach(function (s) {
-                if (!s || S.isSeparator(s.name)) return;
-                var fields = providerFields(s, plots), t = S.title(s.name), y = yearOf(s.year || s.releaseDate || s.release_date) || t.year || 0;
-                out.series.items.push({
-                    id: src.id + "|s" + s.series_id, src: src.id, seriesId: s.series_id, kind: "series", name: s.name, title: t.title !== s.name ? t.title : undefined, year: y,
-                    poster: s.cover || "", cat: src.id + ":" + s.category_id, rating: parseFloat(s.rating) || 0,
-                    added: parseInt(s.last_modified, 10) || 0,
-                    backdrop: fields.backdrop, plot: fields.plot, genre: fields.genre, iptvLang: fields.iptvLang
-                });
-            });
+            (r[1] || []).forEach(function (s) { var x = xSeries(src, s, plots); if (x) out.series.items.push(x); });
             return out;
         });
     }
@@ -559,6 +562,16 @@
         p.then(function () { if (saving[id] === p) delete saving[id]; }, function () { if (saving[id] === p) delete saving[id]; });
         return p;
     }
+    /* Only the movies or the series changed (hotRefresh): the copy from before stays if there is no room for the new one */
+    function saveTitles(c, kinds) {
+        var id = c.id, p = (saving[id] || Promise.resolve()).catch(function () {}).then(function () {
+            return sequence(kinds, function (k) { return cats[id] === c ? TV.idb.set((k === "movies" ? "catm:" : "cats:") + id, pack(c[k], k, id)) : null; });
+        });
+        saving[id] = p;
+        function done() { if (saving[id] === p) delete saving[id]; }
+        p.then(done, done);
+        return p;
+    }
     function saveNow(c, vodKept) {
         var id = c.id, saved = { movies: false, series: false };
         // the movies and series did not change (a refresh of the channels only): their saved copies stay as they are
@@ -629,12 +642,13 @@
         if (refreshBusy) return;
         if (TV.isWifi && !TV.isWifi()) return;
         var old = sources().filter(function (s) { return !s.off && cats[s.id] && (cats[s.id].unfinished || Date.now() - (cats[s.id].at || 0) > MAX_AGE || (cats[s.id].v || 1) < CATALOG_V); });
-        if (!old.length) return;
-        var heavy = TV.SMALL || old.some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
+        if (!old.length && !hotDue().length) return;
+        var heavy = TV.SMALL || old.concat(hotDue()).some(function (s) { return big(cats[s.id]); }), mark = TV.load("bigRefresh", null);
         if (mark && Date.now() - mark.at < DAY) TV.log("the last full refresh of a playlist closed APL TV: its channels only for now");
         refreshBusy = true;
         whenQuiet(function () {
-            refresh(old, function () {}, function (s) { return (TV.SMALL || big(cats[s.id])) && !fullDue(s); })
+            (old.length ? refresh(old, function () {}, function (s) { return (TV.SMALL || big(cats[s.id])) && !fullDue(s); }) : Promise.resolve())
+                .then(function () { return sequence(hotDue(), hotRefresh); })
                 .then(function () { refreshBusy = false; }, function () { refreshBusy = false; });
         }, heavy);
     }
@@ -661,6 +675,60 @@
         var c = cats[s.id], mark = TV.load("bigRefresh", null);
         if (mark && mark.id === s.id && Date.now() - mark.at < (TV.SMALL ? 7 : 1) * DAY) return false;
         return !c || !!c.unfinished || Date.now() - (c.vodAt || 0) > DAY || (c.v || 1) < CATALOG_V;
+    }
+    /* Every hour on those same devices (the Xtream lists cannot be asked for "new since", only by category): the movies and series of your Home languages only, asked category by category, so
+       today's new Telugu movies don't wait for the daily refresh. New titles are added to the lists already here; what
+       left the provider goes with the daily one. A few thousand titles are read instead of a hundred thousand.
+       "hotRefresh" keeps, per playlist: at (the last one), busy (it began and never ended: APL TV closed, or was closed;
+       asked again after 6 hours), no (a server that answers with every category whatever is asked: never again). */
+    var HOT_AGE = 3600 * 1000, HOT_MAX = 20000;
+    function hotNote(id, v) { var all = TV.load("hotRefresh", {}) || {}; all[id] = v; TV.save("hotRefresh", all); }
+    function hotDue() {
+        if (!TV.homeCategories) return [];
+        var all = TV.load("hotRefresh", {}) || {};
+        return sources().filter(function (s) {
+            var c = cats[s.id], h = all[s.id] || {};
+            if (s.off || s.type !== "xtream" || h.no || !c || !c.movies || !c.series || !(TV.SMALL || big(c))) return false;
+            return Date.now() - Math.max(c.vodAt || 0, h.at || 0) > (h.busy ? 6 * HOT_AGE : HOT_AGE);
+        });
+    }
+    function hotRefresh(src) {
+        var plots = { left: 200000 }, add = { movies: [], series: [] }, left = HOT_MAX, jobs = [], no = false, stopped = false;
+        ["movies", "series"].forEach(function (kind) {
+            TV.homeCategories(kind).forEach(function (c) {
+                if (c.id.indexOf(src.id + ":") !== 0 || c.count > left) return;
+                left -= c.count;
+                jobs.push({ kind: kind, cid: c.id.slice(src.id.length + 1) });
+            });
+        });
+        if (!jobs.length) { hotNote(src.id, { at: Date.now() }); return Promise.resolve(); }
+        hotNote(src.id, { at: Date.now(), busy: 1 });
+        return sequence(jobs, function (j) {
+            // a video or another app now: the rest waits for the next check
+            if (no || stopped || document.hidden || (TV.player && TV.player.current && TV.player.current())) { stopped = true; return null; }
+            var movie = j.kind === "movies";
+            return xApi(src, movie ? "get_vod_streams" : "get_series", "category_id=" + encodeURIComponent(j.cid)).then(function (r) {
+                if (!Array.isArray(r) || !cats[src.id]) return;
+                var other = r.filter(function (x) { return x && String(x.category_id) !== j.cid && (x.category_ids || []).map(String).indexOf(j.cid) < 0; }).length;
+                if (other > r.length / 2) { no = true; return; }
+                var have = {};
+                cats[src.id][j.kind].items.concat(add[j.kind]).forEach(function (x) { have[x.id] = 1; });
+                r.forEach(function (x) {
+                    if (!x || have[src.id + (movie ? "|m" + x.stream_id : "|s" + x.series_id)]) return;
+                    x = movie ? xMovie(src, x, plots) : xSeries(src, x, plots);
+                    if (x) add[j.kind].push(x);
+                });
+            }).catch(function (e) { TV.log("hourly check of " + src.name + ": " + e.message); });
+        }).then(function () {
+            var c = cats[src.id], n = add.movies.length + add.series.length;
+            hotNote(src.id, no ? { at: Date.now(), no: 1 } : stopped ? { at: 0 } : { at: Date.now() });
+            TV.log("hourly check of " + src.name + ": " + jobs.length + " categories, " + n + " new titles" + (no ? ", its server gives every category at once: not asked again" : stopped ? ", stopped before the end" : ""));
+            if (!c || !n || !stillThere(src.id)) return;
+            ["movies", "series"].forEach(function (k) { if (add[k].length) c[k] = { cats: c[k].cats, items: c[k].items.concat(add[k]) }; });
+            updateSource(src.id, { counts: { live: c.live.chans.length, movies: c.movies.items.length, series: c.series.items.length } });
+            rebuild();
+            return saveTitles(c, ["movies", "series"].filter(function (k) { return add[k].length; }));
+        });
     }
     function whenQuiet(fn, heavy) {
         var since = Date.now();
