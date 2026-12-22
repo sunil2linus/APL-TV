@@ -46,9 +46,10 @@
             case "subtitle": call("onsubtitlechange", 0, a); break;
             case "info":
                 // every track of the video and whether this device can play it (for the log), and a word
-                // when none of its sounds can be played here (DTS, TrueHD… on many Android boxes)
+                // when none of its sounds (DTS, TrueHD… on many Android boxes) or pictures can be played here
                 call("onevent", "TRACKS", a && a.tracks);
                 if (a && a.noAudio && global.TV && TV.toast) TV.toast(TV.t("This device cannot play the sound of this video ({format}). Try another version if there is one.", { format: a.noAudio }), true);
+                if (a && a.noVideo && global.TV && TV.toast) TV.toast(TV.t("This device cannot show the picture of this video ({format}). Try another version if there is one.", { format: a.noVideo }), true);
                 break;
             // the sound goes on, the picture stays still (Player.java): js/live.js takes a lower quality
             case "videostall": if (global.TV && TV.player && TV.player.onVideoStall) TV.player.onVideoStall(a); break;

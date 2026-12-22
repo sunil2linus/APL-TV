@@ -372,7 +372,7 @@
                 label: "Dolby Vision Profile 7 (Default ExoPlayer)",
                 value: TV.pref("dvP7Mode") === "hdr10" ? "Use HDR10 base layer" : "Native Dolby Vision (Default)",
                 acc: "chevron",
-                desc: "Choose native Dolby Vision or the HDR10 base layer for Profile 7 movies in the default player.",
+                desc: "Choose native Dolby Vision or the HDR10 base layer for Profile 7 movies in the default player. A device without a Dolby Vision decoder uses the HDR10 base layer by itself.",
                 run: function () {
                     choose("Dolby Vision Profile 7 (ExoPlayer)", "dvP7Mode", [
                         ["native", "Native Dolby Vision (Default)"],

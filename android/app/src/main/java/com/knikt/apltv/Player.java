@@ -111,6 +111,9 @@ final class Player {
     private volatile String lastLoggedDecoderKey = "";
     private volatile boolean forcePcmDecode = false;
     private volatile boolean dvP7Fallback = false;
+    // This title's native Profile 7 decoder would not start: its HDR10 base layer is used instead
+    private volatile boolean dvP7Failed = false;
+    private volatile Boolean dvDecoderPresent = null;
     private boolean sdrRequested, requestUhd, requestWide, requestWcgWin, fixedUhd, wcgWinApplied;
     private ToneSettings tone = ToneSettings.DEFAULT;
     private int requestGamut = SdrWindow.GAMUT_BT709;
@@ -297,8 +300,30 @@ final class Player {
         return f.colorInfo == null || f.colorInfo.colorTransfer != C.COLOR_TRANSFER_SDR;
     }
 
+    /* Media3 finds an HEVC decoder by itself for Profile 4 and 8, never for Profile 7: without a Dolby Vision
+       decoder (most phones) the picture was left out and only the sound played. Any Dolby Vision decoder keeps
+       the native path, whatever profiles it lists: the list is not proof that Profile 7 fails, and onPlayerError covers one
+       that will not start. */
+    private boolean hasDolbyVisionDecoder() {
+        Boolean known = dvDecoderPresent;
+        if (known != null) return known;
+        try {
+            known = !androidx.media3.exoplayer.mediacodec.MediaCodecUtil
+                .getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false).isEmpty();
+        } catch (androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException e) {
+            return true;   // unknown: as before, asked again next time
+        }
+        dvDecoderPresent = known;
+        VodTrace.log("EXO", "dolbyVisionDecoder=" + known);
+        return known;
+    }
+
+    private boolean usesP7BaseLayer(Format f) {
+        return isDvProfile7(f) && (dvP7Fallback || dvP7Failed || !hasDolbyVisionDecoder());
+    }
+
     private Format effectiveVideoFormat(Format f) {
-        if (dvP7Fallback && isDvProfile7(f)) {
+        if (usesP7BaseLayer(f)) {
             return f.buildUpon()
                 .setSampleMimeType(MimeTypes.VIDEO_H265)
                 .setCodecs(null)
@@ -668,7 +693,7 @@ final class Player {
             boolean requiresSecureDecoder) throws androidx.media3.exoplayer.mediacodec.MediaCodecUtil.DecoderQueryException {
             Format eff = routed(format);
             List<androidx.media3.exoplayer.mediacodec.MediaCodecInfo> list = super.getDecoderInfos(mediaCodecSelector, eff, requiresSecureDecoder);
-            String key = (format != null ? (format.sampleMimeType + "|" + format.codecs) : "null") + "|" + dvP7Fallback + "|" + requiresSecureDecoder;
+            String key = (format != null ? (format.sampleMimeType + "|" + format.codecs) : "null") + "|" + eff.sampleMimeType + "|" + dvP7Fallback + "|" + requiresSecureDecoder;
             if (!key.equals(lastLoggedDecoderKey)) {
                 lastLoggedDecoderKey = key;
                 StringBuilder names = new StringBuilder("[");
@@ -969,6 +994,20 @@ final class Player {
                     exo.prepare();
                     return;
                 }
+                // A Dolby Vision decoder that will not start on Profile 7: once more with the HDR10 base layer
+                if (!sdrFirstFrame && url != null && exo != null && e instanceof androidx.media3.exoplayer.ExoPlaybackException
+                        && (e.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                            || e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
+                            || e.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES)) {
+                    Format failed = ((androidx.media3.exoplayer.ExoPlaybackException) e).rendererFormat;
+                    if (isDvProfile7(failed) && !usesP7BaseLayer(failed)) {
+                        dvP7Failed = true;
+                        VodTrace.log("EXO", "t+" + elapsedMs() + "ms native P7 failed; retry with HDR10 base layer");
+                        exo.setPlayWhenReady(wantPlay);
+                        exo.prepare();   // the same item, where it was
+                        return;
+                    }
+                }
                 event("error", JSONObject.quote(codeName + (e != null && e.getCause() != null ? " " + e.getCause().getClass().getSimpleName() : "")));
             }
             @Override public void onSurfaceSizeChanged(int width, int height) {
@@ -1216,6 +1255,7 @@ final class Player {
             ensure();
             vadReset();
             forcePcmDecode = false;
+            dvP7Failed = false;
             url = u; prepared = false; wantPlay = true; durationMs = 0; positionMs = 0; lastSummary = "";
             initialStartMs = 0L;
             lastRendered = -1; lastFrameAt = 0; stallSaid = false;
@@ -1318,6 +1358,8 @@ final class Player {
         StringBuilder sum = new StringBuilder();
         boolean anyAudio = false, audioOk = false;
         String badAudio = "";
+        boolean anyVideo = false, videoOk = false;
+        String badVideo = "";
         try {
             List<Tracks.Group> groups = exo.getCurrentTracks().getGroups();
             for (int g = 0; g < groups.size(); g++) {
@@ -1332,6 +1374,11 @@ final class Player {
                     sum.append(type == C.TRACK_TYPE_VIDEO ? "video " : type == C.TRACK_TYPE_AUDIO ? "audio " : "text ").append(describe(f));
                     if (!ok && type != C.TRACK_TYPE_TEXT) sum.append(" (not supported here)");
                     if (type == C.TRACK_TYPE_AUDIO) { anyAudio = true; if (ok) audioOk = true; else if (badAudio.isEmpty()) badAudio = shortName(f.sampleMimeType); }
+                    if (type == C.TRACK_TYPE_VIDEO) {
+                        anyVideo = true;
+                        if (ok || grp.isTrackSelected(i)) videoOk = true;
+                        else if (badVideo.isEmpty()) badVideo = shortName(f.sampleMimeType) + dvProfileTag(f);
+                    }
                 }
                 // the qualities of the picture (a stream with several): for the Quality button
                 if (type == C.TRACK_TYPE_VIDEO) for (int i = 0; i < grp.length; i++) {
@@ -1378,11 +1425,19 @@ final class Player {
                 JSONObject o = new JSONObject();
                 o.put("tracks", s.length() > 600 ? s.substring(0, 600) + "…" : s);
                 o.put("noAudio", anyAudio && !audioOk ? badAudio : "");
+                o.put("noVideo", anyVideo && !videoOk ? badVideo : "");
                 event("info", o.toString());
             } catch (Exception ignored) {}
         }
     }
     private String lastSummary = "";
+    /* " P7" for a Dolby Vision track that names its profile, else "" */
+    private static String dvProfileTag(Format f) {
+        if (f.codecs == null) return "";
+        boolean dv = MimeTypes.VIDEO_DOLBY_VISION.equals(f.sampleMimeType) || f.codecs.matches("(?i)^dv(h|a)[e1v].*");
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:dv[ha][e1v]|dav1|hev1|hvc1)\\.0?(\\d{1,2})").matcher(f.codecs);
+        return dv && m.find() ? " P" + m.group(1) : "";
+    }
     private static String describe(Format f) {
         StringBuilder b = new StringBuilder(shortName(f.sampleMimeType));
         if (f.codecs != null) b.append(" ").append(f.codecs);
@@ -1406,6 +1461,7 @@ final class Player {
             case MimeTypes.AUDIO_MPEG: return "MP3";
             case MimeTypes.AUDIO_OPUS: return "Opus";
             case MimeTypes.AUDIO_FLAC: return "FLAC";
+            case MimeTypes.VIDEO_DOLBY_VISION: return "Dolby Vision";
             case MimeTypes.VIDEO_H265: return "HEVC";
             case MimeTypes.VIDEO_H264: return "H.264";
             case MimeTypes.VIDEO_AV1: return "AV1";
@@ -1426,19 +1482,14 @@ final class Player {
                 o.put("vcodec", v.codecs != null ? v.codecs : (v.sampleMimeType != null ? v.sampleMimeType : ""));
                 if (v.bitrate > 0) o.put("vbitrate", v.bitrate);
                 boolean isDv = MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType) || (v.codecs != null && v.codecs.matches("(?i)^dv(h|a)[e1v].*"));
-                boolean usedP7Fallback = !(sdrOutput != null && sdrOutput.configured) && isDv && dvP7Fallback && isDvProfile7(v)
+                boolean usedP7Fallback = !(sdrOutput != null && sdrOutput.configured) && isDv && usesP7BaseLayer(v)
                     && activeVideoDecoder != null && !activeVideoDecoder.isEmpty()
                     && !activeVideoDecoder.toLowerCase(java.util.Locale.US).contains("dovi");
                 if (usedP7Fallback) {
                     o.put("vcodec", MimeTypes.VIDEO_H265);
                     o.put("hdr", "HDR10 (DV P7 fallback)");
                 } else if (isDv) {
-                    String dvProf = "";
-                    if (v.codecs != null) {
-                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(?:dv[ha][e1v]|dav1|hev1|hvc1)\\.0?(\\d{1,2})").matcher(v.codecs);
-                        if (m.find()) dvProf = " P" + m.group(1);
-                    }
-                    o.put("hdr", "Dolby Vision" + dvProf);
+                    o.put("hdr", "Dolby Vision" + dvProfileTag(v));
                 } else if (sdrRequested && sdrOutput != null && sdrOutput.evidence.get(v).convert) {
                     o.put("hdr", "HDR10");
                 } else if (v.colorInfo != null) {

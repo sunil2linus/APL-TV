@@ -154,3 +154,16 @@ for (const t of [trial("exo_sdr",true,true),trial("media3",false,false)]) {
     assert.equal(t.player.comparePlayer("media3",false),false);
 }
 console.log("ExoPlayer defaults, Live TV, legacy preferences, capability and one-shot fallback checks passed");
+// A video whose picture this device cannot decode says so, naming the format; a playable one says nothing.
+{
+    const toasts = [];
+    const TV = {log:noop, toast:m=>toasts.push(m), t:(m,v)=>m.replace("{format}", v ? v.format : "")};
+    const window = {TV, APLAndroid:new Proxy({}, {get:()=>noop}), addEventListener:noop};
+    vm.runInNewContext(fs.readFileSync(__dirname + "/../app/js/android.js", "utf8"), {window, console, JSON,
+        document:{addEventListener:noop}, navigator:{userAgent:""}, setTimeout:noop, clearTimeout:noop});
+    window.__aplEvent("info", {tracks:"video HEVC", noAudio:"", noVideo:""});
+    assert.deepEqual(toasts, []);
+    window.__aplEvent("info", {tracks:"video Dolby Vision", noAudio:"", noVideo:"Dolby Vision P5"});
+    assert.equal(toasts.length, 1);
+    assert.match(toasts[0], /cannot show the picture of this video \(Dolby Vision P5\)/);
+}
