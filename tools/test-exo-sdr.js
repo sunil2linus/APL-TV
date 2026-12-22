@@ -159,7 +159,7 @@ console.log("ExoPlayer defaults, Live TV, legacy preferences, capability and one
     const toasts = [];
     const TV = {log:noop, toast:m=>toasts.push(m), t:(m,v)=>m.replace("{format}", v ? v.format : "")};
     const window = {TV, APLAndroid:new Proxy({}, {get:()=>noop}), addEventListener:noop};
-    vm.runInNewContext(fs.readFileSync(__dirname + "/../app/js/android.js", "utf8"), {window, console, JSON,
+    vm.runInNewContext(fs.readFileSync(__dirname + "/../app/js/android.js", "utf8"), {window, TV, console, JSON,
         document:{addEventListener:noop}, navigator:{userAgent:""}, setTimeout:noop, clearTimeout:noop});
     window.__aplEvent("info", {tracks:"video HEVC", noAudio:"", noVideo:""});
     assert.deepEqual(toasts, []);
