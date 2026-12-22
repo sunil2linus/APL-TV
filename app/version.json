@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.84",
+ "version": "1.5.0.85",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.84: new movies and series from your IPTV in your Home languages, such as Telugu, are now checked every hour, also on TVs with little memory, in Light Mode or with a very big playlist.",
+ "notes": "Aura TV 1.5.0.85: the Latest Series rows now also show older series whose new season just started, such as Signal 2, placed by the date of the new season.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
