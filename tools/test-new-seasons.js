@@ -2,7 +2,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const DAY = 864e5, day = n => new Date(Date.now() - n * DAY).toISOString().slice(0, 10);
 const store = new Map([['tmdbKey', 'x']]), cache = new Map();
-let calls = [], down = new Set(), iptv = {};
+let calls = [], down = new Set(), iptv = {}, pages = null;
 // id -> first air date + seasons, as TMDB has them
 const shows = {
     1: { name: 'Brand New', first: day(11), seasons: [[1, day(11)]] },
@@ -18,6 +18,12 @@ const shows = {
 const row = id => ({ id, name: shows[id].name, first_air_date: shows[id].first, original_language: 'ko', poster_path: '/p', genre_ids: [18], vote_count: 9 });
 async function tmdbReq(u) {
     calls.push(u);
+    if (pages && u.includes('with_watch_providers')) return { total_pages: 1, results: [row(2)] };
+    if (pages && /[?&]air_date\.gte=/.test(u)) {
+        const ids = pages[Number(new URL(u).searchParams.get('page')) - 1];
+        if (!ids) throw Error('page down');
+        return { total_pages: pages.length, results: ids.map(row) };
+    }
     const one = /\/tv\/(\d+)\?/.exec(u);
     if (one) {
         if (down.has(+one[1])) throw Error('down');
@@ -62,6 +68,10 @@ const pick = c => TV.homeConfig.save({ categories: [c], showRecommended: false }
     // a dubbed playlist copy never stands in the Korean row: the show itself does when it has a source, else nothing
     const korean = async () => { home.start(); return Array.from((await home.data()).rows.find(r => r.title === 'Latest Korean Series').all, x => x.id); };
     assert.ok((await korean()).includes('ip2'), 'a Korean copy may');
+    for (const name of ['Dubai Nights', 'Dublin Nights']) {
+        iptv[2] = { ...iptv[2], name, cat: 'Korean Series' };
+        assert.ok((await korean()).includes('ip2'), name);
+    }
     for (const [name, cat] of [['Signal (Hindi)', 'Korean Series'], ['Signal', 'Korean Hindi Dubbed'], ['Signal', 'Hindi Series'], ['Signal [Dubbed]', 'K-Drama']]) {
         iptv[2] = { ...iptv[2], name, cat };
         let ids = await korean();
@@ -98,5 +108,69 @@ const pick = c => TV.homeConfig.save({ categories: [c], showRecommended: false }
     down = new Set([8]); later();
     assert.deepEqual(await names('Latest Japanese Series'), ['First', 'Second', 'Brand New', 'Older New']);
     Date.now = now;
+
+    let time = now() + 13 * 3600e3;
+    function advance(minutes = 13 * 60) {
+        time += minutes * 60000;
+        vm.runInContext('Date.now = () => ' + time, box);
+    }
+    const ko = { kind: 'lang', code: 'ko', type: 'series', genres: [] };
+    const service = { kind: 'service', id: 8, type: 'series' };
+    const latest = () => names('Latest Korean Series');
+    const snapshot = () => JSON.parse(cache.get('aura_cache_v1_ns_ko_all'));
+    pages = [[4, 5], [2, 3]];
+    advance(); down.clear(); pick(ko);
+    assert.deepEqual(await latest(), want);
+    // Upgrade from a snapshot saved without page numbers and a now-stale S2.
+    const old = snapshot();
+    old.list.forEach(r => delete r.pg);
+    cache.set('aura_cache_v1_ns_ko_all', JSON.stringify(old));
+    advance(); down.add(4);
+    shows[2].seasons.push([3, day(1)]);
+    const newest = ['Signal', 'Family Matters', 'Brand New', 'Older New'];
+    assert.deepEqual(await latest(), newest);
+    assert.equal(snapshot().list.find(r => r.id === 2).sn, 3);
+    for (const categories of [[ko, service], [service, ko]]) {
+        TV.homeConfig.save({ categories, showRecommended: false });
+        assert.deepEqual(await latest(), newest);
+        assert.equal(TV.stremio.newSeasonOf(2), 3);
+    }
+    for (const failPage of [false, true]) {
+        advance(); down = new Set([2, 3]); pages[1] = failPage ? null : [2, 3];
+        assert.deepEqual(await latest(), newest);
+        assert.equal(snapshot().at + 6 * 3600e3 - time, 10 * 60000);
+        down.clear(); pages[1] = [2, 3]; advance(11);
+        assert.deepEqual(await latest(), newest);
+        assert.equal(snapshot().at, time);
+    }
+    advance(); pages[1] = [3];
+    assert.deepEqual(await latest(), newest.slice(1), 'drop an obsolete show after a successful refresh');
+
+    // Overlapping cold feeds share lookups. Freeze the clock at each batch boundary.
+    for (const light of [false, true]) {
+        advance(); TV.SMALL = light;
+        const timers = [], timer = box.setTimeout;
+        box.setTimeout = (fn, ms) => ms === 1000 ? timers.push(fn) : timer(fn, ms);
+        let active = 0, peak = 0, reads = 0, regular = 0;
+        TV.meta.tmdbReq = async u => {
+            if (/\/tv\/\d+\?/.test(u)) {
+                reads++; peak = Math.max(peak, ++active);
+                await Promise.resolve(); active--;
+                return { seasons: [] };
+            }
+            if (!/[?&]air_date\.gte=/.test(u)) { regular++; return { total_pages: 1, results: [] }; }
+            return { total_pages: 1, results: Array.from({ length: 20 }, (_, i) => ({ ...row(2), id: 100 + i })) };
+        };
+        TV.homeConfig.save({ categories: [ko, { ...ko, code: 'ja' }], showRecommended: false });
+        home.start(); await settle();
+        assert.ok(regular >= 2);
+        assert.equal(peak, light ? 1 : 2);
+        assert.equal(reads, light ? 4 : 10);
+        for (let i = 0; i < 5 && timers.length; i++) {
+            advance(1); timers.shift()(); await settle();
+        }
+        assert.equal(reads, 20, 'all unique shows checked exactly once');
+        box.setTimeout = timer;
+    }
     console.log('OK new seasons');
 })().catch(e => { console.error(e); process.exitCode = 1; });

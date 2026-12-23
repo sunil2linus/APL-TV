@@ -44,6 +44,56 @@ async function streams() {
     assert.equal(S.knownHas("series", 64840), true);
 }
 
+async function addons() {
+    for (const name of ["Direct", "AIOStreams"]) {
+        const asked = [], now = Date.now();
+        const store = { stremioHasV: 10, stremioHas: {
+            "s2~720": [0, now, 0, null, null, null, 2], "s3~720": [0, now, 0], "s4~720": [1, now, 0]
+        } };
+        const url = "https://fixture.invalid", ad = { url, m: { name, resources: ["stream"], types: ["series"] } };
+        let available = 2, hold = false, sn = 2;
+        const TV = {
+            ANDROID: true, smart: {}, t: s => s, lang: "en", load: (k, d) => store[k] ?? d, save: (k, v) => { store[k] = v; },
+            debounce: () => noop, log: noop, toast: noop,
+            data: { onChange: noop, sources: () => [{ type: "stremio", id: "a", authKey: "test", addons: [ad] }] },
+            meta: { enabled: () => true, imdbIdOf: async () => "tt5332206" },
+            vodBudget: { wait: u => hold && u === url && asked.length ? 60000 : 0, note: noop, reserve: () => 0, delay: () => 0, activeHolds: () => [] },
+            http: async u => {
+                const s = +decodeURIComponent(u).match(/:(\d+):1\.json/)[1];
+                asked.push(s);
+                const streams = available === s ? [{ name, url: url + "/video.mp4", title: 'Signal.S0' + s + 'E01.1080p.WEB-DL' }] : [];
+                return { status: 200, text: JSON.stringify({ streams }) };
+            }
+        };
+        vm.runInNewContext(src("stremio.js"), { window: { TV }, console, clearTimeout, Promise,
+            setTimeout: (f, ms) => setTimeout(f, ms >= 12000 ? ms : Math.min(ms, 5)) });
+        const S = TV.stremio;
+        assert.equal(S.knownHas("series", 2), null, "unchecked .87 season miss cleared");
+        assert.equal(S.knownHas("series", 3), false, "normal miss retained");
+        assert.equal(S.knownHas("series", 4), true, "hit retained");
+        S.newSeasonOf = () => sn;
+        async function check(id, expected, calls) {
+            asked.length = 0;
+            S.rememberTmdb("series", id, "Signal", 2016, "시그널", "ko");
+            assert.equal(await new Promise(ok => S.wantHas("series", id, ok)), expected, name);
+            assert.deepEqual(asked, calls, name);
+        }
+        await check(2, true, [1, 2]);
+        available = 1;
+        await check(5, true, [1]);
+        available = 0;
+        await check(6, false, [1, 2]);
+        assert.equal(S.knownHas("series", 6), false);
+        sn = 3;
+        assert.equal(S.knownHas("series", 6), null, "S2 miss does not suppress S3");
+        hold = true;
+        await check(7, false, [1]);
+        assert.equal(store.stremioHas["s7~720"][2], 1, "deferred, not a full-day miss");
+        assert.ok(!store.stremioHas["s7~720"][6], "no unchecked season recorded");
+        assert.equal(S.knownHas("series", 7), false, "respect the cooldown on redraw");
+    }
+}
+
 /* ---------- a dubbed IPTV copy opens as the show it is, so its sources can be looked for ---------- */
 async function dubs() {
     const show = (id, name, orig, lang, year) => ({ id, name, original_name: orig, original_language: lang, first_air_date: year + "-01-22", vote_count: 90, external_ids: { imdb_id: "tt" + id }, seasons: [{ season_number: 1, air_date: year + "-01-22" }, { season_number: 2, air_date: "2026-12-07" }] });
@@ -73,4 +123,4 @@ async function dubs() {
     assert.equal((await look("Signal", "Hindi Series", 2026, 64840)).id, 64840, "the same with the provider's id");
     assert.equal((await look("Bigg Boss", "Telugu Series", 2017, 5)).id, null, "Indian languages stay apart");
 }
-(async () => { await streams(); await dubs(); console.log("OK later seasons"); process.exit(0); })().catch(e => { console.error(e); process.exit(1); });
+(async () => { await streams(); await addons(); await dubs(); console.log("OK later seasons"); process.exit(0); })().catch(e => { console.error(e); process.exit(1); });

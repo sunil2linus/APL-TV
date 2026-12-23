@@ -342,14 +342,17 @@
     var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], deepQueue = [], deepRunning = 0, hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
     var cacheVersion = TV.load("stremioHasV", 0) || 0;
-    if (cacheVersion < 10) {
+    if (cacheVersion < 11) {
         if (cacheVersion < 6) has = {};
-        else {
+        else if (cacheVersion === 10) {
+            // .87 marked a season as checked even on add-on-only setups that never asked for it.
+            Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2] && has[k][6]) delete has[k]; });
+        } else {
             // Clear misses that may have been cached while AIOStreams/shared addons were excluded or failing; keep verified hits.
             Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2]) delete has[k]; });
         }
         TV.save("stremioHas", has);
-        TV.save("stremioHasV", 10);
+        TV.save("stremioHasV", 11);
     }
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null, hasGen = 0, clearListeners = [];   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
@@ -656,7 +659,7 @@
     function knownHas(type, tmdbId) {
         var e = has[hasK(type, tmdbId)];
         if (!e) return null;
-        if (!e[0] && (e[6] || 0) < newSeason(type, tmdbId)) return null;     // a "no" from before the new season
+        if (!e[0] && !e[2] && (e[6] || 0) < newSeason(type, tmdbId)) return null;     // a "no" from before the new season
         if (Date.now() >= hasExpires(e)) {
             if (e[0] && mobileUi() && Date.now() < hasExpires(e) + STALE_GRACE && account()) { recheckStale(type, tmdbId); return true; }
             return null;
@@ -727,6 +730,14 @@
     }
     /* Asks the addons, in their order, until one gives a stream that plays here (a series: its first episode) */
     function checkHas(type, tmdbId, imdbKnown, job) {
+        // A season page can arrive while S01E01 is in flight. Pick the target on the first
+        // miss, then hold it across providers so a late update cannot be marked checked.
+        var targetSeason = job.prior ? job.prior.targetSeason : null;
+        var checkedSeason = job.prior && job.prior.checkedSeason || 0;
+        function seasonToCheck() {
+            if (targetSeason === null) targetSeason = newSeason(type, tmdbId);
+            return targetSeason;
+        }
         var a = account();
         if (!a) return Promise.resolve(false);
         return engine(false).then(function () { return job.expired ? "" : imdbKnown || imdbOf(type, tmdbId, job, false, true).then(null, function () { return null; }); }).then(function (imdb) {
@@ -792,13 +803,14 @@
                 });
                 return { ok: ok, rl: !ok && isSoftHostRateLimit(srcUrl || "", listStreams) };
             }
-            function probeOneAddon(ad, timeoutMs) {
+            function probeOneAddon(ad, timeoutMs, season) {
                 if (job.expired) return Promise.resolve(false);
+                var episode = season ? imdb + ":" + season + ":1" : id;
                 var shared = isSharedProxyAddon(ad);
                 var adWait = TV.vodBudget.wait(ad.url);
                 if (adWait) { rateLimited = true; failed = true; deferred = true; noteRetry(Date.now() + adWait); return Promise.resolve(false); }
                 function req(onSend) {
-                    return getJSON(ad.url + "/stream/" + type + "/" + pathId(id) + ".json", remMs(timeoutMs), false, job, onSend);
+                    return getJSON(ad.url + "/stream/" + type + "/" + pathId(episode) + ".json", remMs(timeoutMs), false, job, onSend);
                 }
                 return (shared ? paceShared(ad, req, job) : req()).then(function (r) {
                     if (job.expired) return false;
@@ -811,7 +823,17 @@
                         TV.log("stremio: provider cooling down");
                     } else if (r && Array.isArray(r.streams) && !r.limited) {
                         noteAddonOk(ad.url);
+                        if (season) checkedSeason = season;
+                        if (!res.ok && !season && seasonToCheck() && gives(ad, "stream", type, imdb + ":" + targetSeason + ":1")) {
+                            if (job.deadline && job.deadline - Date.now() < 4000) {
+                                failed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
+                                return false;
+                            }
+                            return probeOneAddon(ad, timeoutMs, targetSeason);
+                        }
                         if (isAioAddon(ad)) ranAioOk = true;
+                    } else if (!res.ok && seasonToCheck()) {
+                        failed = true; deferred = true; noteRetry(Date.now() + HAS_RETRY);
                     }
                     return res.ok;
                 }, function (e) {
@@ -895,7 +917,8 @@
                         }
                         return false;
                     }
-                    return !season && newSeason(type, tmdbId) ? runNative(newSeason(type, tmdbId)) : false;
+                    if (season) checkedSeason = season;
+                    return !season && seasonToCheck() ? runNative(targetSeason) : false;
                 }, function () {
                     if (jobInterrupted(job)) { job.interrupted = true; return false; }
                     nativeFailed = true;
@@ -923,10 +946,10 @@
                 if (!v && nativeFailed && !ranAioOk) failed = true;
                 // Fast pass missed: nothing is kept yet; pumpHas() hands the title (its IMDb id found) to the deep queue.
                 if (pass === "fast" && !v && !job.expired) {
-                    return { v: false, needDeep: true, imdb: imdb, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt };
+                    return { v: false, needDeep: true, imdb: imdb, targetSeason: targetSeason, checkedSeason: checkedSeason, failed: failed, rateLimited: rateLimited, deferred: deferred, retryAt: retryAt };
                 }
                 // Never save a 24-hour "no good stream" miss when any eligible video addon failed or was parked/cooling down.
-                if (!v && skippedDown) {
+                if (!v && (skippedDown || (seasonToCheck() && !checkedSeason))) {
                     failed = true;
                     deferred = true;
                     noteRetry(downRetryAt || (Date.now() + HAS_RETRY));
@@ -945,7 +968,7 @@
                     entry[5] = r.retryAt;
                     wakeAtNativeRetry(r.retryAt);
                 }
-                if (!v && newSeason(type, tmdbId)) entry[6] = newSeason(type, tmdbId);     // the new season was asked for too
+                if (!v && checkedSeason) entry[6] = checkedSeason;
                 has[hasK(type, tmdbId)] = entry;
                 keepSoon();
             }
@@ -1214,7 +1237,7 @@
                 } else if (res && res.needDeep) {
                     // fast pass missed: the title waits (callbacks kept, nothing cached) for the deep pass, IMDb id already found
                     deepQueue.push({ k: j.k, type: j.type, id: j.id, imdb: res.imdb || j.imdb || "", tries: j.tries || 0, pass: "deep",
-                                     prior: { failed: !!res.failed, rateLimited: !!res.rateLimited, deferred: !!res.deferred, retryAt: res.retryAt || 0 } });
+                                     prior: { targetSeason: res.targetSeason, checkedSeason: res.checkedSeason, failed: !!res.failed, rateLimited: !!res.rateLimited, deferred: !!res.deferred, retryAt: res.retryAt || 0 } });
                 } else {
                     var v = !!(res && res.v), failed = !!(res && res.failed), rl = !!(res && res.rateLimited);
                     var cbs = hasWaiting[j.k] || []; delete hasWaiting[j.k];

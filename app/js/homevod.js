@@ -491,8 +491,17 @@
         de: /germany|austria|switzerland/i,
         it: /italy/i
     };
+    // A service or recommendation row can also reference the show without a season.
+    var latestSeasons = {};
+    function rememberSeason(r) {
+        var prev = latestSeasons[r.id];
+        if (r.sn && (!prev || r.s > prev.s || (r.s === prev.s && r.sn > prev.sn))) latestSeasons[r.id] = { s: r.s, sn: r.sn };
+    }
     if (TV.stremio) {
-        TV.stremio.newSeasonOf = function (tmdbId) { var r = REFS["s" + tmdbId]; return r && r.sn || 0; };
+        TV.stremio.newSeasonOf = function (tmdbId) {
+            var r = latestSeasons[tmdbId];
+            return r && r.s >= day(SEASON_DAYS) ? r.sn : 0;
+        };
         TV.stremio.imdbFallback = function (type, tmdbId, job) {
             var r = REFS[(type === "series" ? "s" : "m") + tmdbId];
             if (!r) return Promise.resolve("");
@@ -505,30 +514,51 @@
     function key() { return (global.TV_KEYS && global.TV_KEYS.tmdb) || TV.load("tmdbKey", "") || ""; }
 
     var queue = [], running = 0, nextStart = 0, wake = null;
+    // Reserve capacity for Home and See All. Detail work shares the same host budget,
+    // with its own timer so a foreground request never waits for the next batch.
+    var details = [], detailRunning = 0, detailStarts = 0, detailWindow = 0, detailWake = null;
+    function canStartDetail() {
+        if (detailRunning >= (TV.SMALL ? 1 : 2)) return false;
+        var now = Date.now();
+        if (now >= detailWindow) { detailStarts = 0; detailWindow = now + 1000; }
+        var paused = document.hidden || (TV.player && TV.player.current && TV.player.current());
+        if (!paused && detailStarts < (TV.SMALL ? 4 : 10)) return true;
+        if (!detailWake) detailWake = setTimeout(function () { detailWake = null; pump(); }, paused ? 3000 : detailWindow - now);
+        return false;
+    }
     function mobile() { return !!(document.body && document.body.classList.contains("is-mobile")); }
     function later(ms) {
         if (!wake) wake = setTimeout(function () { wake = null; pump(); }, Math.min(ms, 60000));
     }
     function pump() {
-        while (running < 4 && queue.length) {
+        while (running < 4 && (queue.length || (details.length && canStartDetail()))) {
             if (document.hidden && TV.isWifi && !TV.isWifi()) { later(3000); return; }
             var delay = Math.max(TV.vodBudget.wait(API), nextStart - Date.now());
             if (delay > 0) { later(delay); return; }
-            var j = queue.shift();
+            var j = queue.shift() || details.shift();
+            if (j.detail) { detailRunning++; detailStarts++; }
             running++;
             (function (j) {
                 var req = TV.meta && TV.meta.tmdbReq ? TV.meta.tmdbReq(j.url, key(), 15000) : TV.fetchJSON(j.url + (j.url.indexOf("?") < 0 ? "?" : "&") + "api_key=" + encodeURIComponent(key()), { timeout: 15000, noProxy: true });
-                req.then(
-                    function (r) { running--; j.ok(r); pump(); },
-                    function (e) { running--; j.ko(e); pump(); }
-                );
+                function finish(callback, value) {
+                    running--;
+                    if (j.detail) detailRunning--;
+                    callback(value);
+                    pump();
+                }
+                req.then(function (r) { finish(j.ok, r); }, function (e) { finish(j.ko, e); });
             })(j);
         }
     }
-    function tmdb(url) { return new Promise(function (ok, ko) { queue.push({ url: url, ok: ok, ko: ko }); pump(); }); }
+    function tmdb(url, detail) {
+        return new Promise(function (ok, ko) {
+            (detail ? details : queue).push({ url: url, ok: ok, ko: ko, detail: detail });
+            pump();
+        });
+    }
     if (typeof document !== "undefined" && document.addEventListener) {
         document.addEventListener("visibilitychange", function () {
-            if (!document.hidden && queue.length) {
+            if (!document.hidden && (queue.length || details.length)) {
                 if (wake) { clearTimeout(wake); wake = null; }
                 pump();
             }
@@ -590,23 +620,29 @@
         });
         return best;
     }
+    var seasonPending = {};
     function seasonDate(id) {
         if (!seasonDates) { try { seasonDates = JSON.parse(global.localStorage.getItem(SEASONS) || "{}") || {}; } catch (e) { seasonDates = {}; } }
         var c = seasonDates[id];
         if (c && Date.now() - c[2] < SEASON_TTL) return Promise.resolve(c);
-        return tmdb(API + "/tv/" + id + "?language=" + (TV.locale || "en-US")).then(function (show) {
+        if (seasonPending[id]) return seasonPending[id];
+        var request = tmdb(API + "/tv/" + id + "?language=" + (TV.locale || "en-US"), true).then(function (show) {
             if (!show) throw new Error("TMDB did not answer");
             var s = newestSeason(show);
             seasonDates[id] = [s[0], s[1], Date.now()];
             keepSeasons();
             return s;
         });
+        function release() { delete seasonPending[id]; }
+        request.then(release, release);
+        return seasonPending[id] = request;
     }
     var SEASON_AGAIN = 10 * 60000;      // a page with shows TMDB did not answer for is asked again this soon, not in 6 hours
-    function withNewSeason(results, tag) {
-        var since = day(SEASON_DAYS), failed = 0, list = (results || []).filter(function (x) { return x && x.id && (x.poster_path || x.backdrop_path); });
+    function withNewSeason(results, tag, total) {
+        var since = day(SEASON_DAYS), failed = 0, verified = {}, list = (results || []).filter(function (x) { return x && x.id && (x.poster_path || x.backdrop_path); });
         return Promise.all(list.map(function (x) {
             return seasonDate(x.id).then(function (s) {
+                verified[x.id] = true;
                 if (s[0] < since) return null;
                 x._season = s;
                 return x;
@@ -618,9 +654,10 @@
                 return x;
             });
         })).then(function (out) {
-            if (failed && failed === list.length) throw new Error("TMDB did not answer");
+            if (failed && failed === list.length && !(total > 1)) throw new Error("TMDB did not answer");
             out = out.filter(Boolean);
             out.failed = failed;
+            out.verified = verified;
             if (TV.vodTrace) TV.vodTrace("SEASONS", tag + " shows=" + list.length + " failed=" + failed + " new=" +
                 out.map(function (x) { return x.id + ":" + (x.name || "") + ":S" + x._season[1] + ":" + x._season[0]; }).join(", "));
             return out;
@@ -984,13 +1021,35 @@
         lists[k] = next;
         return add;
     }
+    // Keep later pages visible until they answer. Older snapshots have no page numbers,
+    // so only discard their unmatched entries after a complete, healthy refresh.
+    function mergeSeasonPage(f, n, page, complete) {
+        var since = day(SEASON_DAYS), seen = {}, fresh = [], prior = lists[f.key] || [];
+        page.results.forEach(function (x) {
+            if (seen[x.id]) return;
+            if (!page.verified[x.id] && prior.some(function (r) { return r.id === x.id && r.s >= x._season[0]; })) return;
+            var r = ref(x);
+            r.pg = n;
+            seen[r.id] = true;
+            fresh.push(r);
+            rememberSeason(r);
+        });
+        var keep = prior.filter(function (r) {
+            if (!r.sn || r.s < since || seen[r.id] || page.verified[r.id]) return false;
+            if (!r.pg) return !complete || f.partial;
+            if (r.pg === n) return !!page.failed;
+            return page.total_pages == null || r.pg <= page.total_pages;
+        });
+        lists[f.key] = fresh.concat(keep).sort(function (a, b) { return (a.pg || 99) - (b.pg || 99); });
+        return fresh.length || prior.length - keep.length;
+    }
     function fetchFeedPage(f, n) {
         var pk = f.key + ":" + n;
         if (inFlightPage[pk]) return inFlightPage[pk];
         var reqUrl = f.collectionId ? feedUrl(f) : (feedUrl(f) + "&page=" + n);
         var pr = tmdb(reqUrl).then(function (j) {
-            if (!j) throw new Error("TMDB did not answer");
-            return f.seasons ? withNewSeason(j.results, f.key + " p" + n).then(function (l) { return { results: l, total_pages: j.total_pages, failed: l.failed }; }) : j;
+            if (!j || (f.seasons && !Array.isArray(j.results))) throw new Error("TMDB did not answer");
+            return f.seasons ? withNewSeason(j.results, f.key + " p" + n, j.total_pages).then(function (l) { return { results: l, total_pages: j.total_pages, failed: l.failed, verified: l.verified }; }) : j;
         }).then(function (j) {
             delete inFlightPage[pk];
             var isCol = !!f.collectionId;
@@ -1000,26 +1059,27 @@
             donePages[f.key][n] = 1;
             if (failedPages[f.key]) delete failedPages[f.key][n];
             // Keep the expired snapshot until fresh page one answers, then start a new catalog.
-            var kept = null, replacing = n === 1 && replacePageOne[f.key];
+            var replacing = n === 1 && replacePageOne[f.key];
             if (replacing) {
-                // shows TMDB did not answer for this time are not dropped: the kept ones come back below
-                if (j.failed) kept = (lists[f.key] || []).filter(function (r) { return r.sn && r.s >= day(SEASON_DAYS); });
-                delete lists[f.key];
+                if (!f.seasons) delete lists[f.key];
                 delete replacePageOne[f.key];
             }
-            var items = isCol ? (j.parts || []) : j.results;
-            var added = appendFeedItems(f.key, items);
-            if (kept) kept.forEach(function (r) { if (!lists[f.key].some(function (o) { return o.id === r.id; })) lists[f.key].push(r); });
+            if (j.failed) f.partial = true;
+            var complete = n >= Math.min(pageCount(f), j.total_pages || pageCount(f));
+            var added = f.seasons ? mergeSeasonPage(f, n, j, complete) : appendFeedItems(f.key, isCol ? (j.parts || []) : j.results);
             var contig = contiguousDone(f.key);
             morePage[f.key] = (isCol || (totalPagesOf[f.key] && contig >= totalPagesOf[f.key])) ? -1 : contig;
-            if (n === 1) f.partial = false;
-            if (j.failed) f.partial = true;
-            writeCache(f.key, lists[f.key] || [], contig, f.partial);
+            // An interrupted refresh must not leave an unfinished snapshot fresh for six hours.
+            writeCache(f.key, lists[f.key] || [], contig, f.partial || (f.seasons && !complete));
             return { ok: true, added: added, replacing: !!replacing, total: isCol ? 1 : (j.total_pages || 0) };
         }, function (err) {
             delete inFlightPage[pk];
             failedPages[f.key] = failedPages[f.key] || {};
             failedPages[f.key][n] = 1;
+            if (f.seasons) {
+                f.partial = true;
+                if (lists[f.key]) writeCache(f.key, lists[f.key], contiguousDone(f.key), true);
+            }
             throw err;
         });
         inFlightPage[pk] = pr;
@@ -1042,7 +1102,7 @@
         if (!key() || TV.vodBudget.wait(API)) return Promise.resolve(false);
         return moreBusy = Promise.all(keys.map(function (k) {
             var f = byKey[k];
-            if (!f) return false;
+            if (!f || (f.seasons && loading[k])) return false;
             var n = nextMissingPage(k);
             if (!n) return false;
             return fetchFeedPage(f, n).then(function (r) { return !!(r && (r.added > 0 || r.replacing)); }, function () { return false; });
@@ -1052,7 +1112,8 @@
         var c = readCache(f.key);
         if (c && c.list && !lists[f.key]) {
             lists[f.key] = c.list;
-            var cp = c.pages || 1;
+            if (f.seasons) c.list.forEach(rememberSeason);
+            var cp = c.pages == null ? 1 : c.pages;
             morePage[f.key] = cp;
             donePages[f.key] = donePages[f.key] || {};
             for (var ci = 1; ci <= cp; ci++) donePages[f.key][ci] = 1;
@@ -1060,6 +1121,7 @@
         if (c && f.seasons && (c.list || []).some(function (r) { return !r.sn; })) c = null;     // kept by 1.5.0.85, without the season's number
         if ((c && Date.now() - c.at < TTL) || loading[f.key] || !key()) return;
         loading[f.key] = true;
+        f.partial = false;
         replacePageOne[f.key] = true;
         donePages[f.key] = {};
         failedPages[f.key] = {};
@@ -1087,7 +1149,11 @@
             nextPage();
         }, function (e) { if (byKey[f.key] === f) loading[f.key] = false; TV.log("homevod: " + f.key + ": " + (e && e.message || e)); });
     }
-    function loadAll(changed) { if (!key()) return; FEEDS.forEach(function (f) { load(f, changed); }); }
+    function loadAll(changed) {
+        if (!key()) return;
+        FEEDS.forEach(function (f) { if (!f.seasons) load(f, changed); });
+        FEEDS.forEach(function (f) { if (f.seasons) load(f, changed); });
+    }
     function refresh(changed) {
         loading = {};
         feedWave = {};
@@ -1097,7 +1163,7 @@
         failedPages = {};
         totalPagesOf = {};
         morePage = {};
-        FEEDS.forEach(function (f) { delete lists[f.key]; try { global.localStorage.removeItem(CACHE + f.key); } catch (e) {} });
+        FEEDS.forEach(function (f) { if (!f.seasons) delete lists[f.key]; try { global.localStorage.removeItem(CACHE + f.key); } catch (e) {} });
         try { global.localStorage.removeItem(pk(REC)); } catch (e) {}
         loadAll(changed);
         if (getCfg().showRecommended) loadRec(changed);
@@ -1129,8 +1195,9 @@
     }
     /* Korean rows are for the Korean sound (Sunil, 1.5.0.86): a playlist copy that says it is a dub, or names an Indian
        language, stays out even from a "Korean" category ("Korean Hindi Dubbed"). Search still finds it. */
-    var KO_DUB = /\bdub|\b(?:hindi|hin|telugu|tel|tamil|tam|malayalam|kannada|bengali|bangla|marathi|punjabi|urdu)\b/i;
-    function isKoreanDub(txt, lang) { return lang === "ko" && KO_DUB.test(String(txt).replace(/_/g, " ")); }
+    function hasDubTag(txt) { return /\bdub(?:bed|bing|s)?\b/i.test(String(txt).replace(/_/g, " ")); }
+    var KO_DUB = /\b(?:hindi|hin|telugu|tel|tamil|tam|malayalam|kannada|bengali|bangla|marathi|punjabi|urdu)\b/i;
+    function isKoreanDub(txt, lang) { return lang === "ko" && (hasDubTag(txt) || KO_DUB.test(String(txt).replace(/_/g, " "))); }
     function isWrongLangIptv(x, targetLang) {
         if (!x || x.virtual || !targetLang) return false;
         var txt = iptvTextOf(x);
@@ -1292,7 +1359,7 @@
     }
 
     /* ---------- IPTV Category Merging & Dub Filtering ---------- */
-    var DUB = /(\b(hollywood|bollywood|english|eng|hindi|hin)\b.*\bdub)|(\bdub\w*\b.*\b(hollywood|bollywood|english|eng|hindi|hin)\b)/i;
+    var DUB = /(\b(hollywood|bollywood|english|eng|hindi|hin)\b.*\bdub(?:bed|bing|s)?\b)|(\bdub(?:bed|bing|s)?\b.*\b(hollywood|bollywood|english|eng|hindi|hin)\b)/i;
     var OK_SOUTH = { te: 1, ta: 1, kn: 1, ml: 1 }, OLANG = "telugu_olang_v2", ol = null, olWait = [], olBusy = 0, olAsked = {};
     var keepOl = TV.debounce(function () {
         var k = Object.keys(ol);
@@ -1330,7 +1397,7 @@
         return !!l && !OK_SOUTH[l];
     }
     function madeIn(x, lang) {
-        if (/\bdub/i.test(x.name || x.title || "")) return false;
+        if (hasDubTag(x.name || x.title || "")) return false;
         var l = olStore()[olKey(x)];
         if (l === undefined && TV.meta && TV.meta.enabled() && !olAsked[x.id]) { olAsked[x.id] = 1; olWait.push(x); pumpOl(); }
         return !l || l === lang;
@@ -1357,7 +1424,7 @@
         var minYear = new Date().getFullYear() - 2;
         cat[kind].cats.forEach(function (c) {
             var n = c.raw || c.name || "";
-            if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "te" ? DUB.test(n) : /\bdub/i.test(n)))) return;
+            if (c.off || c.media || !re.test(n) || (kind === "movies" && (lang === "te" ? DUB.test(n) : hasDubTag(n)))) return;
             D.itemsIn(kind, c.id).forEach(function (x) {
                 if (seen[x.id] || CAM.test(x.name || x.title || "") || isKoreanDub(iptvTextOf(x), lang)) return;
                 var yr = yearOf(x);
@@ -1411,7 +1478,7 @@
             return cat[kind].cats.filter(function (c) {
                 var n = c.raw || c.name || "";
                 if (c.off || c.media || c.adult || (kidsOn() && !TV.profiles.kidsCatOk(c))) return false;
-                if (l.code === "te" && kind === "movies" ? DUB.test(n) : /\bdub/i.test(n)) return false;
+                if (l.code === "te" && kind === "movies" ? DUB.test(n) : hasDubTag(n)) return false;
                 return (CAT_RE[l.code] && CAT_RE[l.code].test(n)) || categoryLanguage(c) === l.code;
             }).sort(function (a, b) { return a.count - b.count; });
         });
@@ -1468,12 +1535,12 @@
             (part.cats || []).forEach(function (c) {
                 if (c.off || c.media || c.adult || (kids && !TV.profiles.kidsCatOk(c))) return;
                 var text = (c.raw || c.name || "").replace(/_/g, " ");
-                if (/\bdub/i.test(text)) return;
+                if (hasDubTag(text)) return;
                 var lang = categoryLanguage(c);
                 if (lang && !targets[lang]) return;
                 var cg = genreCodes(text);
                 D.itemsIn(kind, c.id).forEach(function (x) {
-                    if (x.virtual || x.adult || CAM.test(x.name || "") || /\bdub/i.test(x.name || "")) return;
+                    if (x.virtual || x.adult || CAM.test(x.name || "") || hasDubTag(x.name || "")) return;
                     var code = (x.iptvLang && (LANG_MAP[x.iptvLang] ? x.iptvLang : categoryLanguage({ name:x.iptvLang }))) || lang;
                     if (!code) {
                         var tag = (x.name || "").match(/^(?:\s*\[)?([a-z]{2,12})\s*[\]|:»\-]/i);
