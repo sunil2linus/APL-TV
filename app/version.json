@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.92",
+ "version": "1.5.0.93",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.92: a brighter poster glow that is made once instead of blurred live, for smoother Home rows with Light Mode off",
+ "notes": "Aura TV 1.5.0.93: with Light Mode off, a brighter poster glow that is made once instead of blurred live, and the selected poster leans and settles",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

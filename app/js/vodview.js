@@ -806,6 +806,7 @@
         function finishGlide() {
             if (!glide) return;
             global.cancelAnimationFrame(glide.frame);
+            page.classList.remove("is-gliding");
             // Settle the remaining fraction of a row promptly. Ordinary taps keep
             // the regular easing, including a new tap during this short landing.
             page.style.transition = "transform 145ms ease-out";
@@ -857,6 +858,7 @@
             var y = parseFloat(values[values.length === 16 ? 13 : 5]);
             if (!isFinite(y)) y = anchor;
             glide = { dir: dir, y: y, anchor: anchor, target: rowY(next), time: global.performance.now() };
+            page.classList.add("is-gliding");        // css/tv2.css sec 12b: no lean on every row passed
             page.style.transition = "none";
             page.style.transform = "translate3d(0, " + y + "px, 0)";
             glide.frame = global.requestAnimationFrame(glideFrame);
