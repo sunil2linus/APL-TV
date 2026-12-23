@@ -21,6 +21,7 @@
     var root, shade, bar, list, listClip, clock, numBox, stateBox, bufPill, skipPill, errBox, subsBox, popEl, nextEl, rateEl;
     var stepDownAction = null, bufTimer = null, lastSeekAt = 0;
     var skipSegs = [], skipCur = null, skipDismissed = {}, skipGen = 0;
+    var skipPosition = null, skipTargetMs = 0;
     var mode = null, open = false, hideTimer = null, clockTimer = null;
     var ch = null, ctx = [], prevCh = null, onClose = null, onZap = null, vlist = null, zapTimer = null;
     var vod = null;            // { item, ep, prev, next, title, sub, resumeKey, art }
@@ -138,7 +139,7 @@
         clockTimer = setInterval(function () {
             if (mode === "vod" && vod) {
                 checkNextCard();
-                checkSkipPill(TV.player.position ? TV.player.position() : 0);
+                checkSkipPill();
             }
             if (pop && pop.kind === "info") refreshPop();
             watchQualities();
@@ -154,7 +155,7 @@
         open = false;
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer); clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
-        clearSkipPill(true);
+        clearSkipPill();
         rateOpen = false;
         if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
         scrub = null; touchSeek = null; closePop(true);
@@ -1688,16 +1689,20 @@
         skipCur = null;
         if (skipPill) { skipPill.classList.remove("is-on"); skipPill.innerHTML = ""; }
     }
-    function clearSkipPill(resetAll) {
+    // position() also returns startup zero and optimistic seek targets. Only a
+    // playback tick from this open may activate a segment, even with cached marks.
+    function waitForSkipPosition(sec) {
+        skipPosition = null;
+        skipTargetMs = Math.floor((sec || 0) * 1000);
         hideSkipPill();
-        if (resetAll) {
-            skipGen++;
-            skipSegs = [];
-            skipDismissed = {};
-        }
+    }
+    function clearSkipPill() {
+        waitForSkipPosition(0);
+        skipGen++;
+        skipSegs = [];
+        skipDismissed = {};
     }
     function fetchSkipSegments(o) {
-        clearSkipPill(true);
         if (!o || !o.ep || !(o.ep.season > 0) || !(o.ep.episode > 0) || TV.pref("skipIntro") === false) return;
         var gen = skipGen, s = +o.ep.season, e = +o.ep.episode;
         subIds().then(function (ids) {
@@ -1706,7 +1711,7 @@
             var kept = introOf(cacheKey);
             if (kept) {
                 skipSegs = kept;
-                checkSkipPill(TV.player.position ? TV.player.position() : 0);
+                checkSkipPill();
                 return;
             }
             var url = INTRODB + "?imdb_id=" + encodeURIComponent(ids.imdb) + "&season=" + s + "&episode=" + e;
@@ -1716,19 +1721,19 @@
                 if (gen !== skipGen || vod !== o) return;
                 skipSegs = segs;
                 if (segs.length) TV.log("introdb: " + cacheKey + " " + segs.map(function (x) { return x.kind + "=" + Math.round(x.start) + "-" + Math.round(x.end) + "s"; }).join(" "));
-                checkSkipPill(TV.player.position ? TV.player.position() : 0);
+                checkSkipPill();
             }, function (err) {
                 // 404: nobody marked this episode yet. Anything else is a failure: asked again at the next play.
                 if (err && err.status === 404) keepIntro(cacheKey, []);
             });
         }, function () {});
     }
-    function checkSkipPill(posSec) {
-        if (!open || mode !== "vod" || !vod || !skipSegs.length || TV.pref("skipIntro") === false || scrub || pop || rateOpen || nextShown || (bufPill && bufPill.classList.contains("is-on"))) {
+    function checkSkipPill() {
+        if (skipPosition === null || !open || mode !== "vod" || !vod || !skipSegs.length || TV.pref("skipIntro") === false || scrub || touchSeek || pop || rateOpen || nextShown || (bufPill && bufPill.classList.contains("is-on"))) {
             if (skipCur) hideSkipPill();
             return;
         }
-        var p = typeof posSec === "number" ? posSec : 0;
+        var p = skipPosition;
         var hit = null;
         for (var i = 0; i < skipSegs.length; i++) {
             var seg = skipSegs[i];
@@ -1761,7 +1766,7 @@
     function vodPlay(o) {
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false; ownLines = [];
         clearBufPill();
-        clearSkipPill(true);
+        clearSkipPill();
         if (TV.stremio) {
             if (o.streamText) {
                 if (TV.stremio.noteStreamMeta) TV.stremio.noteStreamMeta(o.url, o.streamText);
@@ -1830,7 +1835,9 @@
             quickFail: !!(o.alts && o.alts.length),
             live: false, start: start, rect: TV.player.FULL, uhd: /\b(4K|UHD|2160P?)\b/i.test((o.item && o.item.name) || "") || /\b(4K|UHD)\b/i.test((TV.data.catOf(o.item || {}).name) || ""),
             onReady: function () { setTimeout(applyTrackPrefs, 0); },
+            onPositionPending: waitForSkipPosition,
             onReconnect: function () {
+                waitForSkipPosition(0);
                 stateBox.classList.add("is-on"); tracksDone = false;
                 if (playedFrames < 3) { playedFrames = 0; lastPosMs = -1; }
             },
@@ -1899,7 +1906,13 @@
             onTime: function (ms) {
                 stateBox.classList.remove("is-on"); errBox.classList.remove("is-on"); clearBufPill();
                 var curMs = typeof ms === "number" ? ms : -1;
-                if (curMs >= 0) checkSkipPill(curMs / 1000);
+                // Some players start at the beginning for a few ticks before
+                // applying the resume seek. Ignore those ticks without a timer.
+                if (curMs > 0 && isFinite(curMs) && curMs >= skipTargetMs) {
+                    skipTargetMs = 0;
+                    skipPosition = curMs / 1000;
+                } else skipPosition = null;
+                checkSkipPill();
                 if (curMs > 0 && curMs > lastPosMs) {
                     lastPosMs = curMs;
                     if (++playedFrames >= 3) popts.quickFail = false;
@@ -1920,6 +1933,7 @@
                 }
             },
             onError: function (e) {
+                waitForSkipPosition(0);
                 stateBox.classList.remove("is-on"); clearBufPill();
                 // Back in the list of a Stremio title's streams: nothing plays, the player closes
                 if (e === "cancelled") { finish(); return; }

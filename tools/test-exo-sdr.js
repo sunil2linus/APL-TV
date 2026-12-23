@@ -6,7 +6,7 @@ const source = fs.readFileSync(__dirname + "/../app/js/player.js", "utf8");
 const noop = () => {};
 function trial(preference, live, available, extraPrefs) {
     let current;
-    const opens = [], errors = [], timers = [];
+    const opens = [], errors = [], timers = [], pending = [];
     const av = new Proxy({
         open(url) { current = { url }; opens.push(current); },
         setStreamingProperty(k, v) { current[k] = v; },
@@ -23,11 +23,11 @@ function trial(preference, live, available, extraPrefs) {
     vm.runInNewContext(source, {window, document:{addEventListener:noop,body:{classList:{toggle:noop}}},
         setTimeout:(fn,ms)=>{ timers.push({fn,ms}); return timers.length; }, clearTimeout:noop,
         setInterval:noop, clearInterval:noop, console});
-    TV.player.play("https://example.invalid/movie.mkv", {live,start:21,onError:e=>errors.push(e)});
+    TV.player.play("https://example.invalid/movie.mkv", {live,start:21,onPositionPending:s=>pending.push(s),onError:e=>errors.push(e)});
     assert.deepEqual(errors, []);
     assert.equal(opens[0].AURA_LIVE, "1");
     assert.ok(opens[0].fail);
-    return {opens, errors, timers, player: TV.player};
+    return {opens, errors, timers, pending, player: TV.player};
 }
 for (const args of [["media3",false,true],["mpv",false,true],[undefined,false,true],
                     ["exo_sdr",true,true],["exo_sdr",false,false],["exo_sdr",false,null]]) {
@@ -122,7 +122,8 @@ offline.timers.find(t=>t.ms===3000).fn();
 assert.equal(offline.opens[1].AURA_EXO_SDR,"1");
 // Comparison stays on the resolved stream, carries pause and tracks, and never changes preferences.
 for (const pref of ["media3", "exo_sdr"]) {
-    const {player,opens} = trial(pref,false,true);
+    const {player,opens,pending} = trial(pref,false,true);
+    assert.deepEqual(pending,[21]);
     assert.equal(player.comparisonEngine(),"");
     opens[0].listener.oncurrentplaytime(75432);
     player.pause();
@@ -131,6 +132,7 @@ for (const pref of ["media3", "exo_sdr"]) {
     assert.equal(player.comparePlayer(pref,true),false);
     assert.equal(opens[1].url,opens[0].url);
     assert.equal(opens[1].AURA_START_MS,"75432");
+    assert.deepEqual(pending,[21,75.432]);
     assert.equal(opens[1].AURA_EXO_SDR,pref === "media3" ? "1" : undefined);
     opens[1].ready();
     opens[1].listener.oncurrentplaytime(75433);
@@ -139,6 +141,8 @@ for (const pref of ["media3", "exo_sdr"]) {
     assert.equal(opens[1].TEXT,4);
     assert.equal(player.comparePlayer(player.comparisonEngine(),false),true);
     assert.equal(opens[2].AURA_EXO_SDR,opens[0].AURA_EXO_SDR);
+    player.seekTo(10);
+    assert.deepEqual(pending,[21,75.432,75.433,10]);
     player.play("https://example.invalid/next.mkv",{live:false});
     assert.equal(opens[3].AURA_EXO_SDR,opens[0].AURA_EXO_SDR);
 }
@@ -147,6 +151,7 @@ compareFail.opens[0].listener.oncurrentplaytime(12000);
 compareFail.player.comparePlayer("media3",false);
 compareFail.opens[1].listener.onerror("SDR_BLANK_OUTPUT");
 assert.equal(compareFail.opens[2].AURA_START_MS,"12000");
+assert.deepEqual(compareFail.pending,[21,12,12]);
 assert.equal(compareFail.opens[2].AURA_EXO_SDR,undefined);
 for (const t of [trial("exo_sdr",true,true),trial("media3",false,false)]) {
     t.opens[0].listener.oncurrentplaytime(12000);

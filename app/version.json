@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.89",
+ "version": "1.5.0.90",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "The startup logo stays steady. Hold Up or Down to scroll smoothly through Home rows. Android TV gives navigation priority after standby.",
+ "notes": "Skip Intro waits for the actual episode position when resuming, seeking or switching players.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

@@ -348,6 +348,8 @@
         shelved = null;
         cur = { url: url, opts: opts, token: my };
         if (!again) lastTime = 0;
+        // A new decoder has no confirmed playback position, even on a same-URL switch.
+        if (!opts.live) emit("onPositionPending", opts.start || 0);
         openAt = Date.now();
         var wantSdr = !!(TV.ANDROID && !opts.live && !opts.forceExo && (opts._comparePlayer || TV.pref("vodPlayer")) === "exo_sdr"
             && global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());
@@ -549,13 +551,21 @@
     }
     function seekTo(sec, ok, fail) {
         sec = Math.max(0, sec);
-        var before = lastTime;
+        var before = lastTime, seeking = cur;
+        function failed(e) {
+            if (cur !== seeking) return;
+            TV.log("seek failed " + e);
+            lastTime = before;
+            emit("onPositionPending", 0);
+            if (fail) fail(e);
+        }
+        emit("onPositionPending", sec);
         try {
-            if (useAv) av.seekTo(Math.floor(sec * 1000), function () { tickAt = Date.now(); if (ok) ok(); }, function (e) { TV.log("seek failed " + e); lastTime = before; if (fail) fail(e); });
+            if (useAv) av.seekTo(Math.floor(sec * 1000), function () { tickAt = Date.now(); if (ok) ok(); }, failed);
             else { video.currentTime = sec; if (ok) setTimeout(ok, 300); }
             lastTime = sec * 1000;
             tickAt = Date.now();
-        } catch (e) { TV.log("seek: " + e.message); lastTime = before; if (fail) fail(e); }
+        } catch (e) { failed(e); }
     }
     /* The <video>'s own audio tracks and subtitles (LG reads them from HLS, MP4, MKV…). Subtitles are
        not drawn by the TV: their text goes to the app, which draws it in its own style, as with AVPlay. */
