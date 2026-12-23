@@ -51,6 +51,24 @@
             else { horizDir = 0; horizScr = null; }
         }, HORIZ_WAVE_MS);
     }
+    // A single tap goes through key() immediately. During a hold the row view owns
+    // motion until release, independent of how frequently the remote sends repeats.
+    var vertical = null;
+    function stopVertical() {
+        var h = vertical;
+        if (!h) return;
+        vertical = null;
+        clearTimeout(h.timer);
+        if (h.active) h.scr.holdVert(0);
+    }
+    function watchVertical(code, scr) {
+        if (!scr.holdVert || vertical) return;
+        var h = vertical = { code: code, scr: scr, active: false };
+        h.timer = setTimeout(function () {
+            if (vertical !== h || !keyDown || top() !== scr || document.hidden) return;
+            h.active = scr.holdVert(code === KEY.DOWN ? 1 : -1);
+        }, 320);
+    }
     function isArrow(c) { return c >= KEY.LEFT && c <= KEY.DOWN; }
     function counts(e) {
         var code = e.keyCode, now = e.timeStamp || Date.now();
@@ -234,16 +252,19 @@
     /* ---------- screen stack ---------- */
     var stack = [], hotkeys = [];
     function top() { return stack[stack.length - 1] || null; }
-    TV.pushNav = function (s) { stopHorizHold(); var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); stack.push(s); };
-    TV.popNav = function (s) { stopHorizHold(); var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); };
+    TV.pushNav = function (s) { stopVertical(); stopHorizHold(); var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); stack.push(s); };
+    TV.popNav = function (s) { stopVertical(); stopHorizHold(); var i = stack.indexOf(s); if (i !== -1) stack.splice(i, 1); };
     TV.topNav = top;
     TV.addHotkey = function (fn) { hotkeys.push(fn); };
     TV.onAnyKey = null;
 
     global.addEventListener("keydown", function (e) {
+        if (TV.wakeDelay) TV.wakeDelay();
         var ae = document.activeElement;
         if (ae && (ae.tagName === "INPUT" || ae.tagName === "TEXTAREA")) return;   // typing: the field has the keys
         var code = e.keyCode;
+        if (vertical && vertical.code !== code) stopVertical();
+        if (vertical && vertical.active) { e.preventDefault(); return; }
         if (code !== KEY.ENTER && !counts(e)) { e.preventDefault(); return; }
         TV.keyAt = Date.now();
         if (code === KEY.ENTER && swallowEnter) {
@@ -277,11 +298,13 @@
             stopHorizHold();
         }
         if (s.key) s.key(code, e);
+        if ((code === KEY.UP || code === KEY.DOWN) && !e.repeat && top() === s) watchVertical(code, s);
         // Development builds: how long a press takes to show on screen (two frames later = painted)
         if (TV.DEV && TV.perf) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.perf.key(Date.now() - t0); }); });
     }, false);
 
     global.addEventListener("keyup", function (e) {
+        if (vertical && e.keyCode === vertical.code) stopVertical();
         if (e.keyCode === lastKey) { releasedAt = e.timeStamp || Date.now(); keyDown = false; upAt = Date.now(); }
         if ((e.keyCode === KEY.LEFT && horizDir === -1) || (e.keyCode === KEY.RIGHT && horizDir === 1)) stopHorizHold();
         if (e.keyCode !== KEY.ENTER) return;
@@ -294,7 +317,40 @@
             h.release = setTimeout(function () { if (hold === h) holdEnd(); }, GAP_MS);
         }
     }, false);
-    global.addEventListener("blur", stopHorizHold, false);
+    function releaseRemote() {
+        keyDown = false; lastKey = 0;
+        stopVertical();
+        stopHorizHold();
+        if (hold) { clearTimeout(hold.t); clearTimeout(hold.release); hold = null; }
+    }
+    global.addEventListener("blur", releaseRemote, false);
+    document.addEventListener("visibilitychange", function () { if (document.hidden) releaseRemote(); });
+
+    // On Android TV a sleeping box may suspend timers without hiding its WebView.
+    // Check at the point of use as well as on visibility changes: overdue callbacks
+    // can run before the first heartbeat. Keep the first frames free for navigation.
+    if (TV.ANDROID && !TV.IOS) {
+        var lastTick = Date.now(), hiddenSince = 0;
+        TV.wakeDelay = function () {
+            if (document.body.classList.contains("is-mobile")) return 0;
+            var now = Date.now(), gap = now - (hiddenSince || lastTick);
+            if (document.hidden) {
+                if (!hiddenSince) hiddenSince = lastTick;
+                return 15000;
+            }
+            hiddenSince = 0;
+            lastTick = now;
+            if (gap > 60000) {
+                TV.wokeAt = TV.keyAt = now;
+                releaseRemote();
+                if (TV.saver) TV.saver.hide();
+                TV.log("TV resumed after " + Math.round(gap / 1000) + " s");
+            }
+            return TV.wokeAt ? Math.max(0, TV.wokeAt + 5000 - now) : 0;
+        };
+        document.addEventListener("visibilitychange", TV.wakeDelay);
+        setInterval(TV.wakeDelay, 15000);
+    }
 
     /* ---------- geometric focus (small sets) ---------- */
     function Nav(opts) {

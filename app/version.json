@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.88",
+ "version": "1.5.0.89",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Home loads regular rows first, keeps returning shows during outages, checks new seasons on add-ons and recognizes Korean titles more accurately.",
+ "notes": "The startup logo stays steady. Hold Up or Down to scroll smoothly through Home rows. Android TV gives navigation priority after standby.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

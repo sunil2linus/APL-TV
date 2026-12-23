@@ -733,7 +733,12 @@
     function whenQuiet(fn, heavy) {
         var since = Date.now();
         (function check() {
-            var still = Date.now() - Math.max(TV.keyAt || 0, bootAt) > 45000 && !(TV.player && TV.player.isBuffering());
+            // Standby time is not quiet foreground time. Also restart the 20-minute
+            // fallback deadline so it cannot override the first key after wake.
+            var delay = TV.wakeDelay && TV.wakeDelay();
+            if (delay) { setTimeout(check, delay); return; }
+            since = Math.max(since, TV.wokeAt || 0);
+            var still = Date.now() - Math.max(TV.keyAt || 0, bootAt, TV.wokeAt || 0) > 45000 && !(TV.player && TV.player.isBuffering());
             /* A device with little memory, or a big account: never while a video plays, nor in the background (the
                refresh on top of a channel was what Android stopped the page for, on a Fire TV Stick), nor while the
                public guides load, and not after 20 minutes either */

@@ -102,5 +102,21 @@ const source = () => ({ sources: [{ id: "x", type: "xtream", name: "IPTV", serve
         playing = true; panel.movies.push(2); await a.run(3 * HOUR); assert.equal(panel.hot, undefined, "nothing during a video");
         playing = false; await a.run(10 * 60e3); assert.equal(a.titles(), 2);
     }
+    {   // An overdue background job must not use standby to bypass the quiet period.
+        const panel = { movies: [1], reads: 0 }, a = device({ small: false, channels: 5, store: source(), panel });
+        await a.D.start(noop); await a.settle();
+        panel.movies.push(2);
+        a.TV.wakeDelay = () => 15000;
+        await a.run(2 * HOUR);
+        assert.equal(panel.reads, 1, "no sleeping TV refresh");
+        a.TV.wokeAt = a.clock.now;
+        a.TV.wakeDelay = () => Math.max(0, a.TV.wokeAt + 5000 - a.clock.now);
+        await a.run(40000);
+        a.TV.keyAt = a.clock.now;
+        await a.run(40000);
+        assert.equal(panel.reads, 1, "first key restarts quiet time after the overnight deadline");
+        await a.run(15000);
+        assert.equal(a.titles(), 2, "maintenance resumes when idle");
+    }
     console.log("catalog refresh: OK");
 })().catch(e => { console.error(e); process.exit(1); });

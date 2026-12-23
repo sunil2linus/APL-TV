@@ -168,6 +168,10 @@
         },
         canHold: function () { var v = viewOf(current); return focusOn === "view" && !!v.longOk && (!v.canHold || v.canHold()); },
         longOk: function () { viewOf(current).longOk(); },
+        holdVert: function (dir) {
+            var v = viewOf(current);
+            return !!(v && v.holdVert && (!dir || focusOn === "view") && v.holdVert(dir));
+        },
         holdHoriz: function (dir) { if (focusOn !== "view") return false; var v = viewOf(current); return !!(v && v.holdHoriz && v.holdHoriz(dir)); }
     };
     var quitAt = 0;

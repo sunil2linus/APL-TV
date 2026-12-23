@@ -1125,6 +1125,11 @@
             traceSkip("hidden");
             return;
         }
+        var wakeDelay = TV.wakeDelay && TV.wakeDelay();
+        if (wakeDelay) {
+            if (!hasPlayTimer) hasPlayTimer = setTimeout(function () { hasPlayTimer = null; pumpHas(); }, wakeDelay);
+            return;
+        }
         // A film or an episode is on, playing or paused: the connection and the box are its own until it closes
         var onAir = TV.player && TV.player.current && TV.player.current();
         if (onAir && onAir.opts && !onAir.opts.live && !onAir.failed) {

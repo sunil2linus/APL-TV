@@ -545,11 +545,12 @@ body.is-preview { cursor: default; }
 /* ===================== BOOT ===================== */
 .boot { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 60; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 40px; transition: opacity 500ms ease; }
 .boot.is-hidden { opacity: 0; pointer-events: none; }
-.boot__logo { display: flex; align-items: baseline; gap: 14px; animation: bootIn 900ms var(--ease); }
+/* A fixed local face keeps the wordmark steady while the app's fonts load. */
+.boot__logo { display: flex; align-items: baseline; gap: 14px; font-family: system-ui, sans-serif; line-height: 1.2; animation: bootIn 350ms ease-out; }
 .boot__mark { font-size: 120px; font-weight: 700; letter-spacing: -3px; }
 .boot__tv { font-size: 120px; font-weight: 400; letter-spacing: -2px; color: rgba(255,255,255,0.7); }
-.boot__msg { font-size: 26px; color: var(--faint); min-height: 32px; }
-@keyframes bootIn { from { opacity: 0; transform: scale(0.94); } to { opacity: 1; transform: none; } }
+.boot__msg { font-size: 26px; color: var(--faint); height: 32px; line-height: 32px; }
+@keyframes bootIn { from { opacity: 0; } to { opacity: 1; } }
 
 /* ===================== MOTION OFF ===================== */
 .reduce-motion *, .reduce-motion *::after, .reduce-motion *::before { transition-duration: 0ms !important; animation: none !important; }

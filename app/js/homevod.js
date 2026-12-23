@@ -533,7 +533,7 @@
     function pump() {
         while (running < 4 && (queue.length || (details.length && canStartDetail()))) {
             if (document.hidden && TV.isWifi && !TV.isWifi()) { later(3000); return; }
-            var delay = Math.max(TV.vodBudget.wait(API), nextStart - Date.now());
+            var delay = Math.max(TV.wakeDelay ? TV.wakeDelay() : 0, TV.vodBudget.wait(API), nextStart - Date.now());
             if (delay > 0) { later(delay); return; }
             var j = queue.shift() || details.shift();
             if (j.detail) { detailRunning++; detailStarts++; }

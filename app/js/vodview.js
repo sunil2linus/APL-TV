@@ -468,7 +468,7 @@
         function rotate() {
             clearInterval(heroTimer);
             heroTimer = setInterval(function () {
-                if (!visible || document.hidden || featured.length < 2 || !showsHero() || TV.topNav() !== TV.shell.screen) return;
+                if (!visible || document.hidden || glide || (TV.wakeDelay && TV.wakeDelay()) || featured.length < 2 || !showsHero() || TV.topNav() !== TV.shell.screen) return;
                 heroIndex = (heroIndex + 1) % featured.length;
                 // drawHero keeps the current action only when the hero already has focus.
                 drawHero(featured[heroIndex]);
@@ -525,7 +525,7 @@
                     return c;
                 },
                 onFocus: function (i, it) {
-                    if (showsHero()) return;
+                    if (glide || showsHero()) return;
                     var here = visible && strips[zone] === s && info;
                     // See All has no plot: the box goes until a title has the focus again
                     if (it.seeAll || it.diag) { if (here) { infoOf = null; info.style.display = "none"; } return; }
@@ -668,6 +668,12 @@
         }
         var listChanged = false;
         function render() {
+            if (glide) { dirty = true; return; }
+            if (page && strips.length && TV.wakeDelay && TV.wakeDelay()) {
+                dirty = true;
+                if (!document.hidden) settle();
+                return;
+            }
             listChanged = false;
             dirty = false;
             if (!page) build();
@@ -675,6 +681,7 @@
             if (cfg.start) cfg.start();
             cfg.data().then(function (d) {
                 if (mine !== token) return;
+                if (glide) { dirty = true; return; }
                 lastRows = d.rows || [];
                 var sig = rowSig(d.rows) + "|" + TV.taste.day();
                 if (sig === lastSig && strips.length) {
@@ -755,10 +762,12 @@
             var z = Math.max(0, zone);
             return i >= z - 1 && i <= z + (TV.SMALL ? 1 : 2);
         }
-        var artRowTimer = null, preloadTimer = null, lastVertHold = 0;
+        var artRowTimer = null, preloadTimer = null, glide = null, landingTimer = null;
         function preloadNext() {
             preloadTimer = null;
-            if (!visible) return;
+            if (!visible || document.hidden) return;
+            var pause = TV.wakeDelay && TV.wakeDelay();
+            if (pause || glide) { preloadTimer = setTimeout(preloadNext, pause || 500); return; }
             var covered = grid || (TV.detail && TV.detail.isOpen && TV.detail.isOpen());
             if (!covered && TV.artGate.stats().waiting < 30) {
                 var z = Math.max(0, zone), next = null, distance = Infinity;
@@ -774,12 +783,84 @@
             preloadTimer = setTimeout(preloadNext, covered ? 1200 : 160);
         }
         function artRows() {
-            if (!visible) return;
+            if (!visible || document.hidden) return;
             strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
             if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 400);
         }
         function artRowsSoon() {
             if (!artRowTimer) artRowTimer = setTimeout(function () { artRowTimer = null; artRows(); }, 150);
+        }
+        // Use live row positions near the viewport. Distant rows can still have their
+        // placeholder height under content-visibility:auto.
+        function rowY(i) {
+            if (i < 0) return 0;
+            if (featured.length && strips[i]._row.keepHero) return 700 - rowTop(strips[i]);
+            return Math.min(0, spotY() - rowTop(strips[i]));
+        }
+        function endLanding() {
+            if (!landingTimer) return;
+            clearTimeout(landingTimer);
+            landingTimer = null;
+            page.style.transition = "";
+        }
+        function finishGlide() {
+            if (!glide) return;
+            global.cancelAnimationFrame(glide.frame);
+            // Settle the remaining fraction of a row promptly. Ordinary taps keep
+            // the regular easing, including a new tap during this short landing.
+            page.style.transition = "transform 145ms ease-out";
+            landingTimer = setTimeout(endLanding, 160);
+            glide = null;
+            lastKey = TV.keyAt = Date.now();
+            if (visible) paint();
+            if (dirty) settle();
+        }
+        function glideFrame(now) {
+            var g = glide;
+            if (!g) return;
+            if (TV.wakeDelay) TV.wakeDelay();
+            if (!glide) return;
+            if (!visible || document.hidden || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") { finishGlide(); return; }
+            lastKey = TV.keyAt = Date.now();
+            // Integrate distance, preserving the unused part of a frame at a row boundary.
+            // Cap long frames so a stall never sends focus flying past the user.
+            var step = Math.max(0, Math.min(50, now - g.time)) * 2.7;
+            g.time = now;
+            g.y -= g.dir * step;
+            while (true) {
+                var next = zone + g.dir;
+                if (next < (featured.length ? -1 : 0) || next >= strips.length) {
+                    if ((g.y - rowY(zone)) * g.dir <= 0) { finishGlide(); return; }
+                    break;
+                }
+                if ((g.y - (g.anchor + g.target) / 2) * g.dir > 0) break;
+                zone = next;
+                g.anchor = g.target;
+                var ahead = zone + g.dir;
+                if (ahead >= -1 && ahead < strips.length) g.target = rowY(ahead);
+                paint(true);
+            }
+            page.style.transform = "translate3d(0, " + g.y.toFixed(2) + "px, 0)";
+            g.frame = global.requestAnimationFrame(glideFrame);
+        }
+        function holdVert(dir) {
+            if (!dir) { finishGlide(); return true; }
+            var body = document.body.classList, next = zone + dir;
+            if (!visible || !strips.length || grid || diag || body.contains("is-touch") || body.contains("reduce-motion") ||
+                body.contains("t-noslide") || next < (featured.length ? -1 : 0) || next >= strips.length) return false;
+            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; }
+            var anchor = rowY(zone);
+            // The first tap is still easing when a hold begins. Continue from the
+            // displayed transform instead of jumping to that tap's destination.
+            var matrix = global.getComputedStyle(page).transform;
+            var values = matrix.slice(matrix.indexOf("(") + 1, -1).split(",");
+            var y = parseFloat(values[values.length === 16 ? 13 : 5]);
+            if (!isFinite(y)) y = anchor;
+            glide = { dir: dir, y: y, anchor: anchor, target: rowY(next), time: global.performance.now() };
+            page.style.transition = "none";
+            page.style.transform = "translate3d(0, " + y + "px, 0)";
+            glide.frame = global.requestAnimationFrame(glideFrame);
+            return true;
         }
         function scrollTo() {
             artRowsSoon();
@@ -796,6 +877,10 @@
                 var offset = resume && zone > 0 ? rowTop(strips[zone]) - rowTop(strips[0]) : 0;
                 heroEl.style.transform = offset ? "translateY(" + offset + "px)" : "";
                 if (strips[0]) strips[0].root.style.visibility = offset ? "hidden" : "";
+                if (glide) {
+                    if (info) info.style.display = "none";
+                    return;
+                }
                 if (resume) {
                     if (info) info.style.display = "none";
                     page.style.transform = "translate3d(0, " + (700 - rowTop(strips[zone])) + "px, 0)";
@@ -830,6 +915,7 @@
             if (heroNav) { if (active && zone === -1) heroNav.refocus(); else heroNav.blur(); }
             if (emptyNav) { if (active) emptyNav.refocus(); else emptyNav.blur(); }
             scrollTo();
+            if (glide) return;
             if (visible && showsHero()) heroBackground(featured[heroIndex]);
             else if (zone >= 0 && visible) TV.bg("");            // the rows: the calm backdrop (bgSoon)
         }
@@ -1597,6 +1683,16 @@
         /* New titles found (or gone): redraw promptly when on the Hero, or only after a calm 15 s pause while browsing rows
            so posters finish loading and the focused card never flickers during background probing */
         var lastKey = 0, lastBrowsingRender = 0;
+        document.addEventListener("visibilitychange", function () {
+            if (!visible) return;
+            if (document.hidden) {
+                clearTimeout(preloadTimer); preloadTimer = null;
+                clearTimeout(artRowTimer); artRowTimer = null;
+                return;
+            }
+            if (dirty) settle();
+            artRowsSoon();
+        });
         var initialPaint = true;
         var firstResults = TV.vodTimer(function () {
             if (dirty && visible && (zone < 0 || Date.now() - lastKey > 8000) && TV.topNav() === TV.shell.screen) render();
@@ -1626,7 +1722,7 @@
                 lastSpot = { zone: zone, y: page && typeof page._touchScrollY === "number" ? page._touchScrollY : 0 };
                 clearTimeout(neighborTimer); clearTimeout(artRowTimer); artRowTimer = null;
                 clearTimeout(preloadTimer); preloadTimer = null;
-                lastVertHold = 0;
+                finishGlide(); endLanding();
                 if (info) { clearTimeout(info._mTimer); info._afterSwipe = null; infoOf = null; }
                 stopPlotScroll(info); closeGrid(); closeDiag(); visible = false; clearInterval(heroTimer); document.body.classList.remove("in-rows");
             },
@@ -1658,7 +1754,8 @@
                 paint(true);
             },
             enter: function () { paint(true); },
-            blur: function () { if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0); if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; } paint(false); if (dirty && visible) settle(); },
+            blur: function () { finishGlide(); if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0); if (featured.length && !(page && page._touchScrollY > 0)) { zone = -1; } paint(false); if (dirty && visible) settle(); },
+            holdVert: holdVert,
             holdHoriz: function (dir) {
                 if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) return strips[zone].holdHoriz(dir);
                 return false;
@@ -1666,18 +1763,12 @@
             key: function (code) {
                 var K = TV.KEY;
                 lastKey = Date.now();
+                endLanding();
                 if (!strips.length && !heroNav) {
                     if (!emptyNav) return false;
                     if (code === K.UP) return false;
                     if (code === K.LEFT || code === K.RIGHT) { emptyNav.move(code === K.LEFT ? "left" : "right"); return true; }
                     return false;
-                }
-                if ((code === K.UP || code === K.DOWN) && TV.isHeld && TV.isHeld()) {
-                    var nowV = Date.now();
-                    if (nowV - lastVertHold < 230) return true;
-                    lastVertHold = nowV;
-                } else if (code === K.UP || code === K.DOWN) {
-                    lastVertHold = Date.now();
                 }
                 if (code === K.UP) {
                     if (zone >= 0 && strips[zone] && strips[zone].holdHoriz) strips[zone].holdHoriz(0);
