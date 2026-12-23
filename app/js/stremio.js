@@ -798,7 +798,7 @@
                     if (!matchesTitle(x, type, titleInfo)) return;
                     ok = true;
                     var b = badgeOf(textOf(x));
-                    languagesOf(textOf(x)).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
+                    languagesOf(audioTextOf(textOf(x))).forEach(function (l) { if (langs.indexOf(l) < 0) langs.push(l); });
                     if (badgeRank(b) > badgeRank(best)) best = b;
                 });
                 return { ok: ok, rl: !ok && isSoftHostRateLimit(srcUrl || "", listStreams) };
@@ -1595,7 +1595,7 @@
         var out = [];
         [["MULTI", /\bmulti\b/i], ["VFF", /\b(true ?french|vff)\b/i], ["VF", /\b(vfq|vfi|vf2|vf|french)\b/i], ["VOSTFR", /\bvostfr\b/i], ["ES", /\b(castellano|spanish|espa[nñ]ol)\b/i],
          ["LAT", /\blatino\b/i], ["PL", /\b(polish|polski|lektor)\b/i],
-         ["EN", /\b(english|eng)\b/i], ["KO", /\b(korean|kor)\b/i], ["ID", /\b(indonesian|indo|bahasa)\b/i], ["JA", /\b(japanese|jpn|jap|nihongo)\b|[\u3040-\u30FF]/i], ["TH", /\bthai\b/i],
+         ["EN", /\b(english|eng)\b/i], ["KO", /\b(korean|kor)\b/i], ["ID", /\b(indonesian|indo|bahasa)\b/i], ["JA", /\b(japanese|jpn|jap|nihongo)\b|[\u3041-\u3096\u30A1-\u30FA]/i], ["TH", /\bthai\b/i],
          ["DE", /\b(german|deutsch)\b/i], ["IT", /\b(italian|ita)\b/i], ["PT", /\b(portuguese|dublado|pt-?br)\b/i], ["RU", /\b(russian|rus)\b/i],
          ["TEL", /(?:^|[^a-z])tel(?:ugu)?(?:$|[^a-z])/i], ["TAM", /(?:^|[^a-z])(tamil|tam)(?:$|[^a-z])/i], ["HIN", /(?:^|[^a-z])(hindi|hin)(?:$|[^a-z])/i], ["KAN", /(?:^|[^a-z])(kannada|kan)(?:$|[^a-z])/i], ["MAL", /(?:^|[^a-z])(malayalam|mal)(?:$|[^a-z])/i], ["BEN", /(?:^|[^a-z])(bengali|bangla|ben)(?:$|[^a-z])/i]   // fork: Indian & Asian languages shown in Versions
         ].forEach(function (l) { if (l[1].test(t)) out.push(l[0]); });
@@ -1619,6 +1619,12 @@
     function engSubOf(x, t) {
         var subs = (x.s && x.s.subtitles) || [];
         if (subs.some(function (s) { return /\b(en|eng|english)\b/i.test(String((s && (s.lang || s.id)) || "")); })) return "EN Sub \u2713";
+        var subSegs = String(t || "").match(SUB_SEGMENT_RE);
+        if (subSegs && subSegs.length) {
+            var subTxt = subSegs.join(" ");
+            if (/\b(en|eng|english)\b|\uD83C\uDDEC\uD83C\uDDE7|\uD83C\uDDFA\uD83C\uDDF8/i.test(subTxt)) return "EN Sub \u2713";
+            if (languagesOf(subTxt).length) return "No EN Sub";
+        }
         if (/\b(e-?subs?|eng(?:lish)?[\s._-]*subs?|multi[\s._-]*subs?|msubs?|hc[\s._-]*eng|subbed)\b/i.test(t)) return "EN Sub \u2713";
         if (/\b(vostfr|legendado|lat(?:ino)?[\s._-]*sub|sub[\s._-]*(?:esp|ita|pt|pl|rus))\b/i.test(t)) return "No EN Sub";
         return "EN Sub ?";
@@ -1633,6 +1639,10 @@
     };
     var EN_CODES = { EN: 1, US: 1, GB: 1 };
     var SUB_ONLY_RE = /\b((?:eng(?:lish)?|ind(?:onesian)?|kor(?:ean)?|jpn|japanese|spa(?:nish)?|fre(?:nch)?|multi|e)[\s._-]*subs?|e-?subs?|msubs?|hc[\s._-]*eng|subbed|vostfr|legendado)\b/ig;
+    var SUB_SEGMENT_RE = /(?:\uD83D\uDCDD|\uD83D\uDCAC|\bsubtitles?\s*:)[^\n]*/ig;
+    function audioTextOf(t) {
+        return String(t || "").replace(SUB_SEGMENT_RE, " ").replace(SUB_ONLY_RE, " ");
+    }
     var ADULT_STREAM_RE = /\b(hentai|h-?anime|hanime|sukebei|nhentai|fakku|eroge|ecchi|jav|javhd|fc2[-_.]?ppv|caribbeancom|1pondo|heyzo|tokyo[-_.]?hot|pacopacomama|10musume|fanza|moodyz|ideapocket|porn\w*|nsfw|r-?18|18\+|brazzers|bangbros|naughtyamerica|realitykings|mofos|evilangel|dorcel|onlyfans|pink[\s._-]*pineapple|bunnywalker|queen[\s._-]*bee|mary[\s._-]*jane|hentaidude|hentaihaven|hentaistream|chippai|collabo[\s._-]*works|comicfesta|suiseisha)\b/i;
     var UNCENSORED_RE = /\buncensored\b/i;
     var XXX_RE = /(?:^|[^a-z])xxx(?:$|[^a-z])/i;
@@ -1691,7 +1701,7 @@
         if (info.lang && info.lang !== "en") {
             want = ORIG_LANG_CODES[info.lang] || [];
             if (want.length) {
-                langs = languagesOf(full.replace(SUB_ONLY_RE, " "));
+                langs = languagesOf(audioTextOf(full));
                 if (langs.length && langs.indexOf("MULTI") < 0 && !langs.some(function (c) { return want.indexOf(c) >= 0; })) {
                     if (!hasOrigTitleMatch(full, info)) {
                         var hasOtherNonEn = langs.some(function (c) { return !EN_CODES[c]; });
@@ -1707,7 +1717,7 @@
         // 4. Jackettio falls back to fuzzy keyword search across indexers when IMDb misses; for non-English titles,
         // require either the expected language/native title or a matching release year (and never leading [Fansub] packs).
         if (info.lang && info.lang !== "en" && /jackettio/i.test(String(x.addon || "") + " " + String(x.s.name || ""))) {
-            if (!langs) langs = languagesOf(full.replace(SUB_ONLY_RE, " "));
+            if (!langs) langs = languagesOf(audioTextOf(full));
             var hasWantLang = langs.indexOf("MULTI") >= 0 || (want.length && langs.some(function (c) { return want.indexOf(c) >= 0; }));
             if (!hasWantLang && !hasOrigTitleMatch(full, info)) {
                 if (!yearMatched) return false;
@@ -1719,7 +1729,7 @@
     }
     var FOREIGN_DUB = /\b(lektor|dublado|dublaj|only polish|polish audio|pl ?dub|rus|russian|ukr|ukrainian|lat(?:ino)?\.?dub|latino|castellano|truefrench|vff|vf2|ita(?:lian)? ?dub|german ?dl|deutsch)\b/i;   // fork
     function score(x, info) {
-        var t = textOf(x), full = streamFullText(x), tAudio = full.replace(SUB_ONLY_RE, " "), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
+        var t = textOf(x), full = streamFullText(x), tAudio = audioTextOf(full), L = LANGS[TV.lang] || LANGS.en, q = qualityOf(t), n = 0;
         if (L.strong.test(tAudio)) n += 30; else if (L.weak.test(tAudio)) n += TV.lang === "en" ? 5 : 15;
         if (info) {
             if (hasOrigTitleMatch(full, info)) n += 45;
@@ -1753,7 +1763,7 @@
         return n;
     }
     function describe(x) {
-        var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(t), z = sizeOf(t);
+        var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(audioTextOf(t)), z = sizeOf(t);
         bits.push(q ? (q === "2160p" ? "4K" : q) : "WEB");
         var dv = /\b(dolby ?vision|dovi|dv)\b/i.test(t), hdr = /\bhdr(10\+?)?\b/i.test(t);
         bits.push(dv && hdr ? "DV/HDR" : dv ? "DV" : hdr ? "HDR" : "SDR");
@@ -1946,7 +1956,7 @@
                 var found = false, top = r.playable[0];
                 keysOfImdb(String(u.id || "").split(":")[0]).forEach(function (k) {
                     var hk3 = k + (low(u.type, k.slice(1)) ? "~720" : "");
-                    if (has[hk3] && !has[hk3][0]) { has[hk3] = [1, jitterNow(HAS_OK), 0, badgeOf(textOf(top)), languagesOf(textOf(top)).join(",")]; found = true; }
+                    if (has[hk3] && !has[hk3][0]) { has[hk3] = [1, jitterNow(HAS_OK), 0, badgeOf(textOf(top)), languagesOf(audioTextOf(textOf(top))).join(",")]; found = true; }
                 });
                 if (found) { keepSoon(); told(); }
             }
@@ -1972,6 +1982,9 @@
     /* Stremio for every title: the linked account, a title's Stremio address from its IMDb id (a movie "tt…", an episode
        "tt…:season:episode"), and whether a Stremio version was chosen for it (Play then takes it before the playlist's) */
     // a Stremio account switched off in Settings (#58) counts as none: no streams, no titles of its addons
+    function hasStremioAccount() {
+        return TV.data.sources().some(function (x) { return x.type === "stremio" && !x.off && x.authKey && (x.addons || []).length; });
+    }
     function account() {
         var a = TV.data.sources().filter(function (x) { return x.type === "stremio" && !x.off && x.authKey && (x.addons || []).length; })[0] || null;
         if (a) return a;
@@ -2293,7 +2306,7 @@
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,
                    account: account, urlFor: urlFor, prefers: prefers, isPick: isPick, forget: forget, episodes: episodes,
                    imdbOf: imdbOf, knownHas: knownHas, confirmedHas: confirmedHas, wantHas: wantHas, wantHasImdb: wantHasImdb, onHas: onHas, onClear: onClear,
-                   auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
+                   auraCall: auraCall, debridStatus: debridStatus, hasNativeDebrid: hasNativeDebrid, hasStremioAccount: hasStremioAccount, rememberTitle: rememberTitle, rememberTmdb: rememberTmdb, resolveLink: resolveLink,
                    isCam: isCam, cinemetaFind: cinemetaFind, badge: badge, langsOf: langsOf, hasStats: hasStats, clearHas: clearHas, clearMisses: clearMisses,
                    _test: { goodQ: goodQ, languagesOf: languagesOf, score: score, describe: describe, badgeOf: badgeOf, matchesTitle: matchesTitle, nextStepDown: nextStepDown, addonMatchesLang: addonMatchesLang, probeAddonsOf: probeAddonsOf, isNonVideoAddon: isNonVideoAddon, isAioAddon: isAioAddon, isSoftHostRateLimit: isSoftHostRateLimit, addonIsDown: addonIsDown, noteAddonErr: noteAddonErr, checkHas: checkHas, canonUrl: canonUrl, parseUrl: parseUrl, hashFailKey: hashFailKey,
                            setHasEntry: function (k, e) { has[k] = e; }, queued: function () { return hasQueue.map(function (j) { return j.k + (j.stale ? ":stale" : ""); }); },

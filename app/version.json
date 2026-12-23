@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.90",
+ "version": "1.5.0.91",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Skip Intro waits for the actual episode position when resuming, seeking or switching players.",
+ "notes": "Aura TV 1.5.0.91: fix Series Versions for multi-IPTV shows, prefetch episode streams, ensure IPTV/Stremio/Scrapers independence, and fix AIOStreams subtitle & middot parsing",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

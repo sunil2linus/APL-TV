@@ -98,6 +98,32 @@ eq("badge: unlabelled WEB-DL", X.badgeOf("Evil.Eye.2026.WEB-DLRip"), "WEB");
 eq("describe: 4K DV + Korean + EN Sub", X.describe(st("AIOStreams\n[TB\u26A1]", "Film.2026.2160p.DV.Korean.ESub.5.2 GB")).indexOf("4K \u00b7 DV \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 5.2 GB") === 0, true);
 eq("describe: 1080p SDR + EN Sub ?", X.describe(st("Torrentio\n1080p", "Film.2026.1080p.WEB-DL.2.1 GB")).indexOf("1080p \u00b7 SDR \u00b7 EN Sub ? \u00b7 2.1 GB") === 0, true);
 eq("describe: No EN Sub on Legendado", X.describe(st("Torrentio\n1080p", "Film.2026.1080p.WEBRip.Legendado")).indexOf("No EN Sub") > 0, true);
+// AIOStreams subtitle line (📝) must not pollute audio languages and must detect EN Sub ✓ / No EN Sub
+var aioMyName = {
+    s: {
+        name: "[TB\u26A1] Comet 2160p",
+        description: "\uD83C\uDFA5 WEB-DL \uD83C\uDF9E\uFE0F HEVC \uD83C\uDFF7\uFE0F MOREBiTS \uD83D\uDCE1 Netflix\n\uD83D\uDCFA DV | HDR10 \uD83C\uDFA7 DD+ \uD83D\uDD0A 5.1\n\uD83D\uDCE6 7.49 GB (18.9 Mbps)\n\uD83C\uDF0E Korean\uD83D\uDCDD English | Arabic | French | Polish | Spanish\n\uD83D\uDCC1 My.Name.(2021).S01E01.2160p.NF.WEB-DL.DDP.5.1.DoVi.HDR.HEVC-MOREBiTS.mkv",
+        url: "https://aiostreams.example/1"
+    },
+    addon: "AIOStreams | ElfHosted"
+};
+var aioMyNameDesc = X.describe(aioMyName);
+eq("describe: AIOStreams shows Korean audio only (not French/Spanish/Polish subs)", aioMyNameDesc.indexOf("4K \u00b7 DV/HDR \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 7.49 GB") === 0, true);
+var aioFrSubOnly = {
+    s: {
+        name: "[TB\u26A1] Comet 2160p",
+        description: "\uD83D\uDCFA DV | HDR10\n\uD83D\uDCE6 6.77 GB\n\uD83C\uDF0E Korean | French\uD83D\uDCDD French\n\uD83D\uDCC1 My.Name.2021.S01E01.MULTi.2160p.WEB.DV.HDR10.EAC3.5.1.H265-TOXIC.mkv",
+        url: "https://aiostreams.example/2"
+    },
+    addon: "AIOStreams | ElfHosted"
+};
+eq("describe: AIOStreams French-only subs reports No EN Sub", X.describe(aioFrSubOnly).indexOf("No EN Sub") > 0, true);
+// Korean release with middle dot (・ U+30FB) must not be misclassified as Japanese (JA)
+var koInfo = { title: "My Name", origTitle: "\uB9C8\uC774 \uB124\uC784", year: 2021, lang: "ko" };
+eq("languages: middle dot U+30FB is not Japanese", X.languagesOf("\uB9C8\uC774 \uB124\uC784\u30FB Mai Neim\u30FB My Name 2160p"), []);
+eq("mismatch: allows Korean 4K DV release with middle dot U+30FB",
+   X.matchesTitle(st("Torrentio\n4k DV | HDR", "\uB9C8\uC774 \uB124\uC784\u30FBMai Neim\u30FBMy Name\nMai.Neim.S01E01.2160p.NF.WEB-DL.DD+5.1.DoVi.HDR.H.265-playWEB.mkv"), "series", koInfo), true);
+eq("mismatch: allows AIOStreams Korean series stream with 30 subtitle languages", X.matchesTitle(aioMyName, "series", koInfo), true);
 
 // title mismatch filtering & native-title ranking (e.g. Indonesian "Terkutuk" / "Cursed" 2024)
 var cursedInfo = { title: "Cursed", origTitle: "Terkutuk", year: 2024, lang: "id" };
