@@ -22,7 +22,7 @@ for(const dev of ['tv','port']){
   await page.evaluate(()=>TV.shell.toView&&TV.shell.toView());
   for(let i=0;i<3;i++){ if(await page.evaluate(()=>!!document.querySelector('.rows .row .card.is-focused')))break; await L.key(page,'DOWN'); }
   for(let i=0;i<32;i++){await L.key(page,'RIGHT',1,50);} await page.waitForTimeout(600);
-  const out=await page.evaluate(()=>{const c=document.querySelector('.rows .row .card');return {img:!!c.querySelector('.card__img'),fb:getComputedStyle(c.querySelector('.card__fallback')).display,glow:c.classList.contains('has-glow')}});
+  const out=await page.evaluate(()=>{const c=document.querySelector('.rows .row .card');return {img:!!c.querySelector('.card__img'),fb:getComputedStyle(c.querySelector('.card__fallback')).display,glow:!!c.querySelector('.card__glow')}});
   ck('Home retains the first poster during a long horizontal walk',out.img&&out.fb==='none',out);
   for(let i=0;i<32;i++){await L.key(page,'LEFT',1,50);} await page.waitForTimeout(500);
   const back=await page.evaluate(()=>{const c=document.querySelector('.rows .row .card');return {img:!!c.querySelector('.card__img')}});

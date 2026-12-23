@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.91",
+ "version": "1.5.0.92",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.91: fix Series Versions for multi-IPTV shows, prefetch episode streams, ensure IPTV/Stremio/Scrapers independence, and fix AIOStreams subtitle & middot parsing",
+ "notes": "Aura TV 1.5.0.92: a brighter poster glow that is made once instead of blurred live, for smoother Home rows with Light Mode off",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
