@@ -481,6 +481,7 @@
             backHandled: function () {
                 if (movingCat) { cancelCatMove(); return true; }
                 if (isPortrait() && subOpen) { setSub(false); return true; }
+                if (document.body.classList.contains("is-mobile")) return false;      // no focus to step back through
                 if (zone === "sort") { zone = "cats"; TV.sound.tick(); paintFocus(); return true; }
                 if (zone === "grid") {
                     if (grid.index >= grid.cols) { grid.focus(0); TV.sound.tick(); return true; }

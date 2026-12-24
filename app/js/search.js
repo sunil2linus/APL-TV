@@ -189,7 +189,7 @@
             if (!it) return;
             if (s.kindOf === "channel") TV.live.play(it, s.items); else TV.detail.open(it);
         },
-        backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return true; } return false; },
+        backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return !document.body.classList.contains("is-mobile"); } return false; },
         canHold: function () { return typeof zone === "number" && strips[zone] && !!strips[zone].current(); },
         longOk: function () {
             var s = strips[zone], it = s && s.current();
