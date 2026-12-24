@@ -16,7 +16,7 @@ class FakeXHR {
 }
 const TV = {
     lang:'en',locale:'en-US',log(){},load:()=>'',smart:{title:title=>({title}),fold:x=>x},
-    idb:{get:async()=>null,set(){}},
+    debounce:f=>f,idb:{get:async()=>null,set(){}},
     vodBudget:{wait:()=>hold,note:(u,e)=>{if(e.status===429) hold=60000;}}
 };
 const ctx = vm.createContext({TV,window:{TV},Date:{now:()=>now},Promise,XMLHttpRequest:FakeXHR,

@@ -1058,6 +1058,21 @@
         marksHooked = true;
         TV.data.onChange(function (what, ids) { if (what === "resume") refreshMarks(ids); });
     }
+    /* The IMDb badge in a cover's corner. now: put at once (the cover is being put on screen); else between two moves. */
+    function setRate(node, r, now, live) {
+        if (!(r > 0) || node._rate === r) return;
+        if (!now) { TV.later(function () { if (!live || live()) setRate(node, r, true); }); return; }
+        node._rate = r;
+        node.innerHTML = TV.meta.imdbBadge(r);
+    }
+    /* known: the title's TMDB page when it is in memory (its rating is the one the title's page shows) */
+    function rateCard(node, item, known, live) {
+        if (known && known.imdb) { setRate(node, known.imdb, true); return; }
+        if (!TV.meta || !TV.meta.rating) return;
+        var now = true;
+        TV.meta.rating(item, function (r) { setRate(node, r, now, live); }, live);
+        now = false;
+    }
     TV.card = {
         refreshMarks: refreshMarks,
         glow: glow,
@@ -1168,11 +1183,11 @@
                 }
                 if (!requested || (previous && previous.bad === requested && previous.until > Date.now())) restore();
                 else artLoader(art, requested, null, restore, live, shown)();
+                var km = TV.meta && TV.meta.enabled() && TV.meta.known ? TV.meta.known(item) : null;
+                rateCard(rate, item, km, live);
                 if (TV.meta && TV.meta.enabled()) {
-                    var km = TV.meta.known ? TV.meta.known(item) : null;
                     if (km) {
                         found = km; fromTmdb();
-                        if (km.imdb) rate.innerHTML = TV.meta.imdbBadge(km.imdb);
                         if (!c._shown.year && !(c._item && c._item.year) && km.year) sub.textContent = km.year;
                     } else if (!requested || !item.year) {
                         // Only fire background TMDB/Cinemeta lookup for cards missing poster or year (avoids ~180 API calls at boot)
@@ -1181,7 +1196,7 @@
                             found = m; fromTmdb();
                             if (m.imdb || (!item.year && m.year)) TV.later(function () {
                                 if (!live()) return;
-                                if (m.imdb) rate.innerHTML = TV.meta.imdbBadge(m.imdb);
+                                setRate(rate, m.imdb, true);
                                 if (!c._shown.year && !(c._item && c._item.year) && m.year) sub.textContent = m.year;
                             });
                         });
@@ -1200,8 +1215,11 @@
             txt.innerHTML = "<div class='card__wtitle'>" + esc(opts.title || item.title || item.name) + "</div><div class='card__wsub'>" + esc(opts.sub || "") + "</div>";
             art.appendChild(txt);
             if (opts.progress) { var b = el("div", "card__bar"); b.innerHTML = "<i style='width:" + Math.round(opts.progress * 100) + "%'></i>"; art.appendChild(b); }
+            var rate = el("div", "card__rate");
+            art.appendChild(rate);
             c.appendChild(art);
             c._art = function () {
+                rateCard(rate, item, TV.meta && TV.meta.enabled() && TV.meta.known ? TV.meta.known(item) : null);
                 var url = opts.image || item.backdrop, failed = !url, found = null, swapped = false;
                 function next() {
                     if (!failed || swapped) return;
