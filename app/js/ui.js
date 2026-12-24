@@ -407,7 +407,7 @@
         if (this.cards[this.index] && this.cards[this.index] !== c) this.cards[this.index].classList.remove("is-focused");
         this.index = i;
         for (var li = i - 2; li <= i + 2; li++) if (this.cards[li]) TV.lift(this.cards[li]);
-        if (this.active) c.classList.add("is-focused");
+        if (this.active) { glow(c); c.classList.add("is-focused"); }
         this.scroll = this.desiredScroll(i);
         this.dragPos = this.walkEnd && this.scroll >= this.maxScroll() - 1 ? Math.max(this.scroll, x) : this.scroll;
         this.strip.style.transform = "translate3d(" + (-this.scroll) + "px, 0, 0)";
@@ -557,7 +557,7 @@
             if (this.cards[this.index]) this.cards[this.index].classList.remove("is-focused");
             this.index = lead;
             this._shownIdx = lead;
-            if (this.active && this.cards[lead]) this.cards[lead].classList.add("is-focused");
+            if (this.active && this.cards[lead]) { glow(this.cards[lead]); this.cards[lead].classList.add("is-focused"); }
             this.onFocus(lead, this.items[lead], this.cards[lead]);
         }
         if (TV.touchMoving) this.applyWave(x / w); else this.clearWave();
@@ -732,6 +732,7 @@
         this.spare = TV.calm(function () { self.fillSlowly(Math.max(0, seeFirst - 2), seeLast + 3); }, 320);
         TV.lift(this.cards[this.index]);
         if (this.cards[this.marked]) this.cards[this.marked].classList.remove("is-focused");
+        if (this.active) glow(this.cards[this.index]);
         if (this.cards[this.index]) this.cards[this.index].classList.toggle("is-focused", this.active);
         this.marked = this.index;
         this.inner.style.transform = "translateY(" + (-this.scroll) + "px)";
@@ -848,14 +849,63 @@
     }
 
     /* ---------- cards ---------- */
+    /* The focused cover's glow (css/tv2.css sec 12): a small soft copy of its picture, drawn once when the focus comes.
+       Only its opacity moves after that. 1.5.0.65 blurred the picture live behind it, drawn again on every frame of a
+       slide, for every cover of the row. Four canvases go from cover to cover: enough for the ones still fading out. */
+    var GLOW_PAD = 42, GLOW_SCALE = 0.14, glows = [], glowMasks = {};
+    function glowMask(cw, ch) {
+        var k = cw + "x" + ch;
+        if (glowMasks[k]) return glowMasks[k];
+        var m = el("canvas"), w = m.width = Math.round((cw + 2 * GLOW_PAD) * GLOW_SCALE), h = m.height = Math.round((ch + 2 * GLOW_PAD) * GLOW_SCALE);
+        var x = m.getContext("2d"), d = x.createImageData(w, h), core = GLOW_PAD * GLOW_SCALE * 1.7;
+        for (var j = 0; j < h; j++) for (var i = 0; i < w; i++) {
+            // fades from a little inside the cover to nothing at the canvas's edge, so its corners are round
+            var dx = Math.max(0, core - i - 0.5, i + 0.5 - (w - core)), dy = Math.max(0, core - j - 0.5, j + 0.5 - (h - core));
+            var a = TV.clamp(1 - Math.sqrt(dx * dx + dy * dy) / core, 0, 1);
+            d.data[(j * w + i) * 4 + 3] = Math.round(255 * a * a * (3 - 2 * a));
+        }
+        x.putImageData(d, 0, 0);
+        return (glowMasks[k] = m);
+    }
+    function glow(card) {
+        if (TV.SMALL || !card || !card.classList) return;
+        var wide = card.classList.contains("card--wide");
+        if (!wide && !card.classList.contains("card--poster")) return;
+        var im = card.querySelector(".card__img");
+        if (!im || !im.naturalWidth) return;                        // no picture yet: putArt calls again
+        var g = card._glow;
+        if (g && g.parentNode === card && g._src === im.src) return;
+        if (!g || g.parentNode !== card) {
+            g = glows.length < 4 ? el("canvas", "card__glow") : glows.shift();
+            glows.push(g);
+        }
+        try {
+            var mask = wide ? glowMask(420, 236) : glowMask(230, 345), x = g.getContext("2d");
+            var tiny = glow.tiny || (glow.tiny = el("canvas")), t = tiny.getContext("2d");
+            tiny.width = wide ? 9 : 6; tiny.height = wide ? 5 : 9;
+            t.imageSmoothingQuality = "medium";
+            t.drawImage(im, 0, 0, tiny.width, tiny.height);
+            g.width = mask.width; g.height = mask.height;           // also clears it
+            x.drawImage(tiny, 0, 0, g.width, g.height);
+            x.globalCompositeOperation = "destination-in";
+            x.drawImage(mask, 0, 0);
+        } catch (e) { return; }
+        g._src = im.src;
+        card._glow = g;
+        if (g.parentNode !== card) card.insertBefore(g, card.firstChild);
+    }
+    function dropGlow(card) {
+        var g = card._glow;
+        card._glow = null;
+        if (g && g.parentNode === card) card.removeChild(g);
+    }
     function putArt(node, im) {
         var old = node.querySelector(".card__img");
         if (old) node.removeChild(old);
         im.className = "card__img";
         node.insertBefore(im, node.firstChild);
-        // css/tv2.css: the focused cover's ambient glow, its own picture blurred behind it (its colours at its edges)
-        var card = node.parentNode;
-        if (!TV.SMALL && card && card.style && card.style.setProperty && im.src) { card.style.setProperty("--glow", "url(\"" + String(im.src).replace(/"/g, "%22") + "\")"); card.classList.add("has-glow"); }
+        // a cover already in focus gets its glow with its picture, the others when the focus comes
+        if (node.parentNode && node.parentNode.classList && node.parentNode.classList.contains("is-focused")) glow(node.parentNode);
         var fb = node.querySelector(".card__fallback");
         if (fb) fb.style.display = "none";
     }
@@ -1010,6 +1060,7 @@
     }
     TV.card = {
         refreshMarks: refreshMarks,
+        glow: glow,
         // Cancel a batch before running any newly freed slot. Otherwise queued work
         // from a screen being discarded can start while its siblings are released.
         releaseAll: function (cards) {
@@ -1064,8 +1115,7 @@
             if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); }
             var fb = c.querySelector ? c.querySelector(".card__fallback") : null;
             if (fb) fb.style.display = "";
-            c.classList.remove("has-glow");
-            if (c.style && c.style.removeProperty) c.style.removeProperty("--glow");
+            dropGlow(c);
         },
         poster: function (item) {
             hookMarks();

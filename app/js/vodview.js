@@ -55,7 +55,7 @@
                 page.classList.toggle("is-rows", !keepHero);
                 if (visible && !keepHero) bgSoon();
                 var curC = stripObj.cards[stripObj.index];
-                if (curC) curC.classList.add("is-focused");
+                if (curC) { TV.card.glow(curC); curC.classList.add("is-focused"); }
                 if (keepHero) {
                     if (visible) heroBackground(featured[heroIndex]);
                     if (info) info.style.display = "none";
@@ -806,6 +806,7 @@
         function finishGlide() {
             if (!glide) return;
             global.cancelAnimationFrame(glide.frame);
+            page.classList.remove("is-gliding");
             // Settle the remaining fraction of a row promptly. Ordinary taps keep
             // the regular easing, including a new tap during this short landing.
             page.style.transition = "transform 145ms ease-out";
@@ -857,6 +858,7 @@
             var y = parseFloat(values[values.length === 16 ? 13 : 5]);
             if (!isFinite(y)) y = anchor;
             glide = { dir: dir, y: y, anchor: anchor, target: rowY(next), time: global.performance.now() };
+            page.classList.add("is-gliding");        // css/tv2.css sec 12b: no lean on every row passed
             page.style.transition = "none";
             page.style.transform = "translate3d(0, " + y + "px, 0)";
             glide.frame = global.requestAnimationFrame(glideFrame);
@@ -1192,7 +1194,7 @@
                 pillOk(g);
                 g.inPills = false;
                 drawPills(g);
-                if (g.cards[g.i]) g.cards[g.i].classList.add("is-focused");
+                if (g.cards[g.i]) { TV.card.glow(g.cards[g.i]); g.cards[g.i].classList.add("is-focused"); }
                 if (TV.sound && TV.sound.select) TV.sound.select();
             };
             g.el.appendChild(g.pillsEl);
@@ -1314,6 +1316,7 @@
             if (g.inPills) { g.inPills = false; drawPills(g); }
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
             g.i = i;
+            TV.card.glow(g.cards[i]);
             g.cards[i].classList.add("is-focused");
             var it = g.items[i];
             if (it) gridInfo(g, it);
@@ -1343,7 +1346,7 @@
             i = TV.clamp(i, 0, g.cards.length - 1);
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
             g.i = i;
-            if (!g.inPills) g.cards[i].classList.add("is-focused");
+            if (!g.inPills) { TV.card.glow(g.cards[i]); g.cards[i].classList.add("is-focused"); }
             if (!g.step && g.cards.length > g.first + cols) {
                 g.step = g.cards[g.first + cols].offsetTop - g.cards[g.first].offsetTop;
                 if (g.first) g.inner.style.paddingTop = (g.first / cols * g.step) + "px";

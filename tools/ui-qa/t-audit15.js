@@ -21,7 +21,7 @@ for(const dev of ['tv','port']){
   const c=TV.card.poster({id:'nop',title:'No Poster',name:'No Poster',kind:'movie'});document.body.appendChild(c);
   c._loaded=true;c._art();TV.card.release(c);
   cb({poster:'/icon.png?late'});await new Promise(r=>setTimeout(r,800));
-  return {img:!!c.querySelector('.card__img'),glow:c.classList.contains('has-glow')};});
+  return {img:!!c.querySelector('.card__img'),glow:!!c.querySelector('.card__glow')};});
  ck(dev+' a released card takes no late fallback cover',!a.img&&!a.glow,a);
  await ctx.close();
 }
