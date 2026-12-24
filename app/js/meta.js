@@ -137,12 +137,16 @@
         return "";
     }
 
-    function imdbRating(kind, imdbId) {
-        if (!imdbId) return Promise.resolve(0);
+    /* Cinemeta's rating (0: it has none); rejects when it did not answer */
+    function cinemetaRating(kind, imdbId) {
         return TV.fetchJSON(CINEMETA + (kind === "tv" ? "series" : "movie") + "/" + imdbId + ".json", { timeout: 12000, noProxy: true }).then(function (j) {
             var n = parseFloat(j && j.meta && j.meta.imdbRating);
             return n > 0 ? n : 0;
-        }).catch(function () { return 0; });
+        }, function (e) { if (e && e.status === 404) return 0; throw e; });
+    }
+    function imdbRating(kind, imdbId) {
+        if (!imdbId) return Promise.resolve(0);
+        return cinemetaRating(kind, imdbId).catch(function () { return 0; });
     }
 
     /* The best TMDB result for a provider's title. Each result is scored: the same title (or original title)
@@ -362,6 +366,101 @@
             TV.idb.set("meta:" + key, m);
             return r ? m : null;
         });
+    }
+
+    /* The rating alone, for every cover (1.5.0.94). A cover used to get its badge only when the whole TMDB page of its
+       title was already in memory, or when it had no picture or no year: most had none. Asking for that page for each
+       cover is what filled the network at start, so this asks for much less: the title's IMDb id (kept by Stremio's
+       checks, else one small TMDB request; a playlist title without a TMDB id is looked up once), then all the
+       ratings together from IMDb's daily file. Cinemeta only when the helper cannot answer. Only while the remote
+       and the finger are still. Kept between starts: { title: [IMDb id, rating, when] }. */
+    var RATES = "ratings1", RATES_MAX = 4000, RATE_LANES = 3, RATE_STILL = 1800, DAY = 24 * 3600 * 1000;
+    var rates = null, rateJobs = [], rateOf = {}, rateBusy = 0, rateTimer = null, rateHold = 0;
+    var ratesReady = TV.idb.get(RATES).then(function (o) { return o; }, function () { return null; }).then(function (o) { rates = o && typeof o === "object" ? o : {}; });
+    var ratesSave = TV.debounce(function () {
+        TV.calm(function () {
+            var k = Object.keys(rates);
+            if (k.length > RATES_MAX) k.sort(function (a, b) { return rates[a][2] - rates[b][2]; }).slice(0, k.length - RATES_MAX).forEach(function (x) { delete rates[x]; });
+            TV.idb.set(RATES, rates);
+        }, 1000);
+    }, 4000);
+    /* What a title is kept under, and its TMDB id when it can be trusted: one of a playlist can be of the same show in
+       another language (lookup checks that), so a title that names its language goes through lookup */
+    function rateKey(item) {
+        var t = item.kind === "series" ? "s" : "m", tt = String((item.kind === "series" ? item.seriesId : item.sid) || "");
+        if (/^tt\d+$/.test(tt)) return { k: tt, imdb: tt };
+        var id = +((item._ref && item._ref.id) || (item.tmdb && (item.virtual || !hintLangInfo(item)) ? item.tmdb : 0)) || 0;
+        return id > 0 ? { k: t + id, id: id } : { k: cacheKey(item) };
+    }
+    /* cb(rating) at once when it is known, later when it comes; live(): the cover still wants it */
+    function rating(item, cb, live) {
+        if (!item || (item.kind !== "movie" && item.kind !== "series")) return;
+        if (!rates) { ratesReady.then(function () { rating(item, cb, live); }); return; }
+        var w = rateKey(item), e = rates[w.k];
+        if (e && e[1]) cb(e[1]);
+        // asked again: a rating after a week, a title without one after 12 hours, one without an IMDb id after a day
+        if (e && Date.now() - e[2] < (e[1] ? 7 * DAY : e[0] ? DAY / 2 : DAY)) return;
+        if (!KEY && !w.imdb) return;
+        var job = rateOf[w.k];
+        if (!job) {
+            job = rateOf[w.k] = { k: w.k, id: w.id, imdb: w.imdb || (e && e[0]) || "", item: item, cbs: [], tries: 0 };
+            rateJobs.push(job);
+        }
+        job.cbs.push({ cb: cb, live: live });
+        ratePump();
+    }
+    function rateWait(ms) { if (!rateTimer) rateTimer = setTimeout(function () { rateTimer = null; ratePump(); }, ms); }
+    function rateDone(job, imdb, r) {
+        delete rateOf[job.k];
+        rates[job.k] = [imdb, r, Date.now()];
+        ratesSave();
+        if (r) job.cbs.forEach(function (c) { if (!c.live || c.live()) { try { c.cb(r); } catch (e) {} } });
+    }
+    function rateAgain(job) {                       // no answer: the others first, then again; three times at most
+        if (++job.tries >= 3) { delete rateOf[job.k]; return; }
+        rateHold = Date.now() + 20000;
+        rateJobs.unshift(job);
+        rateWait(20000);
+    }
+    function rateId(job) {
+        if (job.imdb) return Promise.resolve(job.imdb);
+        var type = job.item.kind === "series" ? "series" : "movie";
+        if (job.id) return TV.stremio && TV.stremio.imdbOf ? TV.stremio.imdbOf(type, job.id, null, false, true) : imdbIdOf(type, job.id, false, true);
+        return lookup(job.item, job.item.tmdb).then(function (m) {
+            // null: no such title (memo says so), or no answer
+            if (!m && !(cacheKey(job.item) in memo)) throw new Error("no answer");
+            return (m && m.imdbId) || "";
+        });
+    }
+    function ratePump() {
+        if (!rateJobs.length || rateBusy >= RATE_LANES) return;
+        var now = Date.now(), left = Math.max(rateHold - now, TV.vodBudget.wait(API));
+        if (left > 0) { rateWait(Math.min(left, 60000)); return; }
+        if (TV.waveMoving || TV.touchMoving || (TV.keyAt && now - TV.keyAt < RATE_STILL)) { rateWait(1000); return; }
+        while (rateBusy < RATE_LANES && rateJobs.length) rateRun(rateJobs.pop());       // what was just put on screen first
+    }
+    function rateRun(job) {
+        // its covers are gone: asked when one comes back
+        if (!job.cbs.some(function (c) { return !c.live || c.live(); })) { delete rateOf[job.k]; return; }
+        rateBusy++;
+        function free() { rateBusy--; ratePump(); }
+        rateId(job).then(function (imdb) {
+            if (!imdb) {
+                if (TV.vodBudget.wait(API)) throw new Error("TMDB cooling down");
+                rateDone(job, "", 0);
+                return;
+            }
+            job.imdb = imdb;
+            if (TV.helper && TV.helper.imdb && Date.now() >= imdbOffUntil) {
+                // not waited for here: the first answer of the day can take a minute
+                askImdb(imdb).then(function (r) {
+                    if (r >= 0) rateDone(job, imdb, r);
+                    else { rateJobs.push(job); ratePump(); }        // the helper cannot answer: Cinemeta
+                });
+                return;
+            }
+            return cinemetaRating(job.item.kind === "series" ? "tv" : "movie", imdb).then(function (r) { rateDone(job, imdb, r); });
+        }).then(null, function () { rateAgain(job); }).then(free);
     }
 
     /* Ratings for the covers on screen, a few at a time */
@@ -879,5 +978,5 @@
         if (!k) return Promise.resolve(false);
         return tmdbReq(API + "/configuration", k, 12000).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { onRating: function (f) { ratingFns.push(f); }, key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
+    TV.meta = { onRating: function (f) { ratingFns.push(f); }, key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, rating: rating, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
 })(window);
