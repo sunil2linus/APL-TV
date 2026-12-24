@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.94",
+ "version": "1.5.0.95",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.94: the IMDb rating shows on every movie and series tile that has one, not only a few",
+ "notes": "Aura TV 1.5.0.95: on a phone, a swipe from the left edge always opens the side menu, and a swipe to the left closes it",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
