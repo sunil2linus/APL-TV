@@ -207,6 +207,7 @@ assert.equal(playerWin.TV.player.stats().engine, "KSPlayer");
 // 4. Verify touch.js safe-area CSS vars and viewport-fit=cover on iOS vs 0px on Android
 const touchWin = {
     TV: { IOS: true, ANDROID: true, KEY: { RETURN: 10009, LEFT: 37, RIGHT: 39, UP: 38, DOWN: 40, ENTER: 13 }, t: (s) => s, esc: (s) => s, onLayout: [] },
+    addEventListener: noop,
     APLAndroid: B
 };
 vm.runInNewContext(read("app/js/touch.js"), {

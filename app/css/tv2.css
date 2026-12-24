@@ -880,6 +880,7 @@ body.is-portrait .mdrawer {
     display: flex; flex-direction: column; gap: 8px; overflow-y: auto; pointer-events: auto;
 }
 body.is-portrait .mdrawer.is-open { transform: translate3d(0, 0, 0); }
+body.is-portrait .mdrawer.is-dragged, body.is-portrait .mdrawer__scrim.is-dragged { transition: none; }     /* under the finger */
 body.is-portrait .mdrawer__head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 4px 12px 20px; border-bottom: 1px solid rgba(255,255,255,0.10); margin-bottom: 8px;
