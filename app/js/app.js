@@ -134,6 +134,12 @@
         key: function (code) {
             var K = TV.KEY;
             if (!TV.isBack(code)) quitAt = 0;
+            // a phone: Back goes to the top of a page scrolled down (a page inside Settings: one page back first)
+            var phone = document.body.classList.contains("is-mobile"), away = !!(TV.firstRun && TV.firstRun.away());
+            if (phone && !away && TV.isBack(code) && TV.touchTop) {
+                if (current === "settings" && viewOf(current).backHandled()) return;
+                if (TV.touchTop()) { quitAt = 0; return; }
+            }
             if (focusOn === "tabs" && TV.firstRun && TV.firstRun.away()) { toView(); return; }
             if (focusOn === "tabs") {
                 if (code === K.LEFT || code === K.RIGHT) {
@@ -157,6 +163,7 @@
                 if (v.backHandled && v.backHandled()) return;
                 if (inSetup) { TV.firstRun.resume(); return; }
                 toTabs();
+                if (phone) screen.key(code);        // the tabs' focus means nothing to a finger: their Back at once
                 return;
             }
             var handled = v.key(code);

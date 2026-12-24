@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private Helper helper;
     private volatile boolean editing = false;
     private volatile String displayMode = "auto";
+    private float leftEdgeAt = 0.6f;       // the height of the last swipe from the left edge, 0 to 1 (leftEdge)
     // Serialize permission, download and installer transitions on the activity thread.
     private boolean apkUpdating, resumed, launchWhenFocused, installerOpen;
     private String pendingApkUrl;
@@ -105,6 +106,7 @@ public class MainActivity extends Activity {
         restoreDownloadedApk();
         if (state != null) pendingApkUrl = state.getString("pendingApkUrl");
         displayMode = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getString("display_mode", "auto");
+        leftEdgeAt = getSharedPreferences("aura_ui", Context.MODE_PRIVATE).getFloat("left_edge_at", leftEdgeAt);
         if (!isMobileMode()) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
         }
@@ -175,8 +177,26 @@ public class MainActivity extends Activity {
         if (stage != null) stage.post(this::fitWebView);
     }
 
+    /* The side menu's swipe (js/touch.js): a band at the left edge where Android leaves the touch to the page and draws
+       no Back arrow. Android allows 200 dp of an edge, so the band sits where the menu was last swiped open; elsewhere
+       the page turns Android's Back into the menu. Upright phones only, and not over full-screen video. */
+    private void fitLeftEdge() {
+        if (stage == null || Build.VERSION.SDK_INT < 29) return;
+        int w = stage.getWidth(), h = stage.getHeight();
+        if (!isMobileMode() || videoFullscreen || w <= 0 || h <= w) {
+            stage.setSystemGestureExclusionRects(java.util.Collections.emptyList());
+            return;
+        }
+        float dp = getResources().getDisplayMetrics().density;
+        int band = Math.min(h, (int) (200 * dp));
+        int top = Math.max(0, Math.min(h - band, Math.round(leftEdgeAt * h) - band / 2));
+        stage.setSystemGestureExclusionRects(java.util.Collections.singletonList(
+                new android.graphics.Rect(0, top, (int) (64 * dp), top + band)));
+    }
+
     private void fitWebView() {
         if (stage == null || web == null) return;
+        fitLeftEdge();
         int sw = stage.getWidth(), sh = stage.getHeight();
         if (sw <= 0 || sh <= 0) return;
         if (isMobileMode()) {
@@ -774,6 +794,14 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 applyFullscreen();
                 if (stage != null) stage.post(MainActivity.this::fitWebView);
+            });
+        }
+        @JavascriptInterface public void leftEdge(double at) {
+            if (!(at >= 0 && at <= 1)) return;
+            runOnUiThread(() -> {
+                leftEdgeAt = (float) at;
+                getSharedPreferences("aura_ui", Context.MODE_PRIVATE).edit().putFloat("left_edge_at", leftEdgeAt).apply();
+                fitLeftEdge();
             });
         }
         @JavascriptInterface public void setOrientation(String mode) {

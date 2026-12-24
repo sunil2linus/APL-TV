@@ -239,6 +239,42 @@
         };
     }
 
+    /* Phones: Back on a page scrolled down goes to its top first (js/app.js). False: the page is at its top already,
+       or on its way there. */
+    var toTop = false;
+    TV.touchTop = function () {
+        if (!document.body || !document.body.classList.contains("is-mobile") || !TV.shell) return false;
+        var view = TV.$("v-" + TV.shell.current());
+        if (!view || (toTop && inertiaRaf)) return false;
+        var lists = view.querySelectorAll(".home, .vod__gridin, .search__in, .guide__rows, .sports, .sheet__list, .tvlive__chans, .mlive__list, .mlive__cats");
+        for (var i = 0; i < lists.length; i++) {
+            var el = lists[i];
+            if (!el.getClientRects().length) continue;
+            if (matches(el, ".mlive__list, .mlive__cats")) {        // these scroll by themselves
+                if (el.scrollTop <= 40) continue;
+                el.scrollTop = 0;
+                return true;
+            }
+            var sc = findVScroller(el, null), pos = sc ? sc.get() : 0;
+            // a Home without the big picture rests with its first row under the plot, a little down the page
+            var stops = sc && sc.stops ? sc.stops() : null, rest = stops && stops.length ? stops[0] : 0;
+            if (pos <= rest + 40) continue;
+            stopInertia();
+            // from far down, only the last screens are travelled
+            var far = rest + 3 * (document.documentElement.clientHeight || 1080);
+            if (pos > far) { sc.set(far); pos = far; }
+            sc.stops = null;
+            sc.snap = function () { return rest; };
+            var v = TV.views && TV.views[TV.shell.current()];
+            sc.done = function () { toTop = false; if (stops && v && v.homeTap) v.homeTap(true); };
+            toTop = true;
+            setMoving(true);
+            glideTo(sc, pos, 0, pos);
+            return true;
+        }
+        return false;
+    };
+
     /* ---------- Draggable touch seekbar for fullscreen VOD playback ---------- */
     var seekTrack = null;
     function findSeekTrack(target, clientX, clientY) {
@@ -1428,9 +1464,12 @@
        From the left edge it opens on every page that has the app's bars, title pages and See All included; with it open,
        a swipe to the left anywhere closes it. It follows the finger. The right edge stays Android's Back.
        Android's own back gesture also starts at the left edge: it takes the touch away from the page (touchcancel) and
-       sends a Back key when the finger lifts. That Back belongs to the swipe, so it opens the drawer. */
+       sends a Back key when the finger lifts. That Back belongs to the swipe, so it opens the drawer.
+       Where the app keeps Android's gesture away (leftEdge, MainActivity.java: a band 200 dp high, all Android allows,
+       kept at the height of the last swipe) the touch stays with the page and Android draws no arrow. There, over a
+       dialog or a menu, the page does the Back itself. */
     var EDGE = 80, SLOP = 6, ENOUGH = 40;      // virtual px (720 across)
-    var swipe = null;                          // { mode: "open" | "close", x, y: where it began, dx, vx, at, w, on: it moves the drawer }
+    var swipe = null;                          // { mode: "open" | "close" | "back", x, y: where it began, dx, vx, at, w, on: it moves the drawer }
     var pendingBack = "", pendingAt = 0;       // what a Back key sent by the current touch means: "open" the drawer, or nothing ("eat")
 
     // The bottom bar is on screen and nothing (menu, dialog, setup, full-screen video) is over it
@@ -1446,11 +1485,21 @@
         mDrawer.style.transform = "translate3d(" + (shown - swipe.w).toFixed(1) + "px, 0, 0)";
         mScrim.style.opacity = (shown / swipe.w).toFixed(3);
     }
+    var edgeY = 0;
+    function keepEdge() {
+        var a = global.APLAndroid, h = document.documentElement.clientHeight;
+        if (!TV.IOS && a && a.leftEdge && h) { try { a.leftEdge(edgeY / h); } catch (e) {} }
+    }
+    function sendBack() {
+        if (!global.__aplKey) return;
+        global.__aplKey("keydown", K.RETURN, false);
+        global.__aplKey("keyup", K.RETURN, false);
+    }
     // The finger let go: the drawer glides on from where it is, by its own CSS
     function dropSwipe() {
         var s = swipe;
         swipe = null;
-        if (!s || !s.on) return;
+        if (!s || !s.on || s.mode === "back") return;
         mDrawer.classList.remove("is-dragged");
         mScrim.classList.remove("is-dragged");
         void mDrawer.offsetWidth;
@@ -1461,20 +1510,28 @@
         var s = swipe;
         dropSwipe();
         if (!s || !s.on || !go) return;
-        if (s.mode === "open") openDrawer(); else closeDrawer();
+        if (s.mode === "open") { openDrawer(); keepEdge(); }
+        else if (s.mode === "back") sendBack();
+        else closeDrawer();
     }
     global.addEventListener("touchstart", function (ev) {
         settleSwipe(false);
         pendingBack = "";
         if (!document.body || !ev.touches || ev.touches.length !== 1) return;
-        var t = ev.touches[0], x = t.clientX;
+        var t = ev.touches[0], x = t.clientX, mode = drawerOpen ? "close" : "open";
+        edgeY = t.clientY;
         if (!drawerOpen) {
-            if (x > EDGE || !barsShown() || (TV.IOS && hasBackOverlay())) return;
+            if (x > EDGE || (TV.IOS && hasBackOverlay())) return;
+            if (!barsShown()) {
+                var cl = document.body.classList;
+                if (TV.IOS || !(global.APLAndroid && global.APLAndroid.leftEdge) || !cl.contains("is-portrait") || cl.contains("is-fullscreen")) return;
+                mode = "back";
+            }
             if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) return;
         }
         // with the drawer already open, the same swipe from the left leaves it open
-        if (x <= EDGE) { pendingBack = drawerOpen ? "eat" : "open"; pendingAt = Date.now(); }
-        swipe = { mode: drawerOpen ? "close" : "open", x: x, y: t.clientY, dx: 0, vx: 0, at: Date.now(), w: 0, on: false };
+        if (x <= EDGE && mode !== "back") { pendingBack = drawerOpen ? "eat" : "open"; pendingAt = Date.now(); }
+        swipe = { mode: mode, x: x, y: t.clientY, dx: 0, vx: 0, at: Date.now(), w: 0, on: false };
     }, { capture: true, passive: true });
     global.addEventListener("touchmove", function (ev) {
         if (drawerOpen && !closest(ev.target, ".mdrawer")) {      // the page behind the drawer stays still
@@ -1487,30 +1544,32 @@
         if (!swipe.on) {
             if (Math.abs(dx) < SLOP && Math.abs(dy) < SLOP) return;
             if (Math.abs(dx) <= Math.abs(dy)) { swipe = null; pendingBack = ""; return; }      // a scroll
-            if ((dx > 0) !== (swipe.mode === "open")) { swipe = null; return; }
+            if ((dx > 0) === (swipe.mode === "close")) { swipe = null; return; }
             swipe.on = true;
             endTouch(true);                                       // the rows under the finger don't move with it
             if (swipe.mode === "open") fillDrawer();
-            swipe.w = mDrawer.offsetWidth || 540;
-            mDrawer.classList.add("is-dragged");
-            mScrim.classList.add("is-dragged");
+            if (swipe.mode !== "back") {
+                swipe.w = mDrawer.offsetWidth || 540;
+                mDrawer.classList.add("is-dragged");
+                mScrim.classList.add("is-dragged");
+            }
         }
         if (ev.cancelable) ev.preventDefault();
         ev.stopImmediatePropagation();
         swipe.vx = swipe.vx * 0.4 + (dx - swipe.dx) / Math.max(4, now - swipe.at) * 0.6;
         swipe.dx = dx;
         swipe.at = pendingAt = lastDragAt = now;
-        placeDrawer(dx);
+        if (swipe.mode !== "back") placeDrawer(dx);
     }, { capture: true, passive: false });
     global.addEventListener("touchend", function () {
         pendingBack = "";                                         // the page kept this touch: no Back comes from it
         if (!swipe) return;
-        var way = swipe.mode === "open" ? 1 : -1;
+        var way = swipe.mode === "close" ? -1 : 1;
         settleSwipe(swipe.dx * way > ENOUGH && swipe.vx * way > -0.2);        // far enough, and not on its way back
     }, true);
     global.addEventListener("touchcancel", function () {
         pendingAt = Date.now();
-        if (!swipe || !swipe.on) { swipe = null; return; }
+        if (!swipe || !swipe.on || swipe.mode === "back") { swipe = null; return; }
         // Android took the swipe over: it did its work already, and the Back that follows does nothing more
         pendingBack = "eat";
         settleSwipe(true);
@@ -1522,7 +1581,7 @@
         if (Date.now() - pendingAt > 5000) return;
         ev.preventDefault();
         ev.stopImmediatePropagation();
-        if (what === "open") openDrawer();
+        if (what === "open") { openDrawer(); keepEdge(); }
     }, true);
 
     // Left-edge swipe right: iOS swipe-back on overlays, or Live TV channel picker in fullscreen

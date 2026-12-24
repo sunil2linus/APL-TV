@@ -1154,6 +1154,7 @@
         backHandled: function () {
             if (movingCat) { cancelCatMove(); return true; }
             if (isMobileUi() && mSubOpen) { setMobileSub(false); return true; }
+            if (document.body.classList.contains("is-mobile")) return false;      // no focus to step back through
             if (zone === "chips") { zone = "cards"; cards.setActive(true); paintChips(); return true; }
             if (cards.items.length && cards.index > 0) { cards.focus(0); TV.sound.tick(); return true; }
             var all = -1;
