@@ -1231,7 +1231,38 @@
                 html += '</div></div></div>';
             }
 
+            var prevBody = root.querySelector(".tpick__body");
+            var prevScroll = prevBody ? prevBody.scrollTop : 0;
             root.innerHTML = html;
+            var body = root.querySelector(".tpick__body");
+            if (body) {
+                body.scrollTop = prevScroll;
+                if (state.zone === "list") {
+                    var focused = body.querySelector(".tpick__card.is-focused");
+                    if (focused) {
+                        var pad = 24;
+                        var br = body.getBoundingClientRect();
+                        var fr = focused.getBoundingClientRect();
+                        if (fr.top - pad < br.top) {
+                            body.scrollTop = Math.max(0, body.scrollTop + (fr.top - pad - br.top));
+                        } else if (fr.bottom + pad > br.bottom) {
+                            body.scrollTop = Math.max(0, body.scrollTop + (fr.bottom + pad - br.bottom));
+                        }
+                    }
+                }
+            }
+        }
+
+        function gridCols() {
+            var cards = root.querySelectorAll(".tpick__card");
+            if (!cards || cards.length < 2) return 1;
+            var y0 = cards[0].offsetTop;
+            var cols = 1;
+            for (var c = 1; c < cards.length; c++) {
+                if (Math.abs(cards[c].offsetTop - y0) <= 4) cols++;
+                else break;
+            }
+            return cols || 1;
         }
 
         root.addEventListener("click", function (e) {
@@ -1322,12 +1353,22 @@
                     return true;
                 }
                 if (state.zone === "list") {
-                    if (code === K.UP) {
+                    var cols = gridCols();
+                    if (code === K.LEFT) {
                         if (state.listIdx > 0) { state.listIdx--; render(); }
+                    } else if (code === K.RIGHT) {
+                        if (state.listIdx < displayed.length - 1) { state.listIdx++; render(); }
+                    } else if (code === K.UP) {
+                        if (state.listIdx >= cols) { state.listIdx -= cols; render(); }
                         else { state.zone = "sort"; render(); }
-                    } else if (code === K.DOWN && state.listIdx < displayed.length - 1) {
-                        state.listIdx++;
-                        render();
+                    } else if (code === K.DOWN) {
+                        if (state.listIdx + cols < displayed.length) {
+                            state.listIdx += cols;
+                            render();
+                        } else if (Math.floor(state.listIdx / cols) < Math.floor((displayed.length - 1) / cols)) {
+                            state.listIdx = displayed.length - 1;
+                            render();
+                        }
                     } else if (code === K.OK || code === 13) {
                         if (displayed[state.listIdx]) openPreview(displayed[state.listIdx]);
                     }
