@@ -687,14 +687,29 @@
         if (seen.ms !== base) { seen.ms = base; seen.at = Date.now(); }
         return st === "PLAYING" ? base + Math.min(1500, Date.now() - seen.at) : base;
     }
-    function seekCueIndex(c, t) {
-        var lo = 0, hi = c.length;
+    function seekCueIndex(maxEnd, t) {
+        var lo = 0, hi = maxEnd.length;
         while (lo < hi) {
             var mid = (lo + hi) >>> 1;
-            if (c[mid].e < t) lo = mid + 1;
+            if (maxEnd[mid] < t) lo = mid + 1;
             else hi = mid;
         }
         return lo;
+    }
+    function ensureMaxEnd(track) {
+        var c = track && track.cues;
+        if (!c) return null;
+        if (track._maxEnd && track._maxEndRef === c && track._maxEndLen === c.length) return track._maxEnd;
+        var m = new Array(c.length), run = -Infinity;
+        for (var j = 0; j < c.length; j++) {
+            var e = c[j] ? c[j].e : -Infinity;
+            if (e > run) run = e;
+            m[j] = run;
+        }
+        track._maxEnd = m;
+        track._maxEndRef = c;
+        track._maxEndLen = c.length;
+        return m;
     }
     function tickExt() {
         clearTimeout(extTimer);
@@ -703,13 +718,13 @@
         if (scrub) { extTimer = setTimeout(tickExt, 250); return; }
         var st = TV.player.state();
         var t = nowMs() - delayMs, c = ext.cues, n = c.length, i = ext.at || 0;
-        // Preserve cursor in normal gaps; binary-search only on backward discontinuity or past-end rewind
-        if ((i > 0 && i <= n && c[i - 1].e >= t) || (i >= n && n && c[n - 1].e >= t)) {
-            i = seekCueIndex(c, t);
-        } else if (i < n && c[i].e < t) {
-            // Fast forward advance; binary-search if jumped far ahead
-            if (i + 16 < n && c[i + 16].e < t) i = seekCueIndex(c, t);
-            else while (i < n && c[i].e < t) i++;
+        var maxEnd = ensureMaxEnd(ext);
+        // Use monotonic running-max end times so nested/overlapping cues are never skipped on rewind or jump
+        if ((i > 0 && i <= n && maxEnd[i - 1] >= t) || (i >= n && n && maxEnd[n - 1] >= t)) {
+            i = seekCueIndex(maxEnd, t);
+        } else if (i < n && maxEnd[i] < t) {
+            if (i + 16 < n && maxEnd[i + 16] < t) i = seekCueIndex(maxEnd, t);
+            else while (i < n && maxEnd[i] < t) i++;
         }
         ext.at = i;
         var html = "", nextBoundary = Infinity;

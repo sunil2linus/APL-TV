@@ -233,14 +233,14 @@
         },
         set: function (k, v) {
             return db().then(function (d) {
-                if (!d) { mem[k] = v; return; }
+                if (!d) { mem[k] = v; return "memory"; }
                 return new Promise(function (resolve) {
                     try {
                         var tx = d.transaction("kv", "readwrite");
                         tx.objectStore("kv").put(v, k);
                         tx.oncomplete = function () { resolve(true); };
                         tx.onerror = tx.onabort = function () { TV.log("idb set failed " + k + ": " + (tx.error && (tx.error.name + " " + tx.error.message))); resolve(false); };
-                    } catch (e) { resolve(); }
+                    } catch (e) { resolve(false); }
                 });
             });
         },

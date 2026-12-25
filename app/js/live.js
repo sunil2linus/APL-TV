@@ -848,6 +848,7 @@
 
     function fullScreen(ch, ctx) {
         clearTimeout(previewTimer);
+        stopRefreshTimer();
         if (!built) build();
         // the same channel opened again after it was stopped (from Home, the Guide…): it starts again
         if (!playing || playing.id !== ch.id || TV.player.state() === "NONE") playChannel(ch, FULL);
@@ -857,7 +858,10 @@
             // Back from full screen: the interface comes back over the same picture
             if (last) { playing = last; select(last.id); markPlaying(); }
             if (!visible) { TV.player.stop(); playing = null; }
-            else setTimeout(syncMobileVideoRect, 60);
+            else {
+                if (canRefreshLive()) { view.refresh(); armRefreshTimer(); }
+                setTimeout(syncMobileVideoRect, 60);
+            }
         }, function onZap(c) { playing = c; markPlaying(); });
     }
     function select(id) {
@@ -1169,7 +1173,8 @@
             }
             return false;
         },
-        playChannel: function (ch) { fullScreen(ch); }
+        playChannel: function (ch) { fullScreen(ch); },
+        stopTimer: function () { stopRefreshTimer(); }
     };
 
     D.onChange(function (what) {

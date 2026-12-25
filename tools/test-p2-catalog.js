@@ -241,13 +241,135 @@ function makeRawMovies(n, catId = "10") {
         assert.equal(leg.movies.items.length, 3, "legacy un-staged catalog reads cleanly");
         console.log("OK   P2.3 mixed-version legacy catalog read");
 
-        // Quota failure fallback frees old slot and retries
-        h.setFailWrites(1); // first write fails (quota), fallback deletes old slot & succeeds on retry
-        const cat3 = { id, v: 8, at: 3000, vodAt: 3000, type: "xtream", _gen: 2, live: cat1.live, movies: { cats: part.cats, items: movies.slice(0, 5) }, series: { cats: [], items: [] } };
-        await h.p2.saveNow(cat3, false);
-        const r3 = await h.p2.readCatalog(id);
-        assert.equal(r3.movies.items.length, 5, "quota failure fallback frees superseded slot and commits cleanly");
-        console.log("OK   P2.3 quota failure fallback");
+        // Finding 1a: quota failure + forced exit before retry -> gen 1 stays completely intact
+        {
+            const h1 = makeHarness();
+            const s1 = h1.TV.data.addSource({ type: "xtream", name: "F1", server: "http://x", user: "u", pass: "p" });
+            const c1 = { id: s1.id, v: 8, at: 1000, vodAt: 1000, type: "xtream", live: cat1.live, movies: { cats: part.cats, items: [movies[0]] }, series: { cats: [], items: [{ id: `${s1.id}|s1`, src: s1.id, kind: "series", name: "S1", title: "S1", cat: `${s1.id}:1` }] } };
+            await h1.p2.saveNow(c1, false);
+            const c2 = { id: s1.id, v: 8, at: 2000, vodAt: 2000, type: "xtream", live: cat1.live, movies: { cats: part.cats, items: [movies[1]] }, series: { cats: [], items: [{ id: `${s1.id}|s2`, src: s1.id, kind: "series", name: "S2", title: "S2", cat: `${s1.id}:1` }] } };
+            // 1st set returns false (quota), 2nd set (retry) throws forced exit
+            h1.setFailWrites(1);
+            h1.setStopAfterWrites(1);
+            await h1.p2.saveNow(c2, false).catch(() => {});
+            h1.setFailWrites(0); h1.setStopAfterWrites(0);
+            const rec = await h1.p2.readCatalog(s1.id);
+            assert.equal(rec.at, 1000, "quota+interruption preserves gen 1 header");
+            assert.equal(rec.movies.items[0].id, movies[0].id, "quota+interruption preserves gen 1 movies");
+            assert.equal(rec.series.items[0].name, "S1", "quota+interruption preserves gen 1 series");
+
+            // Finding 1b: 2 movie write failures -> header does NOT advance to gen 2
+            h1.setFailWrites(2);
+            const ok2 = await h1.p2.saveNow(c2, false);
+            h1.setFailWrites(0);
+            assert.equal(ok2, false, "double movie failure returns false");
+            const rec2 = await h1.p2.readCatalog(s1.id);
+            assert.equal(rec2.at, 1000, "double movie failure preserves gen 1 header");
+            assert.equal(rec2.movies.items[0].id, movies[0].id, "double movie failure preserves gen 1 movies");
+
+            // Finding 1c: header write returns undefined without persisting -> gen 1 stays intact
+            const origSet = h1.TV.idb.set;
+            h1.TV.idb.set = (k, v) => k.startsWith("cat:") ? Promise.resolve(undefined) : origSet(k, v);
+            const ok3 = await h1.p2.saveNow(c2, false);
+            h1.TV.idb.set = origSet;
+            assert.equal(ok3, false, "undefined header write treated as failure");
+            const rec3 = await h1.p2.readCatalog(s1.id);
+            assert.equal(rec3.at, 1000, "undefined header write preserves gen 1 header");
+            assert.equal(rec3.movies.items[0].id, movies[0].id, "undefined header write preserves gen 1 movies");
+
+            // Finding 1d: live-only save after failed full save still references intact gen 1 movies/series
+            const cLive = { id: s1.id, v: 8, at: 2500, vodAt: 1000, type: "xtream", live: cat1.live, movies: c1.movies, series: c1.series };
+            await h1.p2.saveNow(cLive, true);
+            const rec4 = await h1.p2.readCatalog(s1.id);
+            assert.equal(rec4.at, 2500, "live-only save updates live header");
+            assert.equal(rec4.movies.items[0].id, movies[0].id, "live-only save preserves gen 1 movies");
+            console.log("OK   Finding 1 regressions: quota+interruption, double failure, undefined header, live-only after failure");
+        }
+
+        // Finding 2a: removeSource during in-flight save leaves zero orphaned IDB keys
+        {
+            const h2 = makeHarness();
+            const s2 = h2.TV.data.addSource({ type: "xtream", name: "F2", server: "http://old.invalid", user: "u", pass: "p" });
+            const c2 = { id: s2.id, v: 8, at: 2000, vodAt: 2000, type: "xtream", live: cat1.live, movies: { cats: part.cats, items: [movies[0]] }, series: { cats: [], items: [] } };
+            const origSet = h2.TV.idb.set;
+            h2.TV.idb.set = (k, v) => {
+                const res = origSet(k, v);
+                if (k.startsWith("catm:")) h2.TV.data.removeSource(s2.id);
+                return res;
+            };
+            await h2.p2.saveNow(c2, false);
+            await new Promise((r) => setTimeout(r, 30));
+            assert.deepEqual(Object.keys(h2.idb), [], "removeSource mid-save leaves zero orphaned IDB keys");
+            console.log("OK   Finding 2a regression: removeSource mid-save leaves zero orphaned keys");
+        }
+
+        // Finding 2b: changing server while empty final series response arrives rejects obsolete data
+        {
+            let srcRef = null;
+            const h2b = makeHarness({
+                fetchJSON: (url) => {
+                    if (!url.includes("action=")) return Promise.resolve({ user_info: { auth: 1, status: "Active" }, server_info: {} });
+                    if (url.includes("get_live_categories")) return Promise.resolve([{ category_id: "1", category_name: "News" }]);
+                    if (url.includes("get_live_streams")) return Promise.resolve([{ stream_id: 1, name: "Ch 1", category_id: "1" }]);
+                    if (url.includes("get_vod_categories")) return Promise.resolve([{ category_id: "10", category_name: "Movies" }]);
+                    if (url.includes("get_vod_streams")) return Promise.resolve([{ stream_id: 1, name: "OldMovie (2024)", category_id: "10" }]);
+                    if (url.includes("get_series_categories")) return Promise.resolve([]);
+                    if (url.includes("get_series")) {
+                        // Server changed right as empty final series response arrives!
+                        h2b.TV.data.updateSource(srcRef.id, { server: "http://new.invalid" });
+                        return Promise.resolve([]);
+                    }
+                    return Promise.resolve([]);
+                }
+            });
+            srcRef = h2b.TV.data.addSource({ type: "xtream", name: "Switch", server: "http://old.invalid", user: "u", pass: "p" });
+            const res = await h2b.TV.data.loadSource(srcRef, () => {});
+            assert.equal(res, null, "server change during empty final response cancels load");
+            assert.equal(h2b.p2.cats[srcRef.id], undefined, "obsolete movie is not published to memory");
+            assert.equal(await h2b.p2.readCatalog(srcRef.id), null, "obsolete movie is not persisted to IDB");
+            console.log("OK   Finding 2b regression: server change on empty final response rejects stale data");
+        }
+
+        // Finding 3: thrown exception after a timer yield inside batchRun rejects cleanly (never strands promise)
+        {
+            const h3 = makeHarness();
+            const probeSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "data.js"), "utf8");
+            const ctx3 = {
+                global: { performance },
+                window: { TV: { keyAt: Date.now() }, performance },
+                TV: { keyAt: Date.now() },
+                performance,
+                setTimeout,
+                clearTimeout
+            };
+            const bStart = probeSrc.indexOf("    function yieldBudget()");
+            const bEnd = probeSrc.indexOf("    function removeSource(", bStart);
+            vm.runInNewContext(probeSrc.slice(bStart, bEnd) + "\nthis._batchRun = batchRun;", ctx3);
+            const bigArr = new Array(2500).fill(0);
+            let caughtErr = null;
+            await ctx3._batchRun(bigArr, (_, idx) => {
+                if (idx === 127) { const t = Date.now(); while (Date.now() - t < 12) {} } // force yield after 128
+                if (idx === 130) throw new Error("bad record after yield");
+            }).catch((e) => { caughtErr = e; });
+            assert.ok(caughtErr && caughtErr.message === "bad record after yield", "deferred batchRun exception rejects promise cleanly");
+            console.log("OK   Finding 3 regression: deferred batchRun exception rejects cleanly");
+        }
+
+        // Finding 6: smart.js title year cutoff rolls over across January 1 without restart
+        {
+            let fakeNow = Date.UTC(2026, 11, 31, 12, 0, 0);
+            const FakeDate = class extends Date {
+                constructor(...args) { super(...(args.length ? args : [fakeNow])); }
+                static now() { return fakeNow; }
+            };
+            const ctx6 = { window: { TV: {} }, Date: FakeDate };
+            vm.runInNewContext(smartSrc, ctx6);
+            assert.equal(ctx6.window.TV.smart.title("Movie (2028)").year, 0, "2028 rejected in Dec 2026");
+            assert.equal(ctx6.window.TV.smart.title("Blade Runner 2049").year, 0, "Blade Runner 2049 preserved");
+            fakeNow = Date.UTC(2027, 0, 1, 12, 0, 0);
+            assert.equal(ctx6.window.TV.smart.title("Movie (2028)").year, 2028, "2028 recognized after Jan 1 rollover without restart");
+            console.log("OK   Finding 6 regression: smart.js year cutoff rolls over across Jan 1");
+        }
     }
 
     console.log("ALL P2 CATALOG RESPONSIVENESS & INTEGRITY TESTS PASS");

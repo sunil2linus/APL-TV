@@ -10,7 +10,7 @@ function device({ hot, small, channels, store = {}, idb = {}, clock = { now: Dat
     const TV = { SMALL: small, ANDROID: true, t: s => s, log: noop, toast: noop, pref: () => false, uid: () => "u", keyAt: 0,
         smart: { title: s => ({ title: s, year: 2026 }), channel: s => ({ name: s, key: s }), isSeparator: () => false, fold: s => s, category: s => ({ name: s }), lang: () => "" },
         load: (k, d) => k in store ? store[k] : d, save: (k, v) => { store[k] = v; }, drop: k => { delete store[k]; }, debounce: f => f,
-        idb: { get: async k => idb[k] && structuredClone(idb[k]), set: async (k, v) => { idb[k] = JSON.parse(JSON.stringify(v)); }, del: async k => { delete idb[k]; } },
+        idb: { get: async k => idb[k] && structuredClone(idb[k]), set: async (k, v) => { idb[k] = JSON.parse(JSON.stringify(v)); return true; }, del: async k => { delete idb[k]; } },
         fetchJSON: async url => {
             const a = (/action=(\w+)/.exec(url) || [])[1];
             if (!a) return { user_info: { auth: 1 }, server_info: {} };

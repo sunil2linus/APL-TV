@@ -9,7 +9,7 @@ const vm = require("node:vm");
 function testSubtitles() {
     const osdSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "osd.js"), "utf8");
     // Extract seekCueIndex + tickExt + startExt + stopExt directly from osd.js
-    const startIdx = osdSrc.indexOf("    function seekCueIndex(c, t)");
+    const startIdx = osdSrc.indexOf("    function seekCueIndex(");
     const endIdx = osdSrc.indexOf("    /* ---------- On-demand Audio VAD", startIdx);
     assert.ok(startIdx > 0 && endIdx > startIdx, "found subtitle scheduler block in osd.js");
     const block = osdSrc.slice(startIdx, endIdx);
@@ -84,7 +84,17 @@ function testSubtitles() {
     assert.equal(ctx.ext.at, 11);
     assert.equal(lastSub, "Cue 11");
 
-    console.log("OK   P6.2 external subtitle cursor preservation, overlap, binary seek, pause & delay");
+    // Finding 5 regression: nested cue (0-10s containing 1-2s) survives rewind from 11s -> 5s
+    ctx.ext = { cues: [{ s: 0, e: 10000, h: "Long" }, { s: 1000, e: 2000, h: "Short" }], at: 0 };
+    posSec = 11;
+    ctx._api.startExt();
+    assert.equal(lastSub, "");
+    posSec = 5;
+    ctx._api.tickExt();
+    assert.equal(lastSub, "Long", "nested outer cue is restored after rewind from 11s to 5s");
+    assert.equal(ctx.ext.at, 0);
+
+    console.log("OK   P6.2 external subtitle cursor preservation, nested cue rewind, overlap, binary seek, pause & delay");
 }
 
 // ---------- P6.3: Touch Seekbar Cached Bounds & 0/25/50/75/100% Alignment ----------
@@ -150,6 +160,10 @@ function testLiveTimer() {
     assert.ok(liveSrc.includes("armRefreshTimer()"), "live.js arms timer on show");
     assert.ok(liveSrc.includes("stopRefreshTimer()"), "live.js stops timer on hide/hidden");
     assert.ok(liveSrc.includes('addEventListener("visibilitychange"'), "live.js listens for visibilitychange");
+    assert.ok(liveSrc.includes("stopRefreshTimer();\n        if (!built) build();"), "fullScreen stops refresh timer on entry");
+    assert.ok(liveSrc.includes("if (canRefreshLive()) { view.refresh(); armRefreshTimer(); }"), "fullScreen onClose refreshes and re-arms timer on return");
+    const mvSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "multiview.js"), "utf8");
+    assert.ok(mvSrc.includes("TV.views.live.stopTimer()"), "multiview stops live timer on open");
 
     // Exercise the actual gating block from live.js
     const startIdx = liveSrc.indexOf("    var refreshTimer = null;");

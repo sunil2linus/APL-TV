@@ -130,6 +130,7 @@
         focus = slots[1] ? 0 : 1;
         setLayout();
         open = true;
+        if (TV.views && TV.views.live && TV.views.live.stopTimer) TV.views.live.stopTimer();
         root.classList.add("is-on");
         document.body.classList.add("is-fullscreen");
         TV.pushNav(screen);
