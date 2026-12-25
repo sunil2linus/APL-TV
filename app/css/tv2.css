@@ -904,6 +904,10 @@ body.is-pip .osd__pop, body.is-pip .osd__err, body.is-pip .osd__cast, body.is-pi
 .osd__castrow { display: flex; flex-wrap: wrap; gap: 10px; }
 .osd__castchip { padding: 8px 14px; border-radius: 12px; background: rgba(255,255,255,0.10); font-size: 20px; color: #fff; }
 .osd__castchip small { color: rgba(255,255,255,0.62); font-size: 17px; margin-left: 4px; }
+.osd__chmarks { position: absolute; inset: 0; pointer-events: none; }
+.osd__chmark { position: absolute; top: -2px; bottom: -2px; width: 3px; margin-left: -1.5px; background: rgba(255,255,255,0.72); border-radius: 2px; }
+.osd__trick { display: none; width: 220px; height: 124px; object-fit: cover; border-radius: 10px; margin-bottom: 6px; background: #000; }
+.osd__bchap { display: block; font-size: 15px; font-weight: 500; color: rgba(255,255,255,0.78); margin-top: 2px; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Portrait view reflows (virtual width 720px: spacious, legible, zero left gap) */
 body.is-portrait .views { bottom: calc(var(--p-tap, 96px) + 24px); }

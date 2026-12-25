@@ -227,6 +227,7 @@
     function closeOsd() {
         open = false;
         hideCast();
+        clearTrickCache();
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer); clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
         clearSkipPill();
@@ -2285,16 +2286,70 @@
         var tabs = vodTabs(), kinds = vodIcons();
         bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span></div><div class='pv__title'></div></div>" +
             "<div class='pv__icons'>" + kinds.map(function (k) { var lb = BTN_LABEL[k] || k; return "<div class='pv__btn' role='button' aria-label='" + esc(lb) + "' title='" + esc(lb) + "'>" + TV.icon(BTN_ICON[k], 30) + "</div>"; }).join("") + "</div></div>" +
-            "<div class='osd__seek'><div class='bar'><i></i><em></em><b class='osd__bubble'><span></span><small></small></b><u></u></div></div>" +
+            "<div class='osd__seek'><div class='bar'><i></i><em></em><span class='osd__chmarks'></span><b class='osd__bubble'><img class='osd__trick' alt=''><span></span><small></small><strong class='osd__bchap'></strong></b><u></u></div></div>" +
             "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span></div>" +
             "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div></div>";
         var q = function (s) { return bar.querySelector(s); };
         vb = { root: bar.firstChild, age: q(".pv__age"), pp: q(".pv__pp"), title: q(".pv__title"), sub: q(".pv__sub"), now: q(".osd__now"), left: q(".osd__left"), end: q(".pv__end"),
-               fill: q(".bar i"), range: q(".bar em"), bubble: q(".osd__bubble"), bt: q(".osd__bubble span"), bd: q(".osd__bubble small"), dot: q(".bar u"), seek: q(".osd__seek"),
+               fill: q(".bar i"), range: q(".bar em"), chmarks: q(".osd__chmarks"), bubble: q(".osd__bubble"), trick: q(".osd__trick"), bt: q(".osd__bubble span"), bd: q(".osd__bubble small"), bchap: q(".osd__bchap"), dot: q(".bar u"), seek: q(".osd__seek"),
                icons: [].slice.call(bar.querySelectorAll(".pv__btn")), tabs: [].slice.call(bar.querySelectorAll(".pv__tab")), tabDefs: tabs, kinds: kinds, last: {} };
         vb.title.textContent = vod.title;
         vb.sub.textContent = vod.sub || "";
         vb.age.innerHTML = vod.age || "";
+    }
+    var trickGen = 0, trickCache = Object.create(null), trickOrder = [], TRICK_MAX = 24;
+    function clearTrickCache() { trickGen++; trickCache = Object.create(null); trickOrder = []; }
+    function chapterAt(list, sec) {
+        if (!Array.isArray(list) || !list.length) return null;
+        var hit = null;
+        for (var i = 0; i < list.length; i++) {
+            var c = list[i];
+            if (c && typeof c.start === "number" && c.start <= sec) hit = c;
+            else if (c && c.start > sec) break;
+        }
+        return hit;
+    }
+    function renderChapterMarks(dur) {
+        if (!vb || !vb.chmarks) return;
+        var chs = vod && Array.isArray(vod.chapters) ? vod.chapters : null;
+        var sig = (chs && dur > 0) ? (chs.length + ":" + Math.round(dur)) : "";
+        if (vb.last.chSig === sig) return;
+        vb.last.chSig = sig;
+        if (!sig) { vb.chmarks.innerHTML = ""; return; }
+        var html = "";
+        for (var i = 0; i < chs.length; i++) {
+            var s = chs[i] && chs[i].start;
+            if (typeof s === "number" && s > 0 && s < dur) {
+                html += "<i class='osd__chmark' style='left:" + (TV.clamp(s / dur, 0, 1) * 100).toFixed(2) + "%'></i>";
+            }
+        }
+        vb.chmarks.innerHTML = html;
+    }
+    function loadTrickFrame(sec) {
+        if (!vb || !vb.trick) return;
+        var tp = vod && vod.trickplay;
+        if (!tp || typeof tp.urlFor !== "function") { vb.trick.style.display = "none"; return; }
+        var step = Math.max(1, tp.interval || 10);
+        var bucket = Math.floor(Math.max(0, sec) / step) * step;
+        var url = tp.urlFor(bucket);
+        if (!url) { vb.trick.style.display = "none"; return; }
+        if (trickCache[url]) {
+            vb.trick.src = url;
+            vb.trick.style.display = "block";
+            return;
+        }
+        var myGen = ++trickGen, myVod = vod;
+        var img = new Image();
+        img.onload = function () {
+            if (myGen !== trickGen || vod !== myVod || !scrub || !vb || !vb.trick) return;
+            trickCache[url] = 1;
+            trickOrder.push(url);
+            while (trickOrder.length > TRICK_MAX) delete trickCache[trickOrder.shift()];
+            vb.trick.src = url;
+            vb.trick.style.display = "block";
+        };
+        img.onerror = function () { if (myGen === trickGen && vb && vb.trick) vb.trick.style.display = "none"; };
+        img.src = url;
     }
     function put(key, val, fn) { if (vb.last[key] !== val) { vb.last[key] = val; fn(val); } }
     function drawVod() {
@@ -2322,12 +2377,18 @@
         put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
         put("dot", pct.toFixed(2), function (w) { vb.dot.style.left = w + "%"; });
         put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
+        renderChapterMarks(dur);
         if (scrub) {
             var d = Math.round(scrub.target - now);
             vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
             vb.bubble.style.left = pct + "%";
             vb.bt.textContent = TV.duration(scrub.target);
             vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
+            var chap = chapterAt(vod && vod.chapters, scrub.target);
+            if (vb.bchap) vb.bchap.textContent = chap && chap.title ? chap.title : "";
+            loadTrickFrame(scrub.target);
+        } else if (vb.trick) {
+            vb.trick.style.display = "none";
         }
     }
     function previewTouchSeek(ratio) {
