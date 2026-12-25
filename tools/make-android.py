@@ -86,7 +86,12 @@ if variant:
 keys_src = os.path.join(A, "js", "keys.example.js" if release else "keys.local.js")
 if not os.path.exists(keys_src):
     keys_src = os.path.join(A, "js", "keys.example.js")
-shutil.copy2(keys_src, os.path.join(app_dir, "js", "keys.local.js"))
+keys_dst = os.path.join(app_dir, "js", "keys.local.js")
+shutil.copy2(keys_src, keys_dst)
+trakt_cid = os.environ.get("TRAKT_CLIENT_ID", "").strip()
+if trakt_cid:
+    with open(keys_dst, "a", encoding="utf-8", newline="\n") as kf:
+        kf.write("\nwindow.TV_KEYS = window.TV_KEYS || {};\nwindow.TV_KEYS.trakt = " + json.dumps(trakt_cid) + ";\n")
 dev_src = os.path.join(A, "js", "dev.local.js")
 if dev and os.path.exists(dev_src):
     shutil.copy2(dev_src, os.path.join(app_dir, "js", "dev.local.js"))

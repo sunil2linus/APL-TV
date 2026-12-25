@@ -52,7 +52,7 @@
     function clientId() {
         return (global.TV_KEYS && global.TV_KEYS.trakt) ||
             global.TV_TRAKT_CLIENT_ID ||
-            ((TV.PREVIEW || TV.DEV) && TV.load ? TV.load("traktClientId", "") : "") ||
+            (TV.load ? TV.load("traktClientId", "") : "") ||
             "";
     }
 

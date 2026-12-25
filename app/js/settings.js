@@ -66,7 +66,22 @@
         var page = { title: "Trakt Account", icon: "link", rows: rows, rebuild: traktAccountPage };
         if (kids) { rows.push({ label: "Unavailable in Kids profiles", desc: "Trakt accounts are disabled in Kids profiles. Switch to an adult profile to link one." }); return page; }
         if (!TV.trakt || !TV.trakt.configured || !TV.trakt.configured() || !A) {
-            rows.push({ label: "Trakt is not configured", desc: "The Trakt public Client ID is not configured in this build, so accounts cannot be linked." });
+            rows.push({ label: "Set Trakt Client ID", icon: "keyboard", acc: "chevron",
+                desc: "No Trakt Client ID is bundled in this build. Create a free app at developer.trakt.tv, then enter its Client ID here to unlock Trakt lists and QR account linking.",
+                run: function (row) {
+                    function saveCid(v) {
+                        v = String(v || "").replace(/\s+/g, "");
+                        if (!v) return;
+                        TV.save("traktClientId", v);
+                        TV.toast("Trakt Client ID saved");
+                        redraw();
+                    }
+                    if (onTouch()) {
+                        keyPrompt({ title: "Trakt Client ID", message: "Paste your Trakt Client ID from developer.trakt.tv.", placeholder: "Trakt Client ID", value: TV.load("traktClientId", ""), onSave: saveCid });
+                        return;
+                    }
+                    edit(row, { value: TV.load("traktClientId", ""), onCancel: function () { redraw(); }, onDone: saveCid });
+                } });
             return page;
         }
         function call(fn, def) { try { return A[fn] ? A[fn]() : def; } catch (e) { return def; } }
