@@ -896,6 +896,8 @@ body.is-portrait.is-fullscreen .mtop,
 body.is-portrait.is-fullscreen .mbot,
 body.is-portrait.is-fullscreen .mdrawer,
 body.is-portrait.is-fullscreen .mdrawer__scrim { display: none !important; }
+body.is-pip .osd__bar, body.is-pip .osd__top, body.is-pip .osd__skip, body.is-pip .osd__nextcard,
+body.is-pip .osd__pop, body.is-pip .osd__err, body.is-pip .mtop, body.is-pip .mbot { display: none !important; }
 
 /* Portrait view reflows (virtual width 720px: spacious, legible, zero left gap) */
 body.is-portrait .views { bottom: calc(var(--p-tap, 96px) + 24px); }

@@ -630,6 +630,17 @@ public class MainActivity extends Activity {
             return player != null && player.adjustTone(session, values);
         }
         @JavascriptInterface public boolean supportsExoSdr() { return android.os.Build.VERSION.SDK_INT >= 29; }
+        @JavascriptInterface public boolean supportsPiP() {
+            return android.os.Build.VERSION.SDK_INT >= 26
+                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+                && !isTv();
+        }
+        @JavascriptInterface public boolean isInPiP() { return inPip; }
+        @JavascriptInterface public boolean enterPiP(int width, int height) {
+            if (!supportsPiP()) return false;
+            runOnUiThread(() -> enterPiPNow(width, height));
+            return true;
+        }
         @JavascriptInterface public void open(String url) {
             pendingTone = ToneSettings.DEFAULT;
             pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
@@ -1295,7 +1306,70 @@ public class MainActivity extends Activity {
         }
         launchInstallerIfReady();
     }
-    @Override protected void onStop() { super.onStop(); visible = false; VodTrace.log("LIFECYCLE", "onStop"); if (player != null) player.suspend(); }
+    private volatile boolean inPip = false;
+    private static final String ACTION_PIP_TOGGLE = "com.knikt.apltv.PIP_TOGGLE";
+    private android.content.BroadcastReceiver pipReceiver = null;
+
+    private boolean isTv() {
+        android.app.UiModeManager um = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+        return um != null && um.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
+    }
+
+    private void enterPiPNow(int width, int height) {
+        if (android.os.Build.VERSION.SDK_INT < 26 || isFinishing() || isDestroyed()) return;
+        try {
+            if (pipReceiver == null) {
+                pipReceiver = new android.content.BroadcastReceiver() {
+                    @Override public void onReceive(Context c, android.content.Intent i) {
+                        if (ACTION_PIP_TOGGLE.equals(i.getAction()) && web != null) {
+                            web.evaluateJavascript("window.TV&&TV.player&&TV.player.toggle&&TV.player.toggle()", null);
+                        }
+                    }
+                };
+                android.content.IntentFilter flt = new android.content.IntentFilter(ACTION_PIP_TOGGLE);
+                if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, flt, Context.RECEIVER_NOT_EXPORTED);
+                else registerReceiver(pipReceiver, flt);
+            }
+            int w = width > 0 ? width : 16, h = height > 0 ? height : 9;
+            float r = (float) w / (float) h;
+            if (r < 0.42f) { w = 42; h = 100; }
+            else if (r > 2.39f) { w = 239; h = 100; }
+            android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational(w, h));
+            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
+                this, 101, new android.content.Intent(ACTION_PIP_TOGGLE).setPackage(getPackageName()),
+                android.os.Build.VERSION.SDK_INT >= 23
+                    ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
+                    : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+            android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_play);
+            b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, "Play/Pause", "Play or Pause", pi)));
+            enterPictureInPictureMode(b.build());
+        } catch (Throwable t) {
+            VodTrace.log("PIP", "enterPiP failed: " + t.getMessage());
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, android.content.res.Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        inPip = isInPictureInPictureMode;
+        VodTrace.log("PIP", "mode=" + isInPictureInPictureMode);
+        if (web != null) {
+            web.evaluateJavascript("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(" + (isInPictureInPictureMode ? "true" : "false") + ")", null);
+        }
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        visible = false;
+        VodTrace.log("LIFECYCLE", "onStop pip=" + inPip);
+        // Keep active playback running while in PiP; suspend cleanly when PiP is dismissed or on normal backgrounding.
+        boolean stillInPip = android.os.Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+        if (!stillInPip) {
+            inPip = false;
+            if (player != null) player.suspend();
+        }
+    }
     @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */
     @Override public void onTrimMemory(int level) {
@@ -1306,6 +1380,7 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        if (pipReceiver != null) { try { unregisterReceiver(pipReceiver); } catch (Throwable ignored) {} pipReceiver = null; }
         CatalogService.stop(getApplicationContext());
         if (helper != null) helper.stop();
         if (player != null) player.release();
