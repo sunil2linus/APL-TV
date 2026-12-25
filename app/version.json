@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.96",
+ "version": "1.5.0.97",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.96: on a phone, Back goes to the top of the page before it asks to exit",
+ "notes": "Aura TV 1.5.0.97: faster M3U import, wide-card generation guards, cleaner Guide channel labels, iOS timeshift session cleanup, and mobile badge legibility",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -17,8 +17,9 @@
   },
   "ios": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.81",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
+   "package": "1.5.0.97",
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
+   "off": true
   }
  },
  "scripts": [

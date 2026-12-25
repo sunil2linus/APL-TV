@@ -78,7 +78,7 @@
                 var ch = chans[idx], r = el("div", "grow");
                 var chEl = el("div", "grow__ch" + (playingId === ch.id ? " is-current" : ""));
                 var logo = el("div", "grow__logo");
-                TV.logoBox(logo, ch);
+                TV.logoBox(logo, ch, { noTextFallback: true, onState: function (ok) { chEl.classList.toggle("is-no-logo", !ok); } });
                 chEl.appendChild(el("div", "grow__num", String(ch.num)));
                 chEl.appendChild(logo);
                 chEl.appendChild(el("div", "grow__name", esc(ch.name)));

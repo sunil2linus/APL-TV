@@ -1060,14 +1060,14 @@
     }
     /* The IMDb badge in a cover's corner. now: put at once (the cover is being put on screen); else between two moves. */
     function setRate(node, r, now, live) {
-        if (!(r > 0) || node._rate === r) return;
-        if (!now) { TV.later(function () { if (!live || live()) setRate(node, r, true); }); return; }
+        if ((live && !live()) || !(r > 0) || node._rate === r) return;
+        if (!now) { TV.later(function () { if (!live || live()) setRate(node, r, true, live); }); return; }
         node._rate = r;
         node.innerHTML = TV.meta.imdbBadge(r);
     }
     /* known: the title's TMDB page when it is in memory (its rating is the one the title's page shows) */
     function rateCard(node, item, known, live) {
-        if (known && known.imdb) { setRate(node, known.imdb, true); return; }
+        if (known && known.imdb) { setRate(node, known.imdb, true, live); return; }
         if (!TV.meta || !TV.meta.rating) return;
         var now = true;
         TV.meta.rating(item, function (r) { setRate(node, r, now, live); }, live);
@@ -1119,13 +1119,13 @@
         release: function (c) {
             if (!c) return;
             var img = c.querySelector ? c.querySelector(".card__img") : null;
-            if (!c._loaded && !img) return;
+            var art = c.querySelector ? c.querySelector(".card__art") : null;
+            if (!c._loaded && !img && !(art && art._artWant) && !c._artGen) return;
             c._loaded = false;
             /* the card's picture lane starts again: a cover or a TMDB answer for the load before this one is not put
                (1.5.0.12 left a late fallback cover on a card already given back, and never took it back again:
                1.5.0.12 audit A1). A picture left there anyway goes too. */
             c._artGen = (c._artGen || 0) + 1;
-            var art = c.querySelector ? c.querySelector(".card__art") : null;
             if (art) { artCancel(art._artWant); art._artWant = null; }
             if (img && img.parentNode) { img.src = ""; img.parentNode.removeChild(img); }
             var fb = c.querySelector ? c.querySelector(".card__fallback") : null;
@@ -1192,14 +1192,14 @@
                     } else if (!requested || !item.year) {
                         // Only fire background TMDB/Cinemeta lookup for cards missing poster or year (avoids ~180 API calls at boot)
                         TV.meta.want(item, function (m) {
-                            if (!m) return;
+                            if (!m || !live()) return;
                             found = m; fromTmdb();
                             if (m.imdb || (!item.year && m.year)) TV.later(function () {
                                 if (!live()) return;
-                                setRate(rate, m.imdb, true);
+                                setRate(rate, m.imdb, true, live);
                                 if (!c._shown.year && !(c._item && c._item.year) && m.year) sub.textContent = m.year;
                             });
-                        });
+                        }, live);
                     }
                 }
             };
@@ -1219,18 +1219,22 @@
             art.appendChild(rate);
             c.appendChild(art);
             c._art = function () {
-                rateCard(rate, item, TV.meta && TV.meta.enabled() && TV.meta.known ? TV.meta.known(item) : null);
+                var gen = c._artGen = (c._artGen || 0) + 1;
+                function live() { return c._artGen === gen; }
+                var km = TV.meta && TV.meta.enabled() && TV.meta.known ? TV.meta.known(item) : null;
+                rateCard(rate, item, km, live);
                 var url = opts.image || item.backdrop, failed = !url, found = null, swapped = false;
                 function next() {
-                    if (!failed || swapped) return;
-                    if (found && found.backdrop) { swapped = true; artLoader(art, found.backdrop, "w780")(); }
-                    else if (found !== null || !(TV.meta.enabled() && (item.kind === "movie" || item.kind === "series"))) { if (item.poster) { swapped = true; artLoader(art, item.poster)(); } }
+                    if (!live() || !failed || swapped) return;
+                    if (found && found.backdrop) { swapped = true; artLoader(art, found.backdrop, "w780", null, live)(); }
+                    else if (found !== null || !(TV.meta.enabled() && (item.kind === "movie" || item.kind === "series"))) { if (item.poster) { swapped = true; artLoader(art, item.poster, null, null, live)(); } }
                 }
-                if (url) artLoader(art, url, "w780", function () { failed = true; next(); })();
-                if (TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) TV.meta.lookup(item).then(function (m) { found = m || false; next(); });
+                if (url) artLoader(art, url, "w780", function () { if (!live()) return; failed = true; next(); }, live)();
+                if (TV.meta.enabled() && (item.kind === "movie" || item.kind === "series")) TV.meta.lookup(item).then(function (m) { if (!live()) return; found = m || false; next(); });
                 else next();
             };
             c._item = item;
+            c._artBox = art;
             return c;
         },
         channel: function (ch) {
@@ -1259,28 +1263,53 @@
             return c;
         }
     };
-    var logoOk = {}, logoBad = {}, logoWait = {};
+    var logoOk = {}, logoBad = {}, logoWait = {}, LOGO_BAD_TTL = 5 * 60 * 1000;
+    function isLogoBad(u) { return !!(logoBad[u] && Date.now() < logoBad[u]); }
     /* A logo fetched and decoded before its card appears: the move itself then costs nothing */
     TV.prefetchLogo = function (u) {
-        if (!u || logoOk[u] || logoBad[u] || logoWait[u]) return;
+        if (!u || logoOk[u] || isLogoBad(u) || logoWait[u]) return;
         logoWait[u] = 1;
         var im = new Image();
         im.onload = function () {
-            if (im.decode) im.decode().then(function () { logoOk[u] = 1; delete logoWait[u]; }, function () { logoOk[u] = 1; delete logoWait[u]; });
-            else { logoOk[u] = 1; delete logoWait[u]; }
+            function done() { delete logoBad[u]; logoOk[u] = 1; delete logoWait[u]; }
+            if (im.decode) im.decode().then(done, done);
+            else done();
         };
-        im.onerror = function () { logoBad[u] = 1; delete logoWait[u]; };
+        im.onerror = function () { logoBad[u] = Date.now() + LOGO_BAD_TTL; delete logoWait[u]; };
         im.src = u;
     };
-    TV.logoBox = function (node, ch) {
+    TV.logoBox = function (node, ch, opts) {
+        opts = opts || {};
+        var noText = !!opts.noTextFallback, onState = opts.onState;
         node.textContent = "";
         node.style.backgroundImage = "";
-        var u = ch.logo;
-        if (!u || logoBad[u]) { node.textContent = ch.name; return; }
-        if (logoOk[u]) { node.style.backgroundImage = TV.cssUrl(u); return; }
+        var u = (ch && ch.logo) || "";
+        node._logoUrl = u;
+        if (!u || isLogoBad(u)) {
+            if (!noText) node.textContent = (ch && ch.name) || "";
+            if (onState) onState(false);
+            return;
+        }
+        if (logoOk[u]) {
+            node.style.backgroundImage = TV.cssUrl(u);
+            if (onState) onState(true);
+            return;
+        }
+        if (onState) onState(false);
         var im = new Image();
-        im.onload = function () { logoOk[u] = 1; node.style.backgroundImage = TV.cssUrl(u); };
-        im.onerror = function () { logoBad[u] = 1; node.textContent = ch.name; };
+        im.onload = function () {
+            delete logoBad[u];
+            logoOk[u] = 1;
+            if (node._logoUrl !== u) return;
+            node.style.backgroundImage = TV.cssUrl(u);
+            if (onState) onState(true);
+        };
+        im.onerror = function () {
+            logoBad[u] = Date.now() + LOGO_BAD_TTL;
+            if (node._logoUrl !== u) return;
+            if (!noText) node.textContent = (ch && ch.name) || "";
+            if (onState) onState(false);
+        };
         im.src = u;
     };
 

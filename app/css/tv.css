@@ -11,10 +11,10 @@
 
 /* Two addresses for each font: ../fonts/ when this file is read from css/, fonts/ when an automatic
    update puts it in the page itself (js/boot.js), where ../fonts/ points outside the app */
-@font-face { font-family: "SF Pro Display"; font-weight: 400; src: local("SF Pro Display"), url("../fonts/SFPRODISPLAYREGULAR.OTF") format("opentype"), url("fonts/SFPRODISPLAYREGULAR.OTF") format("opentype"); }
-@font-face { font-family: "SF Pro Display"; font-weight: 500; src: local("SF Pro Display Medium"), url("../fonts/SFPRODISPLAYMEDIUM.OTF") format("opentype"), url("fonts/SFPRODISPLAYMEDIUM.OTF") format("opentype"); }
-@font-face { font-family: "SF Pro Display"; font-weight: 600; src: local("SF Pro Display Medium"), url("../fonts/SFPRODISPLAYMEDIUM.OTF") format("opentype"), url("fonts/SFPRODISPLAYMEDIUM.OTF") format("opentype"); }
-@font-face { font-family: "SF Pro Display"; font-weight: 700; src: local("SF Pro Display Bold"), url("../fonts/SFPRODISPLAYBOLD.OTF") format("opentype"), url("fonts/SFPRODISPLAYBOLD.OTF") format("opentype"); }
+@font-face { font-family: "SF Pro Display"; font-weight: 400; src: local("SF Pro Display"); }
+@font-face { font-family: "SF Pro Display"; font-weight: 500; src: local("SF Pro Display Medium"); }
+@font-face { font-family: "SF Pro Display"; font-weight: 600; src: local("SF Pro Display Medium"); }
+@font-face { font-family: "SF Pro Display"; font-weight: 700; src: local("SF Pro Display Bold"); }
 /* Without SF Pro (every published package: Apple's license), Inter Display, the free font closest to it (SIL OFL,
    fonts/Inter-OFL.txt), as in APL Launcher: 84 to 89 % of each letter's shape the same, the same width within 1 %,
    at 97 % of the size. An installed package from before has no fonts folder: the files then come from GitHub. */
@@ -276,7 +276,7 @@ body.is-preview { cursor: default; }
 .guide__grid { position: absolute; left: 50px; top: 478px; width: 1820px; height: 580px; overflow: hidden; z-index: 1; }
 .guide__ruler { position: absolute; left: 300px; top: 0; right: 0; height: 44px; overflow: hidden; }
 .guide__tick { position: absolute; top: 6px; font-size: 21px; font-weight: 600; color: var(--dim); padding-left: 12px; border-left: 2px solid rgba(255,255,255,0.18); height: 30px; line-height: 30px; }
-.guide__body { position: absolute; left: 0; top: 52px; right: 0; bottom: 0; overflow: hidden; -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 50px), transparent 100%); }
+.guide__body { position: absolute; left: 0; top: 52px; right: 0; bottom: 0; overflow: hidden; z-index: 1; -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 50px), transparent 100%); }
 .guide__rows { transition: transform 240ms var(--ease); }
 .grow { position: relative; height: 84px; margin-bottom: 8px; }
 .grow__ch { position: absolute; left: 0; top: 0; width: 284px; height: 84px; border-radius: 18px; background: rgba(255,255,255,0.07); display: flex; align-items: center; padding: 0 14px; gap: 14px; }
@@ -284,6 +284,8 @@ body.is-preview { cursor: default; }
 .grow__num { width: 44px; font-size: 20px; font-weight: 600; color: var(--faint); text-align: center; flex: none; }
 .grow__logo { width: 92px; height: 54px; flex: none; background: center / contain no-repeat; display: flex; align-items: center; justify-content: center; font-size: 18px; font-weight: 700; text-align: center; color: rgba(255,255,255,0.75); overflow: hidden; }
 .grow__name { font-size: 21px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.grow__ch.is-no-logo .grow__logo { display: none; }
+.grow__ch.is-no-logo .grow__name { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.18; }
 .grow__progs { position: absolute; left: 300px; top: 0; right: 0; height: 84px; overflow: hidden; }
 .gcell { position: absolute; top: 0; height: 84px; border-radius: 16px; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; overflow: hidden;
     background: rgba(255,255,255,0.08); box-shadow: inset 0 1px 0 rgba(255,255,255,0.1); transition: background 120ms ease, color 120ms ease; }
@@ -300,7 +302,8 @@ body.is-preview { cursor: default; }
 .gcell.is-empty .gcell__t { color: var(--faint); font-weight: 500; }
 .gcell.is-focused { background: var(--focus-bg); color: var(--focus-fg); opacity: 1; box-shadow: 0 10px 24px rgba(0,0,0,0.35); z-index: 2; }
 .gcell.is-focused .gcell__h, .gcell.is-empty.is-focused .gcell__t { color: #6e6e73; }
-.guide__now { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--live); border-radius: 2px; z-index: 3; box-shadow: 0 0 10px rgba(255,69,58,0.6); }
+.guide__now { position: absolute; top: 0; bottom: 0; width: 3px; margin-left: -1px; background: var(--live); border-radius: 2px; z-index: 0; pointer-events: none; box-shadow: 0 0 10px rgba(255,69,58,0.6); }
+.guide__now::before { content: ""; position: absolute; left: 50%; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--live); box-shadow: 0 0 8px rgba(255,69,58,0.75); }
 
 /* ===================== MOVIES / SERIES ===================== */
 .vod__chips { position: absolute; left: 0; right: 0; top: 140px; height: 90px; overflow: hidden; }

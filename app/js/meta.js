@@ -441,7 +441,8 @@
     }
     function rateRun(job) {
         // its covers are gone: asked when one comes back
-        if (!job.cbs.some(function (c) { return !c.live || c.live(); })) { delete rateOf[job.k]; return; }
+        job.cbs = job.cbs.filter(function (c) { return !c.live || c.live(); });
+        if (!job.cbs.length) { delete rateOf[job.k]; return; }
         rateBusy++;
         function free() { rateBusy--; ratePump(); }
         rateId(job).then(function (imdb) {
@@ -464,18 +465,24 @@
     }
 
     /* Ratings for the covers on screen, a few at a time */
-    var queue = [], running = 0, pumpTimer = null;
-    function want(item, cb) {
+    var queue = [], queueOf = {}, running = 0, pumpTimer = null;
+    function want(item, cb, live) {
         var key = cacheKey(item);
         function done(m) {
+            if (live && !live()) return;
             cb(m);
             var coming = m && ratingOf.get(m);
-            if (coming) { coming.then(function () { if (m.imdb) { try { cb(m); } catch (e) {} } }); return; }
+            if (coming) { coming.then(function () { if (m.imdb && (!live || live())) { try { cb(m); } catch (e) {} } }); return; }
             var late = fillImdb(key, m);
-            if (late) late.then(function (m2) { if (m2) { try { cb(m2); } catch (e) {} } });
+            if (late) late.then(function (m2) { if (m2 && (!live || live())) { try { cb(m2); } catch (e) {} } });
         }
         if (key in memo) { done(memo[key]); return; }
-        queue.push({ item: item, cb: done });
+        var job = queueOf[key];
+        if (!job) {
+            job = queueOf[key] = { key: key, item: item, cbs: [] };
+            queue.push(job);
+        }
+        job.cbs.push({ cb: done, live: live });
         pump();
     }
     function pump() {
@@ -486,11 +493,33 @@
         }
         while (running < 2 && queue.length) {
             var job = queue.pop();                    // the most recent first: what was just put on screen
+            delete queueOf[job.key];
+            job.cbs = job.cbs.filter(function (c) { return !c.live || c.live(); });
+            if (!job.cbs.length) continue;
             running++;
-            lookup(job.item, job.item._ref && job.item._ref.id).then(function (j) { return function (m) { running--; try { j.cb(m); } catch (e) {} pump(); }; }(job));
+            lookup(job.item, job.item._ref && job.item._ref.id).then(function (j) {
+                return function (m) {
+                    running--;
+                    j.cbs.forEach(function (c) { if (!c.live || c.live()) { try { c.cb(m); } catch (e) {} } });
+                    pump();
+                };
+            }(job));
         }
     }
-    function clearQueue() { queue = []; }
+    function clearQueue() {
+        queue = queue.filter(function (job) {
+            job.cbs = job.cbs.filter(function (c) { return !c.live || c.live(); });
+            if (job.cbs.length) return true;
+            delete queueOf[job.key];
+            return false;
+        });
+        rateJobs = rateJobs.filter(function (job) {
+            job.cbs = job.cbs.filter(function (c) { return !c.live || c.live(); });
+            if (job.cbs.length) return true;
+            delete rateOf[job.k];
+            return false;
+        });
+    }
 
     /* A season's episodes from TMDB: names, plots and pictures in your language */
     function season(tvId, n) {

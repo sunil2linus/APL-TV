@@ -42,7 +42,7 @@ python3 "$ROOT/tools/check.py"
 echo "== APL TV $VERSION"
 rsync -a \
     --exclude '*.wgt' --exclude '.manifest.tmp' --exclude 'author-signature.xml' --exclude 'signature1.xml' \
-    --exclude '*.local.js' --exclude 'keys.example.js' \
+    --exclude '*.local.js' --exclude 'keys.example.js' --exclude 'js/home.js' --exclude 'js/telugu.js' --exclude 'js/world.js' \
     --exclude 'fonts/*.otf' --exclude 'fonts/*.OTF' --exclude 'fonts/*.ttf' --exclude 'fonts/*.TTF' --exclude 'sounds/' --exclude '.DS_Store' \
     "$ROOT/app/" "$WORK/app/"
 

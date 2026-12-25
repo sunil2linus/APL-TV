@@ -35,7 +35,7 @@ def should_skip(rel, release):
     rel = rel.replace("\\", "/")
     if rel.split("/")[0] in SKIP_TOP or rel.endswith(".wgt"):
         return True
-    if rel in ("js/keys.local.js", "js/dev.local.js", "js/keys.example.js"):
+    if rel in ("js/keys.local.js", "js/dev.local.js", "js/keys.example.js", "js/home.js", "js/telugu.js", "js/world.js"):
         return True
     # SF Pro (Apple license) and WAV sounds stay out of release builds; Inter Display (OFL) stays in.
     if release and (

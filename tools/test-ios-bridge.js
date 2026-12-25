@@ -288,6 +288,44 @@ vm.runInNewContext(read("app/js/updater.js"), {
     Promise,
     Date
 });
+// 6. Verify HelperServer.swift timeshift URL pre-validation & URLSession lifecycle
+const helperSwift = read("ios/AuraTV/HelperServer.swift");
+assert.ok(helperSwift.includes("var sessionClosed = false"), "TsRec must track sessionClosed for single-invalidation");
+
+const finishMatch = helperSwift.match(/private func finishSession\(of rec: TsRec, cancel: Bool\) \{[\s\S]*?\n    \}/);
+assert.ok(finishMatch, "HelperServer.swift must define finishSession(of:cancel:)");
+assert.ok(finishMatch[0].includes("if !rec.sessionClosed"), "finishSession must guard single invalidation with sessionClosed");
+assert.ok(finishMatch[0].includes("rec.session = nil"), "finishSession must nil out rec.session under lock");
+assert.ok(finishMatch[0].includes("session.invalidateAndCancel()"), "finishSession must support invalidateAndCancel()");
+assert.ok(finishMatch[0].includes("session.finishTasksAndInvalidate()"), "finishSession must support finishTasksAndInvalidate()");
+
+const tsStopMatch = helperSwift.match(/private func tsStop\(only target: TsRec\? = nil\) \{[\s\S]*?\n    \}/);
+assert.ok(tsStopMatch, "tsStop must accept optional target for per-recording ownership isolation");
+assert.ok(tsStopMatch[0].includes("if tsRec === target"), "tsStop(only:) must only nil tsRec when tsRec === target");
+assert.ok(tsStopMatch[0].includes("finishSession(of: rec, cancel: true)"), "tsStop must delegate session teardown to finishSession(of:cancel:true)");
+
+const tsStartMatch = helperSwift.match(/private func tsStart\(urlStr: String\) -> String\? \{[\s\S]*?\n    \}/);
+assert.ok(tsStartMatch, "Could not locate tsStart in HelperServer.swift");
+const urlGuardIdx = tsStartMatch[0].indexOf("guard let url = URL(string: trimmed)");
+const tsRecInitIdx = tsStartMatch[0].indexOf("TsRec(");
+const urlSessionIdx = tsStartMatch[0].indexOf("URLSession(");
+assert.ok(urlGuardIdx !== -1 && tsRecInitIdx !== -1 && urlSessionIdx !== -1, "tsStart must validate URL and construct TsRec/URLSession");
+assert.ok(urlGuardIdx < tsRecInitIdx && urlGuardIdx < urlSessionIdx, "tsStart must validate URL before creating TsRec or URLSession");
+assert.ok(tsStartMatch[0].includes('scheme == "http" || scheme == "https"') && tsStartMatch[0].includes("url.host != nil"), "tsStart must validate http/https scheme and non-nil host");
+assert.ok(tsStartMatch[0].includes("tsStop(only: rec)"), "tsStart timeout/firstErr must call tsStop(only: rec)");
+
+const delegateMatch = helperSwift.match(/private final class TsStreamDelegate[\s\S]*?\n    \}/);
+assert.ok(delegateMatch, "Could not locate TsStreamDelegate in HelperServer.swift");
+assert.ok(delegateMatch[0].includes("if rec.stopped || code != 200"), "didReceive response must reject stopped rec or non-200 status");
+assert.ok(delegateMatch[0].includes("server?.finishSession(of: rec, cancel: true)"), "didReceive response failure must cancel session via finishSession");
+assert.ok(delegateMatch[0].includes("server?.finishSession(of: rec, cancel: false)"), "didCompleteWithError must finish session without deleting segments");
+assert.ok(!delegateMatch[0].includes("removeItem"), "TsStreamDelegate must preserve rec.segs on disk on natural completion");
+
+const tsWriteMatch = helperSwift.match(/private func tsWrite\(rec: TsRec, chunk: Data\) \{[\s\S]*?\n    \}/);
+assert.ok(tsWriteMatch, "Could not locate tsWrite in HelperServer.swift");
+const stoppedGuards = tsWriteMatch[0].match(/guard !rec\.stopped else \{ tsLock\.unlock\(\); return \}/g) || [];
+assert.equal(stoppedGuards.length, 2, "tsWrite must check !rec.stopped under tsLock before segment creation and before updating rec.total");
+
 updWin.TV.updater.check(false).then(() => {
     assert.ok(fetched.some((u) => u.includes("/releases/tags/aura-tv-ios-latest")), "updater must query aura-tv-ios-latest on iOS");
     const avail = updWin.TV.updater.available();

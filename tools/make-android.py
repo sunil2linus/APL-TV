@@ -58,7 +58,7 @@ def skip(rel):
     rel = rel.replace("\\", "/")
     if rel.split("/")[0] in SKIP_TOP or rel.endswith(".wgt"):
         return True
-    if rel in ("js/keys.local.js", "js/dev.local.js", "js/keys.example.js"):
+    if rel in ("js/keys.local.js", "js/dev.local.js", "js/keys.example.js", "js/home.js", "js/telugu.js", "js/world.js"):
         return True
     # SF Pro (Apple's license) and the sounds stay out; Inter Display (free, fonts/Inter-OFL.txt) goes everywhere
     if release and ((rel.startswith("fonts/") and rel.lower().endswith((".otf", ".ttf"))) or (rel.startswith("sounds/") and not rel.endswith((".css", ".md", ".txt")))):

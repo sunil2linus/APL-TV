@@ -76,7 +76,7 @@ final class HelperServer {
     private final class TsRec {
         let id: String; let streamUrl: String; var err = ""; var segs: [TsSeg] = []; var next = 0
         var retries = 0; var total: Int64 = 0; var maxBytes: Int64; let started: Int64
-        var stopped = false; var live = false; var task: URLSessionDataTask?; var session: URLSession?
+        var stopped = false; var live = false; var sessionClosed = false; var task: URLSessionDataTask?; var session: URLSession?
         init(id: String, streamUrl: String, maxBytes: Int64) {
             self.id = id; self.streamUrl = streamUrl; self.maxBytes = maxBytes
             self.started = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1193,17 +1193,50 @@ final class HelperServer {
         return dir
     }
 
-    private func tsStop() {
+    private func finishSession(of rec: TsRec, cancel: Bool) {
         tsLock.lock()
-        let rec = tsRec
-        tsRec = nil
-        if let rec = rec {
-            rec.stopped = true
-            for seg in rec.segs { try? FileManager.default.removeItem(at: seg.url) }
+        let session: URLSession?
+        if !rec.sessionClosed {
+            rec.sessionClosed = true
+            session = rec.session
+            rec.session = nil
+        } else {
+            session = nil
         }
         tsLock.unlock()
-        rec?.task?.cancel()
-        rec?.session?.invalidateAndCancel()
+        guard let session = session else { return }
+        if cancel {
+            session.invalidateAndCancel()
+        } else {
+            session.finishTasksAndInvalidate()
+        }
+    }
+
+    private func tsStop(only target: TsRec? = nil) {
+        tsLock.lock()
+        let rec: TsRec?
+        if let target = target {
+            if tsRec === target {
+                tsRec = nil
+            }
+            rec = target
+        } else {
+            rec = tsRec
+            tsRec = nil
+        }
+        var task: URLSessionDataTask?
+        if let rec = rec {
+            rec.stopped = true
+            task = rec.task
+            rec.task = nil
+            for seg in rec.segs { try? FileManager.default.removeItem(at: seg.url) }
+            rec.segs.removeAll()
+        }
+        tsLock.unlock()
+        task?.cancel()
+        if let rec = rec {
+            finishSession(of: rec, cancel: true)
+        }
     }
 
     private func tsInfoJson() -> String {
@@ -1219,12 +1252,20 @@ final class HelperServer {
     }
 
     private func tsStart(urlStr: String) -> String? {
+        let trimmed = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              url.host != nil else {
+            tsStop()
+            return "Invalid URL"
+        }
         tsStop()
         let dir = tsDir()
         if let old = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
             for f in old { try? FileManager.default.removeItem(at: f) }
         }
-        let rec = TsRec(id: newToken(), streamUrl: urlStr, maxBytes: Self.tsMaxBytes)
+        let rec = TsRec(id: newToken(), streamUrl: trimmed, maxBytes: Self.tsMaxBytes)
         tsLock.lock(); tsRec = rec; tsLock.unlock()
 
         let firstSem = DispatchSemaphore(value: 0)
@@ -1236,19 +1277,20 @@ final class HelperServer {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 20
         let session = URLSession(configuration: cfg, delegate: delegate, delegateQueue: nil)
-        guard let url = URL(string: urlStr) else { tsStop(); return "Invalid URL" }
         var req = URLRequest(url: url)
         req.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let task = session.dataTask(with: req)
+        tsLock.lock()
         rec.session = session
         rec.task = task
+        tsLock.unlock()
         task.resume()
 
         if firstSem.wait(timeout: .now() + 20) == .timedOut {
-            tsStop(); return "timeout"
+            tsStop(only: rec); return "timeout"
         }
         if let e = firstErr {
-            tsStop(); return e
+            tsStop(only: rec); return e
         }
         return nil
     }
@@ -1267,10 +1309,11 @@ final class HelperServer {
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if code != 200 {
+            if rec.stopped || code != 200 {
                 let cb = onFirst; onFirst = nil
-                cb?("HTTP \(code)")
+                cb?(rec.stopped ? "stopped" : "HTTP \(code)")
                 completionHandler(.cancel)
+                server?.finishSession(of: rec, cancel: true)
                 return
             }
             rec.live = true
@@ -1303,12 +1346,14 @@ final class HelperServer {
             rec.live = false
             if let cb = onFirst { onFirst = nil; cb(error?.localizedDescription ?? "stream closed") }
             if !rec.stopped { rec.err = error?.localizedDescription ?? "channel stopped" }
+            server?.finishSession(of: rec, cancel: false)
         }
     }
 
     private func tsWrite(rec: TsRec, chunk: Data) {
         let now = nowMs()
         tsLock.lock()
+        guard !rec.stopped else { tsLock.unlock(); return }
         var seg = rec.segs.last
         if seg == nil || seg!.done || now - seg!.t >= Self.tsSegMs {
             seg?.done = true
@@ -1328,6 +1373,7 @@ final class HelperServer {
         }
 
         tsLock.lock()
+        guard !rec.stopped else { tsLock.unlock(); return }
         targetSeg.bytes += Int64(chunk.count)
         rec.total += Int64(chunk.count)
         while rec.segs.count > 2 && (rec.total > rec.maxBytes || now - rec.segs[0].t > Self.tsMaxMs) {

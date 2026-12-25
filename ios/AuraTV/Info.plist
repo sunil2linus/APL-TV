@@ -19,9 +19,9 @@
 	<key>CFBundleShortVersionString</key>
 	<string>1.5.0</string>
 	<key>CFBundleVersion</key>
-	<string>81</string>
+	<string>97</string>
 	<key>AuraFullVersion</key>
-	<string>1.5.0.81</string>
+	<string>1.5.0.97</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>LSApplicationQueriesSchemes</key>

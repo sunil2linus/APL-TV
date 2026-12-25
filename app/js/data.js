@@ -251,8 +251,15 @@
     }
 
     /* ---------- M3U ---------- */
+    var attrRE = Object.create(null), attrRECount = 0;
     function attr(line, name) {
-        var re = new RegExp(name + '="([^"]*)"', "i"), m = line.match(re);
+        var re = attrRE[name];
+        if (!re) {
+            if (attrRECount >= 64) { attrRE = Object.create(null); attrRECount = 0; }
+            re = attrRE[name] = new RegExp(name + '="([^"]*)"', "i");
+            attrRECount++;
+        }
+        var m = line.match(re);
         return m ? m[1] : "";
     }
     /* The title of an #EXTINF line: after the first comma that is not inside an attribute's quotes */
@@ -291,6 +298,7 @@
             out.epgUrl = attr(head, "url-tvg") || attr(head, "x-tvg-url") || "";
             if (out.epgUrl.indexOf(",") > 0) out.epgUrl = out.epgUrl.split(",")[0];
             var catIndex = { live: {}, movie: {}, series: {} }, shows = {}, num = 0, cur = null, grp = "";
+            var groupKinds = Object.create(null), groupKindCount = 0;
             function cat(kind, name) {
                 var idx = catIndex[kind], key = name || T("Other");
                 if (!idx[key]) {
@@ -319,7 +327,12 @@
                         continue;
                     }
                     if (!cur) continue;
-                    var url = l.trim(), group = cur.group || grp, gk = S.category(group).kind;
+                    var url = l.trim(), group = cur.group || grp, gk = groupKinds[group];
+                    if (gk === undefined && !(group in groupKinds)) {
+                        if (groupKindCount >= 4096) { groupKinds = Object.create(null); groupKindCount = 0; }
+                        gk = groupKinds[group] = S.category(group).kind;
+                        groupKindCount++;
+                    }
                     var file = /\.(mp4|mkv|avi|mov|wmv|m4v|webm)(\?|$)/i.test(url);
                     var kind = /\/movie\//i.test(url) || cur.type === "movie" ? "movie"
                              : /\/series\//i.test(url) || cur.type === "series" ? "series"

@@ -85,5 +85,17 @@ const get = TV.fetchJSON, tm = 'https://api.themoviedb.org/3/movie/1', live = 'h
     assert.equal(calls.length,4);
     status=401; await assert.rejects(TV.meta.imdbIdOf('movie',43,false,true));
     status=404; assert.equal(await TV.meta.imdbIdOf('movie',43,false,true),'');
+    status=200; calls=[];
+    body='{"id":44,"imdb_id":"tt0000044"}';
+    const [pOk, bOk] = await Promise.all([TV.meta.imdbIdOf('movie',44,true,false), TV.meta.imdbIdOf('movie',44,false,true)]);
+    assert.equal(pOk,'tt0000044');
+    assert.equal(bOk,'tt0000044');
+    assert.equal(calls.length,1);
+    status=503; calls=[];
+    const [pFail, bFail] = await Promise.allSettled([TV.meta.imdbIdOf('movie',45,true,false), TV.meta.imdbIdOf('movie',45,false,true)]);
+    assert.equal(pFail.status,'fulfilled');
+    assert.equal(pFail.value,'');
+    assert.equal(bFail.status,'rejected');
+    assert.equal(calls.length,1);
     console.log('JSON sharing, mutation isolation, expiry, credentials, movies vs TV, cooldowns and IMDb reuse passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
