@@ -641,6 +641,23 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> enterPiPNow(width, height));
             return true;
         }
+        @JavascriptInterface public boolean supportsNativeMultiview() {
+            if (android.os.Build.VERSION.SDK_INT < 26) return false;
+            android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            return am == null || !am.isLowRamDevice();
+        }
+        @JavascriptInterface public boolean mvPlay(int slot, String url, int x, int y, int w, int h) {
+            if (slot < 1 || slot > 3 || url == null || url.isEmpty() || !supportsNativeMultiview()) return false;
+            runOnUiThread(() -> mvPlayNow(slot, url, x, y, w, h));
+            return true;
+        }
+        @JavascriptInterface public void mvStop(int slot) {
+            if (slot < 1 || slot > 3) return;
+            runOnUiThread(() -> mvStopNow(slot));
+        }
+        @JavascriptInterface public void mvStopAll() {
+            runOnUiThread(MainActivity.this::mvStopAllNow);
+        }
         @JavascriptInterface public void open(String url) {
             pendingTone = ToneSettings.DEFAULT;
             pendingSdr = pendingUhd = pendingWide = pendingWcgWin = false;
@@ -1359,6 +1376,59 @@ public class MainActivity extends Activity {
         }
     }
 
+    private final androidx.media3.exoplayer.ExoPlayer[] mvPlayers = new androidx.media3.exoplayer.ExoPlayer[4];
+    private final android.view.SurfaceView[] mvViews = new android.view.SurfaceView[4];
+
+    private void mvPlayNow(int slot, String url, int x, int y, int w, int h) {
+        mvStopNow(slot);
+        if (stage == null || isFinishing() || isDestroyed()) return;
+        try {
+            int sw = stage.getWidth() > 0 ? stage.getWidth() : 1920;
+            int sh = stage.getHeight() > 0 ? stage.getHeight() : 1080;
+            int px = Math.round(x * sw / 1920f), py = Math.round(y * sh / 1080f);
+            int pw = Math.max(1, Math.round(w * sw / 1920f)), ph = Math.max(1, Math.round(h * sh / 1080f));
+            android.view.SurfaceView sv = new android.view.SurfaceView(this);
+            sv.setZOrderMediaOverlay(false);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(pw, ph);
+            lp.leftMargin = px; lp.topMargin = py;
+            int webIdx = web != null ? stage.indexOfChild(web) : stage.getChildCount();
+            stage.addView(sv, Math.max(0, webIdx), lp);
+            androidx.media3.exoplayer.ExoPlayer ep = new androidx.media3.exoplayer.ExoPlayer.Builder(this).build();
+            ep.setVolume(0f); // Only slot 0 (main Player) is audible at a time
+            ep.setVideoSurfaceView(sv);
+            ep.addListener(new androidx.media3.common.Player.Listener() {
+                @Override public void onPlayerError(androidx.media3.common.PlaybackException error) {
+                    String msg = error != null && error.getMessage() != null ? error.getMessage() : "decoder";
+                    VodTrace.log("MV", "slot " + slot + " error: " + msg);
+                    mvStopNow(slot);
+                    if (web != null) {
+                        web.evaluateJavascript("window.TV&&TV.multiview&&TV.multiview._onTileError&&TV.multiview._onTileError(" + slot + "," + org.json.JSONObject.quote(msg) + ")", null);
+                    }
+                }
+            });
+            ep.setMediaItem(androidx.media3.common.MediaItem.fromUri(url));
+            ep.prepare();
+            ep.setPlayWhenReady(true);
+            mvViews[slot] = sv;
+            mvPlayers[slot] = ep;
+        } catch (Throwable t) {
+            VodTrace.log("MV", "slot " + slot + " init failed: " + t.getMessage());
+            mvStopNow(slot);
+            if (web != null) {
+                web.evaluateJavascript("window.TV&&TV.multiview&&TV.multiview._onTileError&&TV.multiview._onTileError(" + slot + "," + org.json.JSONObject.quote(String.valueOf(t.getMessage())) + ")", null);
+            }
+        }
+    }
+    private void mvStopNow(int slot) {
+        if (slot < 1 || slot > 3) return;
+        if (mvPlayers[slot] != null) { try { mvPlayers[slot].release(); } catch (Throwable ignored) {} mvPlayers[slot] = null; }
+        if (mvViews[slot] != null) {
+            try { if (mvViews[slot].getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) mvViews[slot].getParent()).removeView(mvViews[slot]); } catch (Throwable ignored) {}
+            mvViews[slot] = null;
+        }
+    }
+    private void mvStopAllNow() { for (int i = 1; i <= 3; i++) mvStopNow(i); }
+
     @Override protected void onStop() {
         super.onStop();
         visible = false;
@@ -1367,6 +1437,7 @@ public class MainActivity extends Activity {
         boolean stillInPip = android.os.Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
         if (!stillInPip) {
             inPip = false;
+            mvStopAllNow();
             if (player != null) player.suspend();
         }
     }
@@ -1380,6 +1451,7 @@ public class MainActivity extends Activity {
     }
     @Override
     protected void onDestroy() {
+        mvStopAllNow();
         if (pipReceiver != null) { try { unregisterReceiver(pipReceiver); } catch (Throwable ignored) {} pipReceiver = null; }
         CatalogService.stop(getApplicationContext());
         if (helper != null) helper.stop();

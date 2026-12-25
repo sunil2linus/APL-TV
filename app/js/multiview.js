@@ -45,8 +45,18 @@
     function Extra(i) { this.i = i; this.kind = ""; this.p = null; this.v = null; this.obj = null; }
     Extra.prototype.play = function (url, r, onErr) {
         this.stop();
-        var store = global.webapis && global.webapis.avplaystore;
         var self = this;
+        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.supportsNativeMultiview && global.APLAndroid.supportsNativeMultiview() && global.APLAndroid.mvPlay) {
+            try {
+                if (global.APLAndroid.mvPlay(this.i, url, Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3]))) {
+                    this.kind = "android-exo";
+                    this.onErr = onErr;
+                    TV.log("multiview: tile " + this.i + " with native ExoPlayer");
+                    return;
+                }
+            } catch (e) { TV.log("android multiview unavailable: " + e.message); }
+        }
+        var store = global.webapis && global.webapis.avplaystore;
         if (store && store.getPlayer && !TV.PREVIEW) {
             try {
                 this.obj = el("object"); this.obj.type = "application/avplayer";
@@ -73,6 +83,10 @@
         TV.log("multiview: tile " + this.i + " with <video>");
     };
     Extra.prototype.stop = function () {
+        if (this.kind === "android-exo" && global.APLAndroid && global.APLAndroid.mvStop) {
+            try { global.APLAndroid.mvStop(this.i); } catch (e) {}
+        }
+        this.onErr = null;
         if (this.p) { try { this.p.stop(); } catch (e) {} try { this.p.close(); } catch (e) {} this.p = null; }
         if (this.obj && this.obj.parentNode) this.obj.parentNode.removeChild(this.obj);
         if (this.v) { try { this.v.pause(); this.v.removeAttribute("src"); this.v.load(); } catch (e) {} if (this.v.parentNode) this.v.parentNode.removeChild(this.v); this.v = null; }
@@ -140,6 +154,7 @@
     function closeMv(toFull) {
         open = false;
         for (var i = 1; i < 4; i++) if (players[i]) players[i].stop();
+        if (global.APLAndroid && global.APLAndroid.mvStopAll) { try { global.APLAndroid.mvStopAll(); } catch (e) {} }
         root.classList.remove("is-on");
         document.body.classList.remove("is-fullscreen");
         TV.popNav(screen);
@@ -225,5 +240,33 @@
         }
     };
 
-    TV.multiview = { open: openMv, isOpen: function () { return open; }, close: function () { if (open) closeMv(false); } };
+    function addChannel(ch, currentCh) {
+        if (!ch) return false;
+        if (open) {
+            for (var i = 0; i < 4; i++) if (slots[i] && slots[i].id === ch.id) return true;
+            for (var j = 1; j < 4; j++) {
+                if (!slots[j]) {
+                    slots[j] = ch;
+                    if (setLayout()) restartAll(); else start(j);
+                    draw();
+                    return true;
+                }
+            }
+            return false;
+        }
+        var list = currentCh && currentCh.id !== ch.id ? [currentCh, ch] : [ch];
+        openMv(list);
+        return true;
+    }
+    TV.multiview = {
+        open: openMv,
+        addChannel: addChannel,
+        isOpen: function () { return open; },
+        close: function () { if (open) closeMv(false); },
+        _onTileError: function (slot, msg) {
+            var p = players[slot];
+            if (p && p.onErr) p.onErr(String(msg || "decoder"));
+            else if (slots[slot]) { slots[slot]._mvErr = true; if (open) draw(); }
+        }
+    };
 })(window);
