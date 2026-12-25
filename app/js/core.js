@@ -217,6 +217,24 @@
         });
         return dbp;
     }
+    var preconnected = Object.create(null);
+    TV.preconnect = function (origin) {
+        if (!origin || !global.document || !document.head) return false;
+        var m = /^(https?:\/\/[^\/?#]+)/i.exec(String(origin));
+        if (!m) return false;
+        var o = m[1].toLowerCase();
+        if (preconnected[o]) return false;
+        preconnected[o] = 1;
+        try {
+            var l = document.createElement("link");
+            l.rel = "preconnect";
+            l.href = o;
+            l.crossOrigin = "anonymous";
+            document.head.appendChild(l);
+            return true;
+        } catch (e) { return false; }
+    };
+
     var mem = {};
     TV.idb = {
         get: function (k) {

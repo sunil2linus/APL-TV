@@ -14,6 +14,7 @@
     var TV = global.TV, S = TV.smart;
     /* The TMDB key: the one APL Launcher Setup writes in js/keys.local.js, or the one typed in Settings */
     var KEY = (global.TV_KEYS && global.TV_KEYS.tmdb) || (TV.load && TV.load("tmdbKey", "")) || "";
+    if (KEY && TV.preconnect) { TV.preconnect("https://api.themoviedb.org"); TV.preconnect("https://image.tmdb.org"); }
     var API = "https://api.themoviedb.org/3", IMG = "https://image.tmdb.org/t/p/";
     var CINEMETA = "https://v3-cinemeta.strem.io/meta/";
     var MAX_AGE = 30 * 86400 * 1000;

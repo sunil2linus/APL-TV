@@ -95,18 +95,32 @@
         var m = /^js\/lang-([a-z]{2})\.js$/.exec(p);
         return !m || m[1] === wantLang;
     });
-    var i = 0;
-    (function next() {
-        if (i >= list.length) return;
-        var path = list[i++], s = document.createElement("script");
-        if (useBundle && bundle.files[path] !== undefined) {
-            s.text = bundle.files[path] + "\n//# sourceURL=" + path;
-            document.body.appendChild(s);
-            next();
-        } else {
-            s.src = path;
-            s.onload = s.onerror = next;
-            document.body.appendChild(s);
+    // Packaged-only ordered parallel loading: when all scripts are external files (!useBundle) and the WebView
+    // supports ordered async=false, insert them in one pass so the browser fetches in parallel while executing
+    // strictly in manifest order. Downloaded OTA bundles (which mix inline code + local keys) keep the sequential loader.
+    var canParallel = !useBundle && ("async" in document.createElement("script"));
+    global.TV_UPDATE.parallelBoot = canParallel;
+    if (canParallel) {
+        for (var pi = 0; pi < list.length; pi++) {
+            var ps = document.createElement("script");
+            ps.async = false;
+            ps.src = list[pi];
+            document.body.appendChild(ps);
         }
-    })();
+    } else {
+        var i = 0;
+        (function next() {
+            if (i >= list.length) return;
+            var path = list[i++], s = document.createElement("script");
+            if (useBundle && bundle.files[path] !== undefined) {
+                s.text = bundle.files[path] + "\n//# sourceURL=" + path;
+                document.body.appendChild(s);
+                next();
+            } else {
+                s.src = path;
+                s.onload = s.onerror = next;
+                document.body.appendChild(s);
+            }
+        })();
+    }
 })(window);

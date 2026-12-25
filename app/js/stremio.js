@@ -339,20 +339,95 @@
        A title of a TMDB list (Trending, a genre, More Like This, an actor's films…) that your playlist doesn't have is shown
        only when one of your addons has a stream for it that plays here (a direct link, or a torrent with a streaming
        server). Asked in the background, two at a time, and kept: 3 days when it plays, 1 day when not. */
-    var has = TV.load("stremioHas", {}) || {}, imdbs = TV.load("stremioImdb", {}) || {}, hasQueue = [], deepQueue = [], deepRunning = 0, hasWaiting = {}, hasRunning = 0, hasListeners = [];
+    var HAS_IDB_KEY = "stremio:has:v1", IMDB_IDB_KEY = "stremio:imdb:v1";
+    var has = TV.load("stremioHas", null), imdbs = TV.load("stremioImdb", null);
+    var hadLegacyHas = !!(has && typeof has === "object"), hadLegacyImdb = !!(imdbs && typeof imdbs === "object");
+    has = hadLegacyHas ? has : {};
+    imdbs = hadLegacyImdb ? imdbs : {};
+    var hasQueue = [], deepQueue = [], deepRunning = 0, hasWaiting = {}, hasRunning = 0, hasListeners = [];
     var HAS_OK = 3 * 86400000, HAS_NO = 86400000;
+    var hasResetEpoch = 0, hasResetMode = "", hasWipedAll = false;
+    var persistChain = Promise.resolve();
+    function migrateHasMap(map, fromV) {
+        if (!map || typeof map !== "object") return {};
+        if (fromV >= 11) return map;
+        if (fromV < 6) return {};
+        if (fromV === 10) {
+            Object.keys(map).forEach(function (k) { if (map[k] && !map[k][0] && !map[k][2] && map[k][6]) delete map[k]; });
+        } else {
+            Object.keys(map).forEach(function (k) { if (map[k] && !map[k][0] && !map[k][2]) delete map[k]; });
+        }
+        return map;
+    }
     var cacheVersion = TV.load("stremioHasV", 0) || 0;
     if (cacheVersion < 11) {
-        if (cacheVersion < 6) has = {};
-        else if (cacheVersion === 10) {
-            // .87 marked a season as checked even on add-on-only setups that never asked for it.
-            Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2] && has[k][6]) delete has[k]; });
-        } else {
-            // Clear misses that may have been cached while AIOStreams/shared addons were excluded or failing; keep verified hits.
-            Object.keys(has).forEach(function (k) { if (!has[k][0] && !has[k][2]) delete has[k]; });
-        }
-        TV.save("stremioHas", has);
+        has = migrateHasMap(has, cacheVersion);
+        if (hadLegacyHas) TV.save("stremioHas", has);
         TV.save("stremioHasV", 11);
+    }
+    function persistCaches(includeImdb) {
+        var k = Object.keys(has);
+        if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
+        if (includeImdb) {
+            var ik = Object.keys(imdbs);
+            if (ik.length > 8000) ik.slice(0, ik.length - 8000).forEach(function (x) { delete imdbs[x]; });
+        }
+        if (!TV.idb || !TV.idb.set) {
+            TV.save("stremioHas", has);
+            if (includeImdb) TV.save("stremioImdb", imdbs);
+            return Promise.resolve(false);
+        }
+        var snapHas = JSON.parse(JSON.stringify(has));
+        var snapImdb = includeImdb ? JSON.parse(JSON.stringify(imdbs)) : null;
+        var step = persistChain.then(function () {
+            return TV.idb.set(HAS_IDB_KEY, { v: 11, data: snapHas }).then(function (r) {
+                if (r === true) {
+                    if (hadLegacyHas) { hadLegacyHas = false; if (TV.drop) TV.drop("stremioHas"); else TV.save("stremioHas", ""); }
+                } else {
+                    TV.save("stremioHas", snapHas);
+                }
+                if (!includeImdb) return r === true;
+                return TV.idb.set(IMDB_IDB_KEY, { v: 1, data: snapImdb }).then(function (r2) {
+                    if (r2 === true) {
+                        if (hadLegacyImdb) { hadLegacyImdb = false; if (TV.drop) TV.drop("stremioImdb"); else TV.save("stremioImdb", ""); }
+                    } else {
+                        TV.save("stremioImdb", snapImdb);
+                    }
+                    return r === true && r2 === true;
+                }, function () { TV.save("stremioImdb", snapImdb); return false; });
+            }, function () {
+                TV.save("stremioHas", snapHas);
+                if (includeImdb) TV.save("stremioImdb", snapImdb);
+                return false;
+            });
+        });
+        persistChain = step.then(function () {}, function () {});
+        return step;
+    }
+    // Early non-blocking IDB hydration: never blocks Home paint; newer in-memory writes and clearHas resets always win.
+    if (TV.idb && TV.idb.get) {
+        (function hydrateStremioCaches() {
+            var startEpoch = hasResetEpoch;
+            TV.idb.get(HAS_IDB_KEY).then(function (rec) {
+                if (!rec || !rec.data || typeof rec.data !== "object") return;
+                if (hasWipedAll || (hasResetEpoch !== startEpoch && hasResetMode === "all")) return;
+                var loaded = migrateHasMap(rec.data, rec.v || 11);
+                var hitsOnly = (hasResetEpoch !== startEpoch && hasResetMode === "misses");
+                var mergedAny = false;
+                Object.keys(loaded).forEach(function (k) {
+                    var e = loaded[k];
+                    if (!e || (hitsOnly && !e[0])) return;
+                    if (!has[k] || (e[1] > (has[k][1] || 0))) { has[k] = e; mergedAny = true; }
+                });
+                if (mergedAny && TV.views && TV.views.home && TV.views.home.changed) TV.views.home.changed();
+            }, function () {});
+            TV.idb.get(IMDB_IDB_KEY).then(function (rec) {
+                if (!rec || !rec.data || typeof rec.data !== "object") return;
+                Object.keys(rec.data).forEach(function (k) {
+                    if (!imdbs[k] && rec.data[k]) imdbs[k] = rec.data[k];
+                });
+            }, function () {});
+        })();
     }
     var HAS_RETRY = 10 * 60000;   // fork: a check that failed (addon down, too many questions): asked again after 10 minutes if retries still fail
     var HAS_GAP = 350, hasGapTimer = null, retryQueue = [], retryTimer = null, hasGen = 0, clearListeners = [];   // fork: pace addon checks (2 at a time, 350 ms apart) and retry failed ones once the queue empties
@@ -475,11 +550,7 @@
     var keepSoon = (TV.vodTimer || TV.debounce)(function () {
         // Never block the UI thread with synchronous JSON.stringify + localStorage disk flush while scrolling
         if (TV.waveMoving || (TV.keyAt && Date.now() - TV.keyAt < 3000)) { keepSoon(); return; }
-        var k = Object.keys(has);
-        if (k.length > 6000) k.sort(function (x, y) { return has[x][1] - has[y][1]; }).slice(0, k.length - 6000).forEach(function (x) { delete has[x]; });
-        var i = Object.keys(imdbs);
-        if (i.length > 8000) i.slice(0, i.length - 8000).forEach(function (x) { delete imdbs[x]; });
-        TV.save("stremioHas", has); TV.save("stremioImdb", imdbs);
+        persistCaches(true);
     }, 3000);
     function hk(type, tmdbId) { return (type === "series" ? "s" : "m") + tmdbId; }
     /* A TMDB title's IMDb id (TMDB's external ids, kept) */
@@ -504,6 +575,7 @@
        "Project Sacrifice"): a hit of another name is taken when Cinemeta's page of it says the same year and country. */
     function foldT(t) { return String(t || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9\uac00-\ud7a3\u0c00-\u0c7f\u0900-\u097f]+/g, ""); }
     function cinemetaFind(type, names, year, country, job) {
+        if (TV.preconnect) TV.preconnect(CINEMETA);
         names = (names || []).filter(function (n, i, l) { return n && l.indexOf(n) === i; });
         var i = 0;
         function yearOf(m) { return parseInt(String(m.releaseInfo || m.year || ""), 10) || 0; }
@@ -602,6 +674,9 @@
     function clearHas(keepHits) {
         providerBlocks = {};
         hasGen++;
+        hasResetEpoch++;
+        if (!keepHits) hasWipedAll = true;
+        hasResetMode = keepHits ? "misses" : "all";
         statusOf = null;                       // a key or a switch changed: Android is asked again
         if (keepHits) {
             var kept = {};
@@ -621,7 +696,7 @@
         clearTimeout(retryTimer); retryTimer = null;
         clearTimeout(hasGapTimer); hasGapTimer = null;
         clearTimeout(nativeRetryTimer); nativeRetryTimer = null; nativeRetryAt = 0;
-        TV.save("stremioHas", has);
+        persistCaches(false);
         if (TV.vodTrace) TV.vodTrace("CLEAR_HAS", keepHits ? "misses wiped (kept=" + Object.keys(has).length + ")" : "cache wiped by clearHas");
         clearListeners.forEach(function (fn) { try { fn(); } catch (e) {} });
         var home = TV.views && TV.views.home;
