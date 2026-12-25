@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.98",
+ "version": "1.5.0.99",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.98: public Trakt list picker and customizable Home rows",
+ "notes": "Aura TV 1.5.0.99: Trakt account linking, personal lists, and Watchlist",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -54,6 +54,7 @@
   "js/library.js",
   "js/taste.js",
   "js/trakt.js",
+  "js/trakt-account.js",
   "js/vodview.js",
   "js/homevod.js",
   "js/detail.js",

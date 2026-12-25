@@ -54,6 +54,77 @@
     }
     function ownLibrary(s) { return s.type === "jellyfin" || s.type === "plex" || s.type === "stremio" || s.type === "free"; }
     function typeIcon(s) { return s.type === "m3u" ? "list" : ownLibrary(s) ? "film" : "link"; }
+    function traktRow() {
+        var A = TV.traktAccount, on = !!(A && A.isConnected && A.isConnected());
+        return { label: "Trakt Account", icon: "link", acc: "chevron", value: on ? "Connected" : "Not connected",
+            desc: "Link your Trakt account for personal lists, Watchlist and optional sync. Everything is off until you turn it on.",
+            run: function () { push(traktAccountPage()); } };
+    }
+    function traktAccountPage() {
+        var A = TV.traktAccount, rows = [];
+        var kids = !!(TV.profiles && TV.profiles.isKids && TV.profiles.isKids());
+        var page = { title: "Trakt Account", icon: "link", rows: rows, rebuild: traktAccountPage };
+        if (kids) { rows.push({ label: "Unavailable in Kids profiles", desc: "Trakt accounts are disabled in Kids profiles. Switch to an adult profile to link one." }); return page; }
+        if (!TV.trakt || !TV.trakt.configured || !TV.trakt.configured() || !A) {
+            rows.push({ label: "Trakt is not configured", desc: "The Trakt public Client ID is not configured in this build, so accounts cannot be linked." });
+            return page;
+        }
+        function call(fn, def) { try { return A[fn] ? A[fn]() : def; } catch (e) { return def; } }
+        function opts() { try { return (A.getOpts && A.getOpts()) || {}; } catch (e) { return {}; } }
+        if (!call("isConnected", false)) {
+            rows.push({ label: "Connect Trakt", icon: "plus", acc: "chevron",
+                desc: "Pair with a code shown on screen. Connecting alone never uploads your history; every option below stays off until you enable it.",
+                run: function () { A.openConnectUI(function () { redraw(); }); } });
+            return page;
+        }
+        var stObj = call("status", {}) || {};
+        var user = stObj.username || "", pend = call("pendingCount", 0) || 0, last = call("lastSync", 0);
+        var st = stObj.connected ? (stObj.sessionOnly ? "Connected (session only)" : "Connected") : "Disconnected";
+        rows.push({ section: "Account" });
+        rows.push({ label: user ? "@" + user : "Linked account", value: String(st || "Connected"), desc: "Linked to this profile only." });
+        rows.push({ label: "Last Sync", value: last ? new Date(last).toLocaleString() : "Never" });
+        rows.push({ label: "Pending Changes", value: String(pend), desc: "Changes waiting to be sent to Trakt." });
+        rows.push({ label: "Sync Now", icon: "star", desc: "Send pending changes and refresh now.",
+            run: function () { if (A.syncNow) { A.syncNow(function () { redraw(); }); TV.toast("Syncing\u2026"); } else TV.toast("Nothing to sync yet"); } });
+        rows.push({ label: "Session-Only Credentials", value: call("isSessionOnly", false) ? "On" : "Off",
+            desc: "On: your login is kept in memory only and is forgotten when the app closes.",
+            run: function () { if (A.setSessionOnly) A.setSessionOnly(!call("isSessionOnly", false)); redraw(); } });
+        rows.push({ section: "Opt-In Features (all off by default)" });
+        function optRow(key, label, desc, custom) {
+            var o = opts();
+            rows.push({ label: label, value: o[key] ? "On" : "Off", desc: desc, run: function () {
+                var now = !opts()[key];
+                if (custom && now) return custom();
+                A.setOpt(key, now); redraw();
+            } });
+        }
+        optRow("scrobble", "Report Live Playback (Scrobble)", "Tell Trakt what you are watching while it plays.");
+        optRow("history", "Sync Watch History", "Send what you finish watching to Trakt.");
+        optRow("resume", "Sync Resume Progress", "Share where you stopped so you can resume elsewhere.");
+        optRow("watchlistLink", "Link Aura My List & Trakt Watchlist", "Keep My List and your Trakt Watchlist in step. You review and confirm before anything is imported or exported.", function () {
+            var pv = null;
+            try { pv = TV.trakt.previewWatchlistLink ? TV.trakt.previewWatchlistLink() : null; } catch (e) {}
+            function ask(p) {
+                p = p || {};
+                var msg = "Turning this on will merge your Aura My List with your Trakt Watchlist.";
+                msg += " Trakt Watchlist: " + (p.watchlistCount || 0) + " titles, My List: " + (p.myListCount || 0) + ". To import: " + (p.importable || 0) + ", not matched: " + (p.unmatched || 0) + ".";
+                TV.alert({ title: "Link My List & Watchlist?", message: msg,
+                    buttons: [{ label: "Cancel" }, { label: "Link", run: function () {
+                        A.setOpt("watchlistLink", true);
+                        try { var r = TV.trakt.applyWatchlistLink("import", { confirmed: true }); if (r && r.then) r.then(function () { redraw(); }, function () { redraw(); }); } catch (e) {}
+                        redraw(); } }] });
+            }
+            if (pv && typeof pv.then === "function") pv.then(ask, function () { ask(null); }); else ask(pv);
+        });
+        rows.push({ section: "Disconnect" });
+        rows.push({ label: "Disconnect", icon: "trash", danger: true, desc: "Remove this profile's Trakt login and personal Trakt data. Local history stays.",
+            run: function () {
+                var n = call("pendingCount", 0) || 0;
+                TV.alert({ title: "Disconnect Trakt?", message: n ? n + " changes have not been sent to Trakt yet and will be lost." : "This removes the Trakt login from this profile.",
+                    buttons: [{ label: "Cancel" }, { label: "Disconnect", danger: true, run: function () { A.disconnect(); TV.toast("Trakt disconnected"); redraw(); } }] });
+            } });
+        return page;
+    }
     function mainPage() {
         var generalRows = [];
         if (TV.firstRun) generalRows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron",
@@ -65,6 +136,7 @@
                 desc: "Each profile has its own Continue Watching, My List, favorites and Home categories. Kids profiles show family & animation titles only.",
                 run: function () { push(profilesPage()); } });
         }
+        generalRows.push(traktRow());
         if (TV.homeConfig) {
             var hc = TV.homeConfig, hcCfg = hc.get() || {};
             var hcSummary = (hcCfg.categories || hcCfg.languages || []).map(function (c) {
@@ -102,6 +174,7 @@
                       (s.account && s.account.exp ? "\n" + T("Subscription ends {d}", { d: new Date(s.account.exp).toLocaleDateString(TV.locale) }) : ""),
                 run: function () { push(sourcePage(s.id)); } });
         });
+        sourceRows.push(traktRow());
         sourceRows.push({ label: T("Add a Playlist"), acc: "chevron", icon: "plus", desc: T("Your M3U playlist, your Xtream account, a Stalker portal, or your own media server (Jellyfin, Emby, Plex)."), run: function () { push(addPage()); } });
         if (D.sources().length) sourceRows.push({ label: T("Edit on Your Phone"), acc: "chevron", icon: "phone", desc: T("Hide and order your categories, make your groups of channels, order your favorites, rename or hide channels on your phone, then send it all to the TV."),
             run: function () { push(editPhonePage()); } });

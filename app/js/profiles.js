@@ -221,6 +221,7 @@
     }
     function remove(id) {
         if (id === "default" || list.length <= 1 || !byId(id)) return false;
+        if (TV.traktAccount && TV.traktAccount.onProfileRemoved) TV.traktAccount.onProfileRemoved(id);
         if (id === activeId) apply("default");
         list = list.filter(function (p) { return p.id !== id; }); saveList();
         // its own data goes too (localStorage "apltv.p:<id>:…" and the homevod caches "p:<id>:aura_…")

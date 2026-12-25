@@ -334,7 +334,11 @@
         var path = (opts && opts.path) || ("/lists/" + encodeURIComponent(String(cfg.listId)) + "/items/" + seg + "?page=" + page + "&limit=" + limit);
         var reqOpts = opts ? Object.assign({}, opts) : {};
         reqOpts.scope = cfg.scope || "public";
-        return request(path, reqOpts).then(function (r) {
+        if (reqOpts.scope === "private" && !(opts && opts.path)) {
+            path = (String(cfg.listId) === "watchlist" ? "/users/me/watchlist/" + seg : "/users/me/lists/" + encodeURIComponent(String(cfg.listId)) + "/items/" + seg) + "?page=" + page + "&limit=" + limit;
+        }
+        var doReq = reqOpts.scope === "private" ? personalRequest : request;
+        return doReq(path, reqOpts).then(function (r) {
             var arr = Array.isArray(r.data) ? r.data : [];
             var rawNorm = [];
             var baseRank = (page - 1) * limit;
@@ -350,6 +354,147 @@
                 pageCount: r.pageCount || (items.length < limit ? page : page + 1),
                 itemCount: r.itemCount || items.length
             };
+        });
+    }
+
+    /* ---------- Personal endpoints (require linked account) ---------- */
+    function personalAllowed() {
+        return !isKids() && !!(TV.traktAccount && TV.traktAccount.isConnected && TV.traktAccount.isConnected());
+    }
+    function personalRequest(path, opts) {
+        if (!personalAllowed()) return Promise.reject(makeError("Trakt account not connected", 401));
+        return TV.traktAccount.authedRequest(path, opts || {});
+    }
+
+    function personalLists(path, scope, page, limit, filterFn) {
+        page = page || 1; limit = limit || 20;
+        return personalRequest(path + (path.indexOf("?") < 0 ? "?" : "&") + "page=" + page + "&limit=" + limit, { priority: true }).then(function (r) {
+            var arr = Array.isArray(r.data) ? r.data : [];
+            var items = [];
+            for (var i = 0; i < arr.length; i++) {
+                if (filterFn && !filterFn(arr[i])) continue;
+                var n = normList(arr[i], { scope: scope });
+                if (n) items.push(n);
+            }
+            return { items: items, page: r.page || page, limit: r.limit || limit, pageCount: r.pageCount || (arr.length < limit ? page : page + 1), itemCount: r.itemCount || items.length };
+        });
+    }
+
+    function myLists(page, limit) {
+        return personalLists("/users/me/lists", "private", page, limit, null);
+    }
+
+    function likedLists(page, limit) {
+        return personalLists("/users/me/likes/lists", "public", page, limit, function (x) { return x && (x.type === "list" || x.list); });
+    }
+
+    function watchlist(page, limit) {
+        page = page || 1; limit = limit || 20;
+        return listItems({ listId: "watchlist", scope: "private", media: "both" }, page, limit, { priority: true });
+    }
+
+    function watchlistAsList() {
+        return personalRequest("/users/me/watchlist/movies,shows?page=1&limit=1", { priority: true }).then(function (r) {
+            return { id: "watchlist", slug: "watchlist", name: "Trakt Watchlist", description: "Your Trakt Watchlist", privacy: "private",
+                itemCount: r.itemCount || 0, likes: 0, comments: 0, updatedAt: "", creator: "", creatorName: "", score: 0, scope: "private" };
+        });
+    }
+
+    function recommendations(kind, limit) {
+        var seg = (kind === "series" || kind === "show" || kind === "shows") ? "shows" : "movies";
+        limit = limit || 20;
+        return personalRequest("/recommendations/" + seg + "?limit=" + limit + "&ignore_collected=true", { priority: true }).then(function (r) {
+            var arr = Array.isArray(r.data) ? r.data : [];
+            var type = seg === "shows" ? "show" : "movie";
+            var out = [];
+            for (var i = 0; i < arr.length; i++) {
+                var raw = {};
+                raw.type = type; raw[type] = arr[i];
+                var e = normEntry(raw, i + 1);
+                if (e) out.push(e);
+            }
+            return { items: dedupeEntries(out) };
+        });
+    }
+
+    function trendingFeed(kind, page, limit) {
+        var seg = (kind === "series" || kind === "show" || kind === "shows") ? "shows" : "movies";
+        page = page || 1; limit = limit || 20;
+        return request("/" + seg + "/trending?page=" + page + "&limit=" + limit, { priority: true }).then(function (r) {
+            var arr = Array.isArray(r.data) ? r.data : [];
+            var type = seg === "shows" ? "show" : "movie";
+            var out = [];
+            for (var i = 0; i < arr.length; i++) {
+                var raw = {};
+                raw.type = type; raw[type] = arr[i][type];
+                var e = normEntry(raw, (page - 1) * limit + i + 1);
+                if (e) out.push(e);
+            }
+            return { items: dedupeEntries(out), page: r.page || page, pageCount: r.pageCount || 1 };
+        });
+    }
+
+    /* ---------- Aura My List <-> Trakt Watchlist link (explicit confirmation only) ---------- */
+    function myListIds() {
+        try { return (TV.data && TV.data.myList && TV.data.myList()) || []; } catch (e) { return []; }
+    }
+    function allWatchlistEntries() {
+        var all = [];
+        function go(page) {
+            return watchlist(page, 100).then(function (r) {
+                all = all.concat(r.items || []);
+                if ((r.items || []).length >= 100 && page < 20) return go(page + 1);
+                return all;
+            });
+        }
+        return go(1);
+    }
+    // Read-only preview: nothing is changed.
+    function previewWatchlistLink() {
+        if (!personalAllowed()) return Promise.reject(makeError("Trakt account not connected", 401));
+        return allWatchlistEntries().then(function (entries) {
+            var have = {}, ids = myListIds(), toImport = [], i;
+            for (i = 0; i < ids.length; i++) have[ids[i]] = true;
+            for (i = 0; i < entries.length; i++) {
+                var it = matchEntry(entries[i]);
+                if (it && !it._unmatched && !have[it.id]) toImport.push(it);
+            }
+            return { importCount: toImport.length, exportCount: 0, watchlistCount: entries.length, myListCount: ids.length, importable: toImport.length, unmatched: entries.length - toImport.length, toImport: toImport };
+        });
+    }
+    // mode: "import" (Trakt -> Aura) or "both" (also push Aura -> Trakt). opts.confirmed must be true.
+    function applyWatchlistLink(mode, opts) {
+        opts = opts || {};
+        if (opts.confirmed !== true) return Promise.reject(makeError("Confirmation required", 0));
+        if (mode !== "import" && mode !== "both") return Promise.reject(makeError("Invalid mode", 0));
+        if (!personalAllowed()) return Promise.reject(makeError("Trakt account not connected", 401));
+        return previewWatchlistLink().then(function (pv) {
+            var imported = 0, i;
+            if (TV.data && TV.data.toggleMyList) {
+                for (i = 0; i < pv.toImport.length; i++) {
+                    if (myListIds().indexOf(pv.toImport[i].id) === -1) { TV.data.toggleMyList(pv.toImport[i].id); imported++; }
+                }
+            }
+            var pushed = 0;
+            var done = Promise.resolve();
+            if (mode === "both") {
+                var movies = [], shows = [], ids = myListIds();
+                for (i = 0; i < ids.length; i++) {
+                    var it = TV.data && TV.data.byId ? TV.data.byId(ids[i]) : null;
+                    if (!it || (!it.tmdb && !it.imdb)) continue;
+                    var o = { ids: {} };
+                    if (it.tmdb) o.ids.tmdb = parseInt(it.tmdb, 10);
+                    if (it.imdb) o.ids.imdb = String(it.imdb);
+                    (it.kind === "series" ? shows : movies).push(o);
+                }
+                if (movies.length || shows.length) {
+                    done = personalRequest("/sync/watchlist", { method: "POST", body: { movies: movies, shows: shows }, noCoalesce: true }).then(function () { pushed = movies.length + shows.length; });
+                }
+            }
+            return done.then(function () {
+                if (TV.traktAccount.setOpt) TV.traktAccount.setOpt("watchlistLink", true);
+                return { imported: imported, pushed: pushed, mode: mode };
+            });
         });
     }
 
@@ -880,6 +1025,21 @@
                     render();
                     return;
                 }
+                state.loading = true;
+                render();
+                var pfn = tab.id === "my" ? myLists(1, 24) : tab.id === "liked" ? likedLists(1, 24) : watchlistAsList().then(function (l) { return { items: [l] }; });
+                pfn.then(function (r) {
+                    if (state.tab !== tab.id) return;
+                    state.loading = false;
+                    state.lists = r.items || [];
+                    render();
+                }, function (e) {
+                    if (state.tab !== tab.id) return;
+                    state.loading = false;
+                    state.error = (e && e.status === 401) ? "Trakt session expired. Reconnect in Settings." : ((e && e.message) || "Failed to load your Trakt lists.");
+                    render();
+                });
+                return;
             }
             if (tab.id === "search") {
                 if (!state.query) {
@@ -1185,6 +1345,13 @@
         apiBase: apiBase,
         configured: configured,
         request: request,
+        myLists: myLists,
+        likedLists: likedLists,
+        watchlist: watchlist,
+        recommendations: recommendations,
+        trendingFeed: trendingFeed,
+        previewWatchlistLink: previewWatchlistLink,
+        applyWatchlistLink: applyWatchlistLink,
         popularLists: popularLists,
         trendingLists: trendingLists,
         searchLists: searchLists,
