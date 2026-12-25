@@ -21,6 +21,14 @@ function makeEl(tag, cls, html) {
         },
         style: {},
         attrs: {},
+        listeners: Object.create(null),
+        addEventListener(type, fn) {
+            (this.listeners[type] ||= []).push(fn);
+        },
+        dispatchEvent(event) {
+            for (const fn of this.listeners[event.type] || []) fn.call(this, event);
+            return !event.defaultPrevented;
+        },
         childNodes: [],
         get firstChild() { return this.childNodes[0] || null; },
         get firstElementChild() { return this.childNodes[0] || null; },

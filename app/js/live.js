@@ -1030,17 +1030,19 @@
             paintChips();
             loadCategory(last);
             this.blur();
+            armRefreshTimer();
             var cur = resume && cards.current();
             if (cur && (cur.id === resume || (cur.variants && cur.variants.some(function (v) { return v.id === resume; })))) schedulePreview(cur, true);
         },
         hide: function () {
             visible = false;
+            stopRefreshTimer();
             if (movingCat) cancelCatMove();
             clearTimeout(previewTimer);
             document.body.classList.remove("in-live");
             if (!TV.osd.isOpen() && !TV.multiview.isOpen()) { TV.player.stop(); playing = null; }
         },
-        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); schedulePreview(cards.current(), !(document.body && document.body.classList.contains("is-mobile"))); },
+        enter: function () { zone = cards.items.length ? "cards" : "chips"; cards.setActive(zone === "cards"); paintChips(); armRefreshTimer(); schedulePreview(cards.current(), !(document.body && document.body.classList.contains("is-mobile"))); },
         blur: function () { cards.setActive(false); if (catVList) catVList.setActive(false); if (chanVList) chanVList.setActive(false); paintChips(); },
         key: function (code) {
             var K = TV.KEY, d = TV.digit(code);
@@ -1140,6 +1142,7 @@
         },
         refresh: function () {
             if (!visible || TV.osd.isOpen() || TV.multiview.isOpen() || !cards) return;
+            if (!refreshTimer && canRefreshLive()) armRefreshTimer();
             TV.uncalm(refreshJob);
             refreshJob = TV.calm(function () {
                 if (!visible || TV.osd.isOpen() || TV.multiview.isOpen()) return;
@@ -1183,7 +1186,29 @@
         }
     });
     TV.epg.onUpdate(function () { view.refresh(); });
-    setInterval(function () { view.refresh(); }, 60000);
+    var refreshTimer = null;
+    function canRefreshLive() {
+        return visible && !(document && document.hidden) && !(TV.osd && TV.osd.isOpen && TV.osd.isOpen()) && !(TV.multiview && TV.multiview.isOpen && TV.multiview.isOpen());
+    }
+    function stopRefreshTimer() {
+        if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
+    }
+    function armRefreshTimer() {
+        stopRefreshTimer();
+        if (!canRefreshLive()) return;
+        refreshTimer = setTimeout(function () {
+            refreshTimer = null;
+            if (!canRefreshLive()) return;
+            view.refresh();
+            armRefreshTimer();
+        }, 60000);
+    }
+    if (document && document.addEventListener) {
+        document.addEventListener("visibilitychange", function () {
+            if (document.hidden) stopRefreshTimer();
+            else if (canRefreshLive()) { view.refresh(); armRefreshTimer(); }
+        });
+    }
     TV.views = TV.views || {};
     TV.views.live = view;
     /* ---------- the provider's replay (catch-up): a past programme played from the provider's archive ----------

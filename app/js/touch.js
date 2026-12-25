@@ -276,7 +276,13 @@
     };
 
     /* ---------- Draggable touch seekbar for fullscreen VOD playback ---------- */
-    var seekTrack = null;
+    var seekTrack = null, seekRect = null, seekLastX = 0;
+    function clearSeekRect() { seekRect = null; }
+    function readSeekRect(track) {
+        if (!track || (track.isConnected === false) || !track.getBoundingClientRect) return null;
+        var r = track.getBoundingClientRect();
+        return (r && r.width > 0) ? r : null;
+    }
     function findSeekTrack(target, clientX, clientY) {
         var osdEl = TV.$("osd");
         if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("is-shown") || !osdEl.classList.contains("osd--vod")) return null;
@@ -291,9 +297,12 @@
         }
         return tr;
     }
-    function updateSeekVisual(track, clientX) {
-        var rect = track.getBoundingClientRect();
-        if (rect.width > 0) TV.osd.previewTouchSeek(TV.clamp((clientX - rect.left) / rect.width, 0, 1));
+    function updateSeekVisual(track, clientX, forceMeasure) {
+        seekLastX = clientX;
+        if (forceMeasure || !seekRect || seekRect.width <= 0 || !track || track.isConnected === false) {
+            seekRect = readSeekRect(track);
+        }
+        if (seekRect && seekRect.width > 0) TV.osd.previewTouchSeek(TV.clamp((clientX - seekRect.left) / seekRect.width, 0, 1));
     }
 
     var touchStartX = 0, touchStartY = 0, touchLastX = 0, touchLastY = 0, touchLastT = 0;
@@ -594,7 +603,8 @@
         var st = findSeekTrack(e.target, t.clientX, t.clientY);
         if (st) {
             seekTrack = st;
-            updateSeekVisual(st, t.clientX);
+            clearSeekRect();
+            updateSeekVisual(st, t.clientX, true);
             touchTracking = true;
             touchDragged = false;
             return;
@@ -725,7 +735,9 @@
         touchTracking = false;
         if (seekTrack) {
             cancelDragRaf();
+            if (!cancelled) updateSeekVisual(seekTrack, seekLastX, true);
             seekTrack = null;
+            clearSeekRect();
             lastDragAt = Date.now();
             TV.osd.endTouchSeek(cancelled);
             return;
@@ -1382,6 +1394,7 @@
     }
 
     function applyViewport(sw, sh, mobile, insets) {
+        clearSeekRect();
         var html = document.documentElement, body = document.body;
         if (!html || !body) return;
         var isMob = !!mobile;

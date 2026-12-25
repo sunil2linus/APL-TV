@@ -61,11 +61,50 @@
         return src;
     }
     function hostName(u) { var m = String(u || "").match(/^https?:\/\/([^\/:?#]+)/i); return m ? m[1].replace(/^www\./, "") : ""; }
+    var xtreamGen = {}, catGen = Object.create(null);
+    function bumpSourceGen(id) { xtreamGen[id] = (xtreamGen[id] || 0) + 1; return xtreamGen[id]; }
+    function yieldBudget() {
+        // Yield more often during active remote input; use a larger batch when idle so completion stays fast.
+        return (Date.now() - (TV.keyAt || 0) < 1500) ? 8 : 24;
+    }
+    function batchRun(arr, fn, isStale) {
+        var len = arr ? arr.length : 0;
+        if (!len) return Promise.resolve();
+        // Small-list fast path: zero timer overhead.
+        if (len <= 2000) {
+            if (isStale && isStale()) { var ce0 = new Error("cancelled"); ce0.cancelled = true; return Promise.reject(ce0); }
+            for (var k = 0; k < len; k++) fn(arr[k], k);
+            return Promise.resolve();
+        }
+        return new Promise(function (resolve, reject) {
+            var i = 0;
+            function step() {
+                if (isStale && isStale()) { var ce = new Error("cancelled"); ce.cancelled = true; reject(ce); return; }
+                var budget = yieldBudget();
+                var t0 = (global.performance && performance.now) ? performance.now() : Date.now();
+                while (i < len) {
+                    fn(arr[i], i);
+                    i++;
+                    if ((i & 127) === 0) {
+                        var now = (global.performance && performance.now) ? performance.now() : Date.now();
+                        if (now - t0 >= budget) { setTimeout(step, 0); return; }
+                    }
+                }
+                resolve();
+            }
+            step();
+        });
+    }
     function removeSource(id) {
+        bumpSourceGen(id);
         var removed = sources().filter(function (s) { return s.id === id; })[0];
         saveSources(sources().filter(function (s) { return s.id !== id; }));
-        TV.idb.del("cat:" + id); TV.idb.del("catm:" + id); TV.idb.del("cats:" + id); TV.idb.del("epg:" + id);
+        TV.idb.del("cat:" + id); TV.idb.del("catm:" + id); TV.idb.del("cats:" + id);
+        TV.idb.del("catm:" + id + ":g1"); TV.idb.del("cats:" + id + ":g1");
+        TV.idb.del("catm:" + id + ":g2"); TV.idb.del("cats:" + id + ":g2");
+        TV.idb.del("epg:" + id);
         delete cats[id];
+        delete catGen[id];
         // Purge saved resume entries & lastWatch tied to the removed source so no stale URLs/history remain
         try {
             var res = TV.load("resume", {}) || {}, pfx = id + "|", changed = false;
@@ -84,6 +123,9 @@
     }
     function updateSource(id, patch) {
         var list = sources();
+        if (patch && (patch.server !== undefined || patch.user !== undefined || patch.pass !== undefined || patch.url !== undefined || patch.off !== undefined)) {
+            bumpSourceGen(id);
+        }
         list.forEach(function (s) { if (s.id === id) Object.keys(patch).forEach(function (k) { s[k] = patch[k]; }); });
         saveSources(list);
     }
@@ -161,6 +203,21 @@
         // Bound synopsis text retained from large bulk responses. Full plots remain available on open.
         var plots = { left: TV.SMALL ? 500000 : 2000000 };
         var prevC = cats[src.id], keepVod = !!(liveOnly && prevC && prevC.movies && prevC.series && (prevC.movies.items.length || prevC.series.items.length));
+        var myGen = bumpSourceGen(src.id);
+        var wasInSources = stillThere(src.id);
+        var srcSig = [src.server || "", src.user || "", src.pass || ""].join("|");
+        function isStale() {
+            if (xtreamGen[src.id] !== myGen) return true;
+            if (!wasInSources) return false;
+            var list = sources();
+            for (var si = 0; si < list.length; si++) {
+                if (list[si].id === src.id) {
+                    if (list[si].off) return true;
+                    return [list[si].server || "", list[si].user || "", list[si].pass || ""].join("|") !== srcSig;
+                }
+            }
+            return true;
+        }
         var out = { id: src.id, v: CATALOG_V, at: Date.now(), type: "xtream", live: { cats: [], chans: [] }, movies: { cats: [], items: [] }, series: { cats: [], items: [] }, failed: {} };
         function lists(what) {
             return function (r) {
@@ -169,9 +226,10 @@
                 return r;
             };
         }
-        function lost(what) { return function (e) { TV.log(what + ": " + e.message); out.failed[what] = e.message; return [[], []]; }; }
+        function lost(what) { return function (e) { if (e && e.cancelled) throw e; TV.log(what + ": " + e.message); out.failed[what] = e.message; return [[], []]; }; }
         progress(T("Connecting to {name}…", { name: src.name }));
         return xAuth(src).then(function (auth) {
+            if (isStale()) { var ce = new Error("cancelled"); ce.cancelled = true; throw ce; }
             out.account = { exp: auth.user_info.exp_date ? auth.user_info.exp_date * 1000 : 0, max: auth.user_info.max_connections, formats: auth.user_info.allowed_output_formats || [] };
             // the server's clock against UTC (its replay addresses are in its own time): "2026-11-13 18:00:00" and the moment
             var si = auth.server_info || {}, m = /^(\d{4})-(\d\d)-(\d\d)[ T](\d\d):(\d\d)/.exec(si.time_now || "");
@@ -181,7 +239,7 @@
         }).then(function (r) {
             out.live.cats = catList(r[0], src.id, "live");
             var num = 0;
-            (r[1] || []).forEach(function (c) {
+            return batchRun(r[1] || [], function (c) {
                 if (!c || S.isSeparator(c.name)) return;
                 var info = S.channel(c.name);
                 num++;
@@ -189,21 +247,28 @@
                     id: src.id + "|" + c.stream_id, src: src.id, sid: c.stream_id, num: num, name: info.name, raw: c.name !== info.name ? c.name : undefined, q: info.quality, key: info.key,
                     logo: c.stream_icon || "", cat: src.id + ":" + c.category_id, epg: c.epg_channel_id || "", arch: parseInt(c.tv_archive, 10) ? (parseInt(c.tv_archive_duration, 10) || 1) : 0
                 });
+            }, isStale).then(function () {
+                if (keepVod) { out.keptVod = true; TV.log("refresh of " + src.name + ": its channels only (" + (TV.SMALL ? "little memory" : "a big playlist") + ", its movies once a day), its movies and series stay"); return null; }
+                progress(T("Loading movies…"));
+                return Promise.all([xApi(src, "get_vod_categories"), xApi(src, "get_vod_streams")]).then(lists("movies")).catch(lost("movies"));
             });
-            if (keepVod) { out.keptVod = true; TV.log("refresh of " + src.name + ": its channels only (" + (TV.SMALL ? "little memory" : "a big playlist") + ", its movies once a day), its movies and series stay"); return null; }
-            progress(T("Loading movies…"));
-            return Promise.all([xApi(src, "get_vod_categories"), xApi(src, "get_vod_streams")]).then(lists("movies")).catch(lost("movies"));
         }).then(function (r) {
             if (!r) return null;
             out.movies.cats = catList(r[0], src.id, "movie");
-            (r[1] || []).forEach(function (m) { var x = xMovie(src, m, plots); if (x) out.movies.items.push(x); });
-            progress(T("Loading series…"));
-            return Promise.all([xApi(src, "get_series_categories"), xApi(src, "get_series")]).then(lists("series")).catch(lost("series"));
+            return batchRun(r[1] || [], function (m) {
+                var x = xMovie(src, m, plots);
+                if (x) out.movies.items.push(x);
+            }, isStale).then(function () {
+                progress(T("Loading series…"));
+                return Promise.all([xApi(src, "get_series_categories"), xApi(src, "get_series")]).then(lists("series")).catch(lost("series"));
+            });
         }).then(function (r) {
             if (!r) return out;
             out.series.cats = catList(r[0], src.id, "series");
-            (r[1] || []).forEach(function (s) { var x = xSeries(src, s, plots); if (x) out.series.items.push(x); });
-            return out;
+            return batchRun(r[1] || [], function (s) {
+                var x = xSeries(src, s, plots);
+                if (x) out.series.items.push(x);
+            }, isStale).then(function () { return out; });
         });
     }
 
@@ -484,7 +549,12 @@
         });
     }
     function loadFull(src, progress, liveOnly) {
-        return (src.type === "xtream" ? loadXtream(src, progress, liveOnly) : src.type === "stalker" ? loadStalker(src, progress) : isMedia(src) ? loadMedia(src, progress) : loadM3U(src, progress)).then(function (c) { return took(src, c); }, function (e) {
+        var wasInSources = stillThere(src.id);
+        return (src.type === "xtream" ? loadXtream(src, progress, liveOnly) : src.type === "stalker" ? loadStalker(src, progress) : isMedia(src) ? loadMedia(src, progress) : loadM3U(src, progress)).then(function (c) {
+            if (wasInSources && !stillThere(src.id)) return null;
+            return took(src, c);
+        }, function (e) {
+            if (e && e.cancelled) return null;
             updateSource(src.id, { error: e.message });
             throw e;
         });
@@ -567,6 +637,52 @@
         });
         return kind === "live" ? { cats: cats, chans: list } : { cats: cats, items: list };
     }
+    function packAsync(part, kind, srcId) {
+        var list = kind === "live" ? part.chans : part.items;
+        if (!list || list.length <= 4000) return Promise.resolve(pack(part, kind, srcId));
+        var idx = Object.create(null), F = FIELDS[kind], cut = srcId.length + 1, dirs = [], dirIdx = Object.create(null);
+        for (var ci = 0; ci < part.cats.length; ci++) idx[part.cats[ci].id] = ci;
+        function pic(v) {
+            if (!v) return null;
+            var k = v.lastIndexOf("/") + 1, d = v.slice(0, k);
+            if (dirIdx[d] === undefined) { dirIdx[d] = dirs.length; dirs.push(d); }
+            return dirIdx[d] + "|" + v.slice(k);
+        }
+        var rows = new Array(list.length);
+        return batchRun(list, function (x, j) {
+            var r = [];
+            for (var i = 0; i < F.length; i++) {
+                var f = F[i], v = x[f];
+                r.push(f === "id" ? String(v).slice(cut) : f === "cat" ? idx[v] : PICS[f] ? pic(v) : (v === undefined || v === "" ? null : v));
+            }
+            while (r.length && r[r.length - 1] === null) r.pop();
+            rows[j] = r;
+        }).then(function () {
+            return { packed: 2, cats: part.cats, dirs: dirs, rows: rows };
+        });
+    }
+    function unpackAsync(p, kind, srcId) {
+        if (!p || !p.packed || !p.rows || p.rows.length <= 4000) return Promise.resolve(unpack(p, kind, srcId));
+        var F = FIELDS[kind], catArr = p.cats, dirs = p.dirs || [], k = kind === "movies" ? "movie" : kind === "series" ? "series" : null;
+        var list = new Array(p.rows.length);
+        return batchRun(p.rows, function (r, j) {
+            var o = { src: srcId };
+            if (k) o.kind = k;
+            for (var i = 0; i < r.length; i++) {
+                var v = r[i];
+                if (v === null || v === undefined) continue;
+                var f = F[i];
+                if (PICS[f] && p.packed === 2) { var bar = v.indexOf("|"); v = dirs[+v.slice(0, bar)] + v.slice(bar + 1); }
+                o[f] = f === "id" ? srcId + "|" + v : f === "cat" ? (catArr[v] && catArr[v].id) : v;
+            }
+            list[j] = o;
+        }).then(function () {
+            return kind === "live" ? { cats: catArr, chans: list } : { cats: catArr, items: list };
+        });
+    }
+    function partKey(kind, id, gen) {
+        return (kind === "movies" ? "catm:" : "cats:") + id + (gen ? ":g" + gen : "");
+    }
     /* One save at a time per source: an unfinished copy still being written can't land after the finished one */
     var saving = {};
     function saveCatalog(c, vodKept) {
@@ -575,10 +691,16 @@
         p.then(function () { if (saving[id] === p) delete saving[id]; }, function () { if (saving[id] === p) delete saving[id]; });
         return p;
     }
-    /* Only the movies or the series changed (hotRefresh): the copy from before stays if there is no room for the new one */
+    /* Only the movies or the series changed (hotRefresh / manual watched): the copy from before stays if there is no room for the new one */
     function saveTitles(c, kinds) {
         var id = c.id, p = (saving[id] || Promise.resolve()).catch(function () {}).then(function () {
-            return sequence(kinds, function (k) { return cats[id] === c ? TV.idb.set((k === "movies" ? "catm:" : "cats:") + id, pack(c[k], k, id)) : null; });
+            return sequence(kinds, function (k) {
+                if (cats[id] !== c) return null;
+                var key = partKey(k, id, catGen[id] || 0);
+                return packAsync(c[k], k, id).then(function (packed) {
+                    return cats[id] === c ? TV.idb.set(key, packed) : null;
+                });
+            });
         });
         saving[id] = p;
         function done() { if (saving[id] === p) delete saving[id]; }
@@ -587,25 +709,57 @@
     }
     function saveNow(c, vodKept) {
         var id = c.id, saved = { movies: false, series: false };
+        var prevGen = catGen[id] || 0;
         // the movies and series did not change (a refresh of the channels only): their saved copies stay as they are
-        if (vodKept) { saved = { movies: true, series: true }; return saveHead(); }
-        // Room first: the previous copy goes before the new one is written
-        return Promise.all([TV.idb.del("catm:" + id), TV.idb.del("cats:" + id)]).then(function () {
-            return TV.idb.set("catm:" + id, pack(c.movies, "movies", id));
-        }).then(function (r) {
-            saved.movies = r !== false;
-            if (!saved.movies) TV.idb.del("catm:" + id);
-            return TV.idb.set("cats:" + id, pack(c.series, "series", id));
-        }).then(function (r) {
-            saved.series = r !== false;
-            if (!saved.series) TV.idb.del("cats:" + id);
-            return saveHead();
+        if (vodKept) { saved = { movies: true, series: true }; return saveHead(prevGen); }
+        var nextGen = prevGen === 1 ? 2 : 1;
+        var mKey = partKey("movies", id, nextGen), sKey = partKey("series", id, nextGen);
+        var freedOld = false;
+        function freeOldSlots() {
+            if (freedOld) return Promise.resolve();
+            freedOld = true;
+            var dels = [];
+            if (prevGen) { dels.push(TV.idb.del(partKey("movies", id, prevGen))); dels.push(TV.idb.del(partKey("series", id, prevGen))); }
+            dels.push(TV.idb.del("catm:" + id));
+            dels.push(TV.idb.del("cats:" + id));
+            return Promise.all(dels);
+        }
+        function writePart(key, packed) {
+            return TV.idb.set(key, packed).then(function (r) {
+                if (r !== false) return true;
+                // Low-storage fallback: free the superseded slot and retry once.
+                return freeOldSlots().then(function () { return TV.idb.set(key, packed); }).then(function (r2) {
+                    if (r2 === false) { TV.idb.del(key); return false; }
+                    return true;
+                });
+            });
+        }
+        // Pack asynchronously BEFORE opening any IDB write transaction, and stage into nextGen so an exit mid-save leaves the previous committed catalog intact.
+        return packAsync(c.movies, "movies", id).then(function (pm) {
+            return writePart(mKey, pm);
+        }).then(function (ok) {
+            saved.movies = !!ok;
+            return packAsync(c.series, "series", id);
+        }).then(function (ps) {
+            return writePart(sKey, ps);
+        }).then(function (ok) {
+            saved.series = !!ok;
+            return saveHead(nextGen).then(function (committed) {
+                if (committed) {
+                    catGen[id] = nextGen;
+                    return freeOldSlots();
+                }
+            });
         });
-        function saveHead() {
-            var head = { id: id, v: c.v || 1, at: c.at, vodAt: c.vodAt || 0, type: c.type, account: c.account || null, epgUrl: c.epgUrl || "", live: pack(c.live, "live", id), parts: 3, saved: saved };
-            if (c.unfinished) head.unfinished = true;
-            return TV.idb.set("cat:" + id, head).then(function (r) {
-                TV.log("catalog saved: channels " + (r !== false) + ", movies " + saved.movies + ", series " + saved.series + (vodKept ? " (as they were)" : "") + (c.unfinished ? ", unfinished" : ""));
+        function saveHead(gen) {
+            return packAsync(c.live, "live", id).then(function (pl) {
+                var head = { id: id, v: c.v || 1, at: c.at, vodAt: c.vodAt || 0, type: c.type, account: c.account || null, epgUrl: c.epgUrl || "", live: pl, parts: 3, saved: saved };
+                if (gen) head.gen = gen;
+                if (c.unfinished) head.unfinished = true;
+                return TV.idb.set("cat:" + id, head).then(function (r) {
+                    TV.log("catalog saved: channels " + (r !== false) + ", movies " + saved.movies + ", series " + saved.series + (vodKept ? " (as they were)" : "") + (c.unfinished ? ", unfinished" : ""));
+                    return r !== false;
+                });
             });
         }
     }
@@ -613,12 +767,21 @@
         return TV.idb.get("cat:" + id).then(function (c) {
             if (!c || !c.live) return null;
             if (!c.parts) return c;
-            return Promise.all([TV.idb.get("catm:" + id), TV.idb.get("cats:" + id)]).then(function (r) {
-                c.live = unpack(c.live, "live", id);
-                c.movies = r[0] ? unpack(r[0], "movies", id) : null;
-                c.series = r[1] ? unpack(r[1], "series", id) : null;
-                if (c.parts < 3 && (!c.movies || !c.series)) return null;
-                return c;
+            var gen = c.gen || 0;
+            return Promise.all([TV.idb.get(partKey("movies", id, gen)), TV.idb.get(partKey("series", id, gen))]).then(function (r) {
+                return unpackAsync(c.live, "live", id).then(function (live) {
+                    c.live = live;
+                    return r[0] ? unpackAsync(r[0], "movies", id) : null;
+                }).then(function (movies) {
+                    c.movies = movies;
+                    return r[1] ? unpackAsync(r[1], "series", id) : null;
+                }).then(function (series) {
+                    c.series = series;
+                    if (gen) catGen[id] = gen;
+                    else delete catGen[id];
+                    if (c.parts < 3 && (!c.movies || !c.series)) return null;
+                    return c;
+                });
             });
         });
     }
@@ -707,6 +870,7 @@
     }
     function hotRefresh(src) {
         var plots = { left: 200000 }, add = { movies: [], series: [] }, left = HOT_MAX, jobs = [], no = false, stopped = false;
+        var haveByKind = { movies: null, series: null }, haveRef = { movies: null, series: null };
         ["movies", "series"].forEach(function (kind) {
             TV.homeCategories(kind).forEach(function (c) {
                 if (c.id.indexOf(src.id + ":") !== 0 || c.count > left) return;
@@ -722,17 +886,42 @@
             var movie = j.kind === "movies";
             return xApi(src, movie ? "get_vod_streams" : "get_series", "category_id=" + encodeURIComponent(j.cid)).then(function (r) {
                 if (!Array.isArray(r) || !cats[src.id]) return;
-                var other = r.filter(function (x) { return x && String(x.category_id) !== j.cid && (x.category_ids || []).map(String).indexOf(j.cid) < 0; }).length;
+                var other = 0, ri, rx, cids, ci, matchedCid;
+                for (ri = 0; ri < r.length; ri++) {
+                    rx = r[ri];
+                    if (!rx) continue;
+                    if (String(rx.category_id) === j.cid) continue;
+                    matchedCid = false;
+                    cids = rx.category_ids;
+                    if (Array.isArray(cids)) {
+                        for (ci = 0; ci < cids.length; ci++) {
+                            if (String(cids[ci]) === j.cid) { matchedCid = true; break; }
+                        }
+                    }
+                    if (!matchedCid) other++;
+                }
                 if (other > r.length / 2) { no = true; return; }
-                var have = {};
-                cats[src.id][j.kind].items.concat(add[j.kind]).forEach(function (x) { have[x.id] = 1; });
-                r.forEach(function (x) {
-                    if (!x || have[src.id + (movie ? "|m" + x.stream_id : "|s" + x.series_id)]) return;
-                    x = movie ? xMovie(src, x, plots) : xSeries(src, x, plots);
-                    if (x) add[j.kind].push(x);
-                });
+                var curItems = cats[src.id][j.kind].items;
+                var have = haveByKind[j.kind];
+                if (!have || haveRef[j.kind] !== curItems) {
+                    have = Object.create(null);
+                    for (ri = 0; ri < curItems.length; ri++) have[curItems[ri].id] = 1;
+                    for (ri = 0; ri < add[j.kind].length; ri++) have[add[j.kind][ri].id] = 1;
+                    haveByKind[j.kind] = have;
+                    haveRef[j.kind] = curItems;
+                }
+                for (ri = 0; ri < r.length; ri++) {
+                    rx = r[ri];
+                    if (!rx || have[src.id + (movie ? "|m" + rx.stream_id : "|s" + rx.series_id)]) continue;
+                    var built = movie ? xMovie(src, rx, plots) : xSeries(src, rx, plots);
+                    if (built) {
+                        have[built.id] = 1;
+                        add[j.kind].push(built);
+                    }
+                }
             }).catch(function (e) { TV.log("hourly check of " + src.name + ": " + e.message); });
         }).then(function () {
+            haveByKind.movies = haveByKind.series = haveRef.movies = haveRef.series = null;
             var c = cats[src.id], n = add.movies.length + add.series.length;
             hotNote(src.id, no ? { at: Date.now(), no: 1 } : stopped ? { at: 0 } : { at: Date.now() });
             TV.log("hourly check of " + src.name + ": " + jobs.length + " categories, " + n + " new titles" + (no ? ", its server gives every category at once: not asked again" : stopped ? ", stopped before the end" : ""));
@@ -1289,7 +1478,7 @@
         TV.save("resume", r);
         if (archChanged) saveWatchedArchive();
         fire("resume", [item.id]);
-        if (resave) TV.idb.set("catm:" + item.src, pack(cats[item.src].movies, "movies", item.src));
+        if (resave) saveTitles(cats[item.src], ["movies"]);
         // the same on your Jellyfin or Emby server (js/media.js; other sources: nothing)
         if (TV.media && TV.media.played) TV.media.played(item, eps, on).then(function (ok) { if (ok && on) serverHas(keys); });
         if (TV.traktSync && TV.traktSync.onManualWatched) TV.traktSync.onManualWatched(item, eps, on, now);

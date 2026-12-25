@@ -687,18 +687,56 @@
         if (seen.ms !== base) { seen.ms = base; seen.at = Date.now(); }
         return st === "PLAYING" ? base + Math.min(1500, Date.now() - seen.at) : base;
     }
+    function seekCueIndex(c, t) {
+        var lo = 0, hi = c.length;
+        while (lo < hi) {
+            var mid = (lo + hi) >>> 1;
+            if (c[mid].e < t) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+    function tickExt() {
+        clearTimeout(extTimer);
+        extTimer = null;
+        if (!ext) return;
+        if (scrub) { extTimer = setTimeout(tickExt, 250); return; }
+        var st = TV.player.state();
+        var t = nowMs() - delayMs, c = ext.cues, n = c.length, i = ext.at || 0;
+        // Preserve cursor in normal gaps; binary-search only on backward discontinuity or past-end rewind
+        if ((i > 0 && i <= n && c[i - 1].e >= t) || (i >= n && n && c[n - 1].e >= t)) {
+            i = seekCueIndex(c, t);
+        } else if (i < n && c[i].e < t) {
+            // Fast forward advance; binary-search if jumped far ahead
+            if (i + 16 < n && c[i + 16].e < t) i = seekCueIndex(c, t);
+            else while (i < n && c[i].e < t) i++;
+        }
+        ext.at = i;
+        var html = "", nextBoundary = Infinity;
+        for (var k = i; k < n && c[k].s <= t; k++) {
+            if (c[k].e >= t) {
+                if (c[k].h) html = html ? html + "<br>" + c[k].h : c[k].h;
+                if (c[k].e < nextBoundary) nextBoundary = c[k].e;
+            }
+        }
+        if (k < n && c[k].s < nextBoundary) nextBoundary = c[k].s;
+        putSub(html);
+        var wait;
+        if (st !== "PLAYING") {
+            wait = 500;
+        } else if (isFinite(nextBoundary)) {
+            // Wake at cue start/end; cap at 1000ms to reconcile against unreliable clocks or seeks
+            wait = Math.max(40, Math.min(1000, Math.round(nextBoundary - t) + 15));
+        } else {
+            wait = 1000;
+        }
+        extTimer = setTimeout(tickExt, wait);
+    }
     function startExt() {
         stopExt(true);
-        extTimer = setInterval(function () {
-            if (!ext || scrub) return;
-            var t = nowMs() - delayMs, c = ext.cues, i = ext.at;
-            if (i >= c.length || (c[i] && c[i].s > t)) i = 0;
-            while (i < c.length && c[i].e < t) i++;
-            ext.at = i;
-            putSub(i < c.length && c[i].s <= t ? c[i].h : "");
-        }, 100);
+        tickExt();
     }
-    function stopExt(keep) { clearInterval(extTimer); extTimer = null; if (!keep) ext = null; }
+    function stopExt(keep) { clearTimeout(extTimer); extTimer = null; if (!keep) ext = null; }
     /* ---------- On-demand Audio VAD Subtitle Auto Sync ---------- */
     function isDialogueCue(html) {
         var txt = String(html || "").replace(/<[^>]+>/g, " ").replace(/&[a-z#0-9]+;/gi, " ").replace(/\s+/g, " ").trim();
@@ -869,6 +907,7 @@
         delayMs = Math.max(-60000, Math.min(60000, d));
         TV.log("subtitle delay " + delayMs + " ms" + (ext ? " (OpenSubtitles)" : subsOn ? " (the video's own)" : ""));   // to follow it on the LG
         TV.player.subtitleDelay(delayMs);                  // the video's own subtitles move too
+        if (ext) tickExt();
         refreshPop();
     }
     function fmtDelay() { var s = delayMs / 1000; return (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s).toFixed(2).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" ? "," : ".") + " s"; }
