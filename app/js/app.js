@@ -93,6 +93,7 @@
        parent PIN: the PIN first. */
     function gated(id) { return id === "profile" || id === "update" || (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()); }
     function go(id, enter) {
+        cancelTabSwitch();
         if (id === "profile") { if (TV.profiles) TV.profiles.picker(); return; }
         if (id === "update") { if (TV.updater && TV.updater.promptUpdate) TV.updater.promptUpdate(true); return; }
         if (id === "settings" && current !== "settings" && TV.profiles && TV.profiles.settingsLocked()) {
@@ -119,17 +120,56 @@
         TV.$("top").classList.remove("is-hidden");
     }
     function toView() {
+        cancelTabSwitch();
         focusOn = "view";
         paintTabs();
         viewOf(current).enter();
     }
     function toTabs() {
+        cancelTabSwitch();
         focusOn = "tabs";
         viewOf(current).blur();
         paintTabs();
     }
 
-    var switchTimer = null;
+    var switchTimer = null, switchGen = 0, switchPending = null;
+    function cancelTabSwitch() {
+        clearTimeout(switchTimer);
+        switchTimer = null;
+        switchGen++;
+        switchPending = null;
+    }
+    function tryCommitTab(p) {
+        if (!p || !switchPending || switchPending.gen !== p.gen) return;
+        if (focusOn !== "tabs" || (TV.topNav && TV.topNav() !== screen) || (document && document.hidden)) { cancelTabSwitch(); return; }
+        if (!TABS[tabIndex] || TABS[tabIndex].id !== p.id || gated(p.id)) { cancelTabSwitch(); return; }
+        var rem = p.deadline - Date.now();
+        if (rem > 0) {
+            switchTimer = setTimeout(function () { tryCommitTab(p); }, rem);
+            return;
+        }
+        if (TV.navArrowHeld && TV.navArrowHeld()) {
+            // Defer page open while Left/Right is held; also recheck in case keyup is lost.
+            switchTimer = setTimeout(function () { tryCommitTab(p); }, 250);
+            return;
+        }
+        cancelTabSwitch();
+        go(p.id);
+    }
+    if (TV.onArrowRelease) {
+        TV.onArrowRelease(function () {
+            if (!switchPending) return;
+            clearTimeout(switchTimer);
+            switchTimer = null;
+            tryCommitTab(switchPending);
+        });
+    }
+    if (document && document.addEventListener) {
+        document.addEventListener("visibilitychange", function () { if (document.hidden) cancelTabSwitch(); });
+    }
+    if (global.addEventListener) {
+        global.addEventListener("blur", cancelTabSwitch);
+    }
     var screen = {
         key: function (code) {
             var K = TV.KEY;
@@ -146,14 +186,15 @@
                     var n = tabIndex + (code === K.LEFT ? -1 : 1);
                     if (n < 0 || n >= TABS.length) { TV.sound.edge(); return; }
                     tabIndex = n; TV.sound.tick(); paintTabs();
-                    clearTimeout(switchTimer);
+                    cancelTabSwitch();
                     if (gated(TABS[tabIndex].id)) return;             // opened with OK or Down only
-                    switchTimer = setTimeout(function () { go(TABS[tabIndex].id); }, 110);
+                    var p = switchPending = { id: TABS[tabIndex].id, gen: ++switchGen, deadline: Date.now() + 250 };
+                    switchTimer = setTimeout(function () { tryCommitTab(p); }, 250);
                     return;
                 }
-                if (code === K.DOWN) { clearTimeout(switchTimer); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
-                if (TV.isBack(code)) { clearTimeout(switchTimer); var rt = rootTab(); if (current !== rt) go(rt); else askQuit(); return; }
-                if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { go("live", true); viewOf("live").key(code); return; }
+                if (code === K.DOWN) { cancelTabSwitch(); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); TV.sound.tick(); toView(); return; }
+                if (TV.isBack(code)) { cancelTabSwitch(); var rt = rootTab(); if (current !== rt) go(rt); else askQuit(); return; }
+                if (TV.digit(code) >= 0 || code === K.CH_UP || code === K.CH_DOWN) { cancelTabSwitch(); go("live", true); viewOf("live").key(code); return; }
                 return;
             }
             var v = viewOf(current);
@@ -170,7 +211,7 @@
             if (!handled && code === K.UP) { if (inSetup) { TV.sound.edge(); return; } TV.sound.tick(); toTabs(); }
         },
         ok: function () {
-            if (focusOn === "tabs") { clearTimeout(switchTimer); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
+            if (focusOn === "tabs") { cancelTabSwitch(); if (gated(TABS[tabIndex].id)) { go(TABS[tabIndex].id, true); return; } if (current !== TABS[tabIndex].id) go(TABS[tabIndex].id); toView(); return; }
             viewOf(current).ok();
         },
         canHold: function () { var v = viewOf(current); return focusOn === "view" && !!v.longOk && (!v.canHold || v.canHold()); },
@@ -203,6 +244,7 @@
     });
     /* The tabs drawn again (a media server, the Sports tab switched on or off); the one you were on stays focused */
     function retab() {
+        cancelTabSwitch();
         var was = TABS[tabIndex] && TABS[tabIndex].id;
         buildTabs();
         var ids = TABS.map(function (t) { return t.id; });

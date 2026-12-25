@@ -81,6 +81,16 @@
         actedAt = now;
         return true;
     }
+    var heldArrow = 0, heldArrowAt = 0, arrowReleaseFns = [];
+    function fireArrowRelease() {
+        for (var r = 0; r < arrowReleaseFns.length; r++) { try { arrowReleaseFns[r](); } catch (e) {} }
+    }
+    TV.navArrowHeld = function () {
+        if (!heldArrow) return false;
+        if (Date.now() - heldArrowAt > 1500) { heldArrow = 0; return false; }
+        return true;
+    };
+    TV.onArrowRelease = function (fn) { if (typeof fn === "function") arrowReleaseFns.push(fn); };
     /* Held = the same key kept down for more than 450 ms. (e.timeStamp counts from the page's start, not
        from 1970: it was compared with Date.now() here, so every press looked held and the steps of the
        timeline grew by themselves.) */
@@ -292,9 +302,12 @@
         var t0 = TV.DEV ? Date.now() : 0;
         if (TV.mark) TV.mark("key");
         if (code === KEY.LEFT || code === KEY.RIGHT) {
+            heldArrow = code;
+            heldArrowAt = Date.now();
             var hDir = code === KEY.LEFT ? -1 : 1;
             if (!e.repeat && horizDir !== hDir) startHorizWatch(hDir, s);
         } else {
+            if (heldArrow) { heldArrow = 0; fireArrowRelease(); }
             stopHorizHold();
         }
         if (s.key) s.key(code, e);
@@ -307,6 +320,7 @@
         if (vertical && e.keyCode === vertical.code) stopVertical();
         if (e.keyCode === lastKey) { releasedAt = e.timeStamp || Date.now(); keyDown = false; upAt = Date.now(); }
         if ((e.keyCode === KEY.LEFT && horizDir === -1) || (e.keyCode === KEY.RIGHT && horizDir === 1)) stopHorizHold();
+        if (heldArrow && e.keyCode === heldArrow) { heldArrow = 0; fireArrowRelease(); }
         if (e.keyCode !== KEY.ENTER) return;
         seenKeyUp = true;
         if (swallowEnter && Date.now() - swallowEnter < 450) { swallowEnter = Date.now(); return; }
@@ -319,6 +333,7 @@
     }, false);
     function releaseRemote() {
         keyDown = false; lastKey = 0;
+        if (heldArrow) { heldArrow = 0; fireArrowRelease(); }
         stopVertical();
         stopHorizHold();
         if (hold) { clearTimeout(hold.t); clearTimeout(hold.release); hold = null; }

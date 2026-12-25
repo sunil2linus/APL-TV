@@ -1428,6 +1428,15 @@
             html.style.setProperty("--sab", ins ? Math.round((+ins.b || 0) * scale) + "px" : "0px");
             html.style.setProperty("--sal", ins ? Math.round((+ins.l || 0) * scale) + "px" : "0px");
             html.style.setProperty("--sar", ins ? Math.round((+ins.r || 0) * scale) + "px" : "0px");
+            if (isPort && sw > 0) {
+                var pTxt = Math.max(23, Math.ceil(13 * 720 / sw));
+                var pTap = Math.max(80, Math.ceil((TV.IOS ? 44 : 48) * 720 / sw));
+                html.style.setProperty("--p-txt", pTxt + "px");
+                html.style.setProperty("--p-tap", pTap + "px");
+            } else if (html.style.removeProperty) {
+                html.style.removeProperty("--p-txt");
+                html.style.removeProperty("--p-tap");
+            }
         }
         if (meta) {
             var content = "width=" + w + ", height=" + h + ", user-scalable=no" + (TV.IOS ? ", viewport-fit=cover" : "");

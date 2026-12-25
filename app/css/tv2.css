@@ -844,13 +844,13 @@ body.is-mobile .match__in { width: 100%; }
 .mtop, .mbot, .mdrawer, .mdrawer__scrim { display: none; }
 body.is-portrait .top { display: none !important; }
 body.is-portrait .mtop {
-    position: fixed; top: 0; left: 0; right: 0; height: 96px; z-index: 30;
+    position: fixed; top: 0; left: 0; right: 0; height: calc(var(--p-tap, 96px) + 22px); z-index: 30;
     padding: 14px 24px 0; display: flex; align-items: center; justify-content: space-between;
     background: linear-gradient(180deg, rgba(6,7,11,0.96) 0%, rgba(6,7,11,0.78) 72%, rgba(6,7,11,0) 100%);
     pointer-events: auto;
 }
 body.is-portrait .mtop__btn {
-    width: 74px; height: 74px; border-radius: 37px; display: flex; align-items: center; justify-content: center;
+    width: var(--p-tap, 96px); height: var(--p-tap, 96px); border-radius: 50%; display: flex; align-items: center; justify-content: center;
     background: rgba(255,255,255,0.14); color: #fff; flex: none;
 }
 body.is-portrait .mtop__title {
@@ -858,14 +858,14 @@ body.is-portrait .mtop__title {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 16px;
 }
 body.is-portrait .mbot {
-    position: fixed; left: 0; right: 0; bottom: 0; height: 112px; z-index: 30;
+    position: fixed; left: 0; right: 0; bottom: 0; height: calc(var(--p-tap, 96px) + 24px); z-index: 30;
     padding: 8px 10px 16px; display: flex; align-items: center; justify-content: space-around; gap: 6px;
     background: rgba(14,16,24,0.96); border-top: 1px solid rgba(255,255,255,0.12);
     pointer-events: auto;
 }
 body.is-portrait .mbot__item {
-    flex: 1; height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-    color: rgba(255,255,255,0.62); font-size: 20px; font-weight: 600; border-radius: 18px;
+    flex: 1; height: var(--p-tap, 96px); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+    color: rgba(255,255,255,0.62); font-size: var(--p-txt, 26px); font-weight: 600; border-radius: 18px;
 }
 body.is-portrait .mbot__item.is-current { color: #fff; background: rgba(255,255,255,0.14); }
 body.is-portrait .mdrawer__scrim {
@@ -898,10 +898,10 @@ body.is-portrait.is-fullscreen .mdrawer,
 body.is-portrait.is-fullscreen .mdrawer__scrim { display: none !important; }
 
 /* Portrait view reflows (virtual width 720px: spacious, legible, zero left gap) */
-body.is-portrait .views { bottom: 112px; }
-body.is-portrait .btn { height: 64px; padding: 0 26px; border-radius: 32px; font-size: 23px; gap: 10px; }
-body.is-portrait .chip { height: 52px; padding: 0 22px; border-radius: 26px; font-size: 22px; }
-body.is-portrait .hero { height: 540px; padding: 108px 24px 0 24px; }
+body.is-portrait .views { bottom: calc(var(--p-tap, 96px) + 24px); }
+body.is-portrait .btn { min-height: var(--p-tap, 96px); height: auto; padding: 14px 30px; border-radius: 999px; font-size: max(26px, var(--p-txt, 26px)); gap: 10px; }
+body.is-portrait .chip { min-height: var(--p-tap, 96px); height: auto; padding: 12px 24px; border-radius: 999px; font-size: var(--p-txt, 26px); }
+body.is-portrait .hero { height: 580px; padding: calc(var(--p-tap, 96px) + 28px) 24px 0 24px; }
 body.is-portrait .hero__logo { max-width: 520px; max-height: 120px; margin-bottom: 16px; }
 body.is-portrait .hero__kicker { font-size: 19px; margin-bottom: 8px; }
 body.is-portrait .hero__title { font-size: 46px; max-width: 100%; margin-bottom: 14px; }
@@ -918,8 +918,13 @@ body.is-portrait .card--poster, body.is-portrait .card--poster .card__art { widt
 body.is-portrait .card--poster .card__art { height: 318px; border-radius: 14px; }
 body.is-portrait .card--wide, body.is-portrait .card--wide .card__art { width: 420px; }
 body.is-portrait .card--wide .card__art { height: 236px; border-radius: 14px; }
-body.is-portrait .card__title { font-size: 22px; margin-top: 10px; }
-body.is-portrait .card__sub { font-size: 18px; }
+body.is-portrait .card__cap,
+body.is-portrait .card__title { font-size: max(28px, var(--p-txt, 26px)); margin-top: 10px; }
+body.is-portrait .card__sub { font-size: var(--p-txt, 26px); }
+body.is-portrait .card__rate .imdb,
+body.is-portrait .card__sub .imdb { height: auto; min-height: 36px; padding: 4px 10px 4px 6px; font-size: var(--p-txt, 26px); }
+body.is-portrait .card__rate .imdb b,
+body.is-portrait .card__sub .imdb b { font-size: var(--p-txt, 26px); padding: 2px 6px; }
 body.is-portrait .wfocus { top: 96px !important; left: 0 !important; right: 0 !important; padding: 10px 24px 0 24px !important; height: 210px !important; }
 body.is-portrait .empty { padding: 0 24px; }
 body.is-portrait .empty__title { font-size: 36px; }
@@ -956,8 +961,8 @@ body.is-portrait .sheet__icon { display: none; }
 body.is-portrait .sheet__desc { margin-top: 0; width: 100%; font-size: 22px; line-height: 1.38; min-height: 0; max-height: 96px; overflow: hidden; }
 body.is-portrait .sheet__listwrap { left: 16px; right: 16px; top: 204px; bottom: 16px; width: auto; height: auto; padding: 12px 12px 24px; }
 body.is-portrait #v-settings .sheet__listwrap { top: 262px; }
-body.is-portrait .srow { height: 74px; padding: 0 22px; font-size: 25px; border-radius: 28px; }
-body.is-portrait .srow__value { max-width: 240px; font-size: 22px; }
+body.is-portrait .srow { min-height: var(--p-tap, 96px); height: auto; padding: 14px 22px; font-size: max(26px, var(--p-txt, 26px)); border-radius: 28px; }
+body.is-portrait .srow__value { max-width: 240px; font-size: var(--p-txt, 26px); }
 body.is-portrait .srow__section { margin: 20px 0 8px 14px; font-size: 19px; }
 body.is-portrait .qr { left: 24px; right: 24px; top: 112px; width: auto; }
 body.is-portrait .qr__box { width: 296px; height: 296px; padding: 20px; border-radius: 30px; display: flex; align-items: center; justify-content: center; }

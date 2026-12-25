@@ -884,8 +884,9 @@ var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;bor
     ".bulk{display:flex;gap:8px;margin:0 0 8px}.bulk button{flex:1;padding:11px 4px}.cnt{font-size:13px;color:rgba(255,255,255,.5);margin:0 0 10px 4px}" +
     ".placing .r{box-shadow:inset 3px 0 0 #0a84ff}.placing .r.sel{opacity:.45;box-shadow:none}.placing .sw,.placing .hd{pointer-events:none;opacity:.35}" +
     ".r .n2{overflow:hidden;text-overflow:ellipsis}.r .n2 small{display:block;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis}" +
-    ".mdl{position:fixed;inset:0;z-index:20;background:rgba(4,6,10,.76);display:flex;align-items:center;justify-content:center;padding:20px}" +
-    ".mdl__box{width:100%;max-width:420px;background:#1a1e28;border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:20px}" +
+    ".mdl{position:fixed;inset:0;z-index:20;background:rgba(4,6,10,.78);display:flex;align-items:center;justify-content:center;padding:20px}" +
+    ".mdl__box{width:100%;max-width:420px;background:#1a1e28;border:1px solid rgba(255,255,255,.16);border-radius:18px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,.65)}" +
+    "@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.mdl{background:rgba(4,6,10,.58);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}.mdl__box{background:rgba(24,28,38,.86)}}" +
     ".mdl__t{font-size:18px;font-weight:700;margin-bottom:12px}.mdl__in{width:100%;background:rgba(255,255,255,.1);border:0;border-radius:10px;color:#fff;font:16px inherit;padding:10px 12px;margin-bottom:14px}" +
     ".mdl__acts{display:flex;gap:10px}.mdl__acts button{flex:1;border:0;border-radius:12px;padding:12px;font:600 15px inherit;background:rgba(255,255,255,.12);color:#fff}.mdl__acts button.ok{background:#0a84ff}.mdl__acts button.red{background:#ff453a}";
 function editScript() {
@@ -1100,18 +1101,51 @@ function editScript() {
         x.onerror = function () { $("send").disabled = false; $("msg").textContent = L.noAnswer; };
         x.send(JSON.stringify(b));
     }
+    var modalOpen = false;
     function askModal(o, cb) {
+        if (modalOpen) return;
+        modalOpen = true;
+        var prevFocus = document.activeElement;
+        var settled = false;
         var m = document.createElement("div");
         m.className = "mdl";
-        m.innerHTML = "<div class=mdl__box><div class=mdl__t>" + h(o.title || "") + "</div>" +
+        m.setAttribute("role", "dialog");
+        m.setAttribute("aria-modal", "true");
+        m.setAttribute("aria-labelledby", "mdlt");
+        m.innerHTML = "<div class=mdl__box><div class=mdl__t id=mdlt>" + h(o.title || "") + "</div>" +
             (o.isConfirm ? "" : "<input class=mdl__in id=mdlin value='" + h(o.value || "") + "'>") +
             "<div class=mdl__acts><button type=button id=mdlno>" + h(L.cancel || "Cancel") + "</button><button type=button id=mdlok class='" + (o.danger ? "red" : "ok") + "'>" + h(o.ok || L.done || "OK") + "</button></div></div>";
         document.body.appendChild(m);
-        var inp = $("mdlin");
+        var inp = $("mdlin"), noBtn = $("mdlno"), okBtn = $("mdlok");
+        var focusables = [inp, noBtn, okBtn].filter(Boolean);
+        function close(val) {
+            if (settled) return;
+            settled = true;
+            modalOpen = false;
+            document.removeEventListener("keydown", onKey, true);
+            if (m.parentNode) m.parentNode.removeChild(m);
+            if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (e) {} }
+            cb(val);
+        }
+        function onKey(e) {
+            if (e.key === "Escape" || e.keyCode === 27) { e.preventDefault(); close(null); return; }
+            if ((e.key === "Enter" || e.keyCode === 13) && !o.isConfirm && document.activeElement === inp) {
+                e.preventDefault(); close(inp ? inp.value : ""); return;
+            }
+            if (e.key === "Tab" || e.keyCode === 9) {
+                var idx = focusables.indexOf(document.activeElement);
+                if (idx < 0) { e.preventDefault(); focusables[0].focus(); return; }
+                e.preventDefault();
+                focusables[(idx + (e.shiftKey ? focusables.length - 1 : 1)) % focusables.length].focus();
+            }
+        }
+        document.addEventListener("keydown", onKey, true);
+        m.onclick = function (e) { if (e.target === m) close(null); };
+        noBtn.onclick = function () { close(null); };
+        okBtn.onclick = function () { close(o.isConfirm ? true : (inp ? inp.value : "")); };
         if (inp) { inp.focus(); inp.select(); }
-        function close(val) { if (m.parentNode) m.parentNode.removeChild(m); cb(val); }
-        $("mdlno").onclick = function () { close(null); };
-        $("mdlok").onclick = function () { close(o.isConfirm ? true : (inp ? inp.value : "")); };
+        else if (o.danger) { noBtn.focus(); }
+        else { okBtn.focus(); }
     }
     document.addEventListener("click", function (e) {
         var t = e.target;
