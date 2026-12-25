@@ -151,8 +151,82 @@
         }, 1000);
         TV.pushNav(screen);
     }
+    /* ---------- Cast on Pause (compact optional credits drawer) ---------- */
+    var castEl = null, castTimer = null, castGen = 0, castCache = Object.create(null);
+    function hideCast() {
+        clearTimeout(castTimer); castTimer = null;
+        castGen++;
+        if (castEl) { castEl.classList.remove("is-on"); castEl.innerHTML = ""; }
+    }
+    function scheduleCastOnPause() {
+        hideCast();
+        if (!open || mode !== "vod" || !vod || !vod.item || pipActive || scrub || touchSeek || pop || rateOpen || TV.pref("castOnPause") === false) return;
+        if (!TV.meta || !TV.meta.enabled || !TV.meta.enabled()) return;
+        var myVod = vod, myGen = ++castGen;
+        castTimer = setTimeout(function () {
+            castTimer = null;
+            if (!open || mode !== "vod" || vod !== myVod || myGen !== castGen || pipActive || scrub || pop) return;
+            if (TV.player.state() !== "PAUSED") return;
+            var it = myVod.item, isEp = !!(myVod.ep && it.kind === "series");
+            var tmdbId = it.tmdb || (it._ref && it._ref.id);
+            if (!tmdbId) return;
+            var cacheKey = (isEp ? ("ep:" + tmdbId + ":" + myVod.ep.season + ":" + myVod.ep.episode) : ("mv:" + tmdbId));
+            function showCast(data) {
+                if (!open || mode !== "vod" || vod !== myVod || myGen !== castGen || pipActive || scrub || pop || TV.player.state() !== "PAUSED") return;
+                if (!data || !data.people || !data.people.length) return;
+                if (!castEl) { castEl = el("div", "osd__cast"); root.appendChild(castEl); }
+                var hdr = data.fallback ? "Series Cast" : (isEp ? "Episode Cast" : "Cast");
+                var chips = data.people.slice(0, 8).map(function (p) {
+                    return "<span class='osd__castchip'><b>" + esc(p.name) + "</b>" + (p.role ? " <small>" + esc(p.role) + "</small>" : "") + "</span>";
+                }).join("");
+                castEl.innerHTML = "<div class='osd__casthdr'>" + esc(hdr) + "</div><div class='osd__castrow'>" + chips + "</div>";
+                castEl.classList.add("is-on");
+            }
+            if (castCache[cacheKey]) { showCast(castCache[cacheKey]); return; }
+            var tmdbKey = TV.meta.key ? TV.meta.key() : "";
+            if (!tmdbKey) return;
+            var q = (tmdbKey.length > 40 && tmdbKey.indexOf(".") > 0) ? "" : ("?api_key=" + encodeURIComponent(tmdbKey));
+            var hdrs = q ? {} : { Authorization: "Bearer " + tmdbKey, Accept: "application/json" };
+            var epUrl = isEp ? ("https://api.themoviedb.org/3/tv/" + tmdbId + "/season/" + myVod.ep.season + "/episode/" + myVod.ep.episode + "/credits" + q) : "";
+            var mainUrl = "https://api.themoviedb.org/3/" + (isEp ? "tv" : "movie") + "/" + tmdbId + "/credits" + q;
+            function extract(j) {
+                var arr = (j && Array.isArray(j.cast) ? j.cast : []).concat(j && Array.isArray(j.guest_stars) ? j.guest_stars : []);
+                var seen = Object.create(null), out = [];
+                for (var i = 0; i < arr.length && out.length < 8; i++) {
+                    var a = arr[i];
+                    if (!a || !a.name || seen[a.name]) continue;
+                    seen[a.name] = 1;
+                    out.push({ id: a.id || 0, name: a.name, role: a.character || "" });
+                }
+                return out;
+            }
+            var reqP = epUrl
+                ? TV.fetchJSON(epUrl, { headers: hdrs, timeout: 8000, noProxy: true }).then(function (j) {
+                    var people = extract(j);
+                    if (people.length) return { people: people, fallback: false };
+                    return TV.fetchJSON(mainUrl, { headers: hdrs, timeout: 8000, noProxy: true }).then(function (j2) {
+                        return { people: extract(j2), fallback: true };
+                    });
+                }, function () {
+                    return TV.fetchJSON(mainUrl, { headers: hdrs, timeout: 8000, noProxy: true }).then(function (j2) {
+                        return { people: extract(j2), fallback: true };
+                    });
+                })
+                : TV.fetchJSON(mainUrl, { headers: hdrs, timeout: 8000, noProxy: true }).then(function (j) {
+                    return { people: extract(j), fallback: false };
+                });
+            reqP.then(function (res) {
+                if (res && res.people && res.people.length) {
+                    castCache[cacheKey] = res;
+                    showCast(res);
+                }
+            }, function () {});
+        }, 1200);
+    }
+
     function closeOsd() {
         open = false;
+        hideCast();
         clearInterval(clockTimer); clearTimeout(hideTimer); clearInterval(saveTimer); clearTimeout(seekTimer); clearTimeout(subTimer);
         stopExt(); clearInterval(nextTimer); clearTimeout(rateTimer); clearTimeout(rateDoneTimer);
         clearSkipPill();
@@ -2657,12 +2731,12 @@
                 if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(0); return; }
                 drawVod(); show(); return;
             case K.INFO: drawVod(); if (!scrub) openPop("info"); else show(); return;
-            case K.PLAY: TV.player.resume(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(); return;
-            case K.PAUSE: TV.player.pause(); save(false); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(0); return;
+            case K.PLAY: hideCast(); TV.player.resume(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(); return;
+            case K.PAUSE: TV.player.pause(); save(false); scheduleCastOnPause(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(0); return;
             case K.PLAYPAUSE:
                 TV.player.toggle();
-                if (TV.player.state() === "PAUSED") { save(false); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); }
-                else if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+                if (TV.player.state() === "PAUSED") { save(false); scheduleCastOnPause(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); }
+                else { hideCast(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration()); }
                 drawVod(); show(); return;
             case K.STOP: finish(); return;
             case K.NEXT: if (vod && vod.next) goEpisode(vod.next); return;

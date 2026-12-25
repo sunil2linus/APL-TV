@@ -128,6 +128,18 @@
         if (c.kind === "genre") return { kind: "genre", id: c.id, type: c.type || "both" };
         if (c.kind === "service") return { kind: "service", id: c.id, type: c.type || "both" };
         if (c.kind === "collection") return { kind: "collection", id: c.id };
+        if (c.kind === "mdblist") {
+            return {
+                kind: "mdblist",
+                rowId: String(c.rowId || ""),
+                listId: String(c.listId || ""),
+                listName: String(c.listName || ""),
+                creator: String(c.creator || ""),
+                nameOverride: String(c.nameOverride || ""),
+                media: (c.media === "movies" || c.media === "series" || c.media === "both") ? c.media : "both",
+                availableOnly: c.availableOnly !== false
+            };
+        }
         if (c.kind === "trakt") {
             return {
                 kind: "trakt",
@@ -158,7 +170,7 @@
 
     function normalizeConfig(raw) {
         if (!raw || typeof raw !== "object") return cloneConfig(DEFAULT);
-        var seenLang = {}, seenGenre = {}, seenSvc = {}, seenCol = {}, seenTrakt = {}, cats = [];
+        var seenLang = {}, seenGenre = {}, seenSvc = {}, seenCol = {}, seenTrakt = {}, seenMdb = {}, cats = [];
         function addLang(l) {
             if (!l || !l.code || !LANG_MAP[l.code] || seenLang[l.code]) return;
             seenLang[l.code] = 1;
@@ -215,6 +227,24 @@
                 availableOnly: tr.availableOnly !== false
             });
         }
+        function addMdblist(md) {
+            if (!md || typeof md !== "object") return;
+            var lid = String(md.listId || "").trim();
+            if (!lid) return;
+            var rid = String(md.rowId || "").trim() || ("mdblist_" + lid + "_" + Date.now().toString(36));
+            if (seenMdb[rid]) return;
+            seenMdb[rid] = 1;
+            cats.push({
+                kind: "mdblist",
+                rowId: rid,
+                listId: lid,
+                listName: String(md.listName || "MDBList"),
+                creator: String(md.creator || ""),
+                nameOverride: String(md.nameOverride || ""),
+                media: (md.media === "movies" || md.media === "series" || md.media === "both") ? md.media : "both",
+                availableOnly: md.availableOnly !== false
+            });
+        }
         if (Array.isArray(raw.categories)) {
             raw.categories.forEach(function (c) {
                 if (!c || typeof c !== "object") return;
@@ -222,6 +252,7 @@
                 else if (c.kind === "service") addService(c);
                 else if (c.kind === "collection") addCollection(c);
                 else if (c.kind === "trakt") addTrakt(c);
+                else if (c.kind === "mdblist") addMdblist(c);
                 else addLang(c);
             });
         } else if (Array.isArray(raw.languages)) {
@@ -461,6 +492,7 @@
             if (c.kind === "service") return SERVICE_MAP[+c.id] ? SERVICE_MAP[+c.id].name : "";
             if (c.kind === "collection") return COLLECTION_MAP[String(c.id || "")] ? COLLECTION_MAP[String(c.id || "")].name : "";
             if (c.kind === "trakt") return traktRowLabel(c);
+            if (c.kind === "mdblist") return String(c.nameOverride || c.listName || "MDBList").trim();
             return LANG_MAP[c.code] || c.code || "";
         },
         firstRunPrompt: function () {
@@ -833,6 +865,18 @@
                     key: cat.rowId,
                     kind: "trakt",
                     traktRow: cloneCat(cat),
+                    feeds: [],
+                    hero: false
+                });
+                return;
+            }
+            if (cat.kind === "mdblist") {
+                if (kids) return;
+                ROWDEFS.push({
+                    title: String(cat.nameOverride || cat.listName || "MDBList").trim(),
+                    key: cat.rowId,
+                    kind: "mdblist",
+                    mdblistRow: cloneCat(cat),
                     feeds: [],
                     hero: false
                 });
@@ -2185,13 +2229,38 @@
                             .then(function (r) { return r; }, function () { return null; });
                     })
                     : [];
-                return Promise.all(tasks.concat([recPromise]).concat(traktTasks)).then(function (l) {
-                    var by = {}, rec = l[feedsSnap.length] || [], traktByRowId = {};
+                var mdbDefs = rowsSnap.filter(function (d) { return d && d.mdblistRow; });
+                var mdbTasks = (mdbDefs.length && TV.mdblist && TV.mdblist.rowData)
+                    ? mdbDefs.map(function (d) {
+                        return TV.mdblist.rowData(d.mdblistRow, !!readOnly)
+                            .then(function (r) { return r; }, function () { return null; });
+                    })
+                    : [];
+                return Promise.all(tasks.concat([recPromise]).concat(traktTasks).concat(mdbTasks)).then(function (l) {
+                    var by = {}, rec = l[feedsSnap.length] || [], traktByRowId = {}, mdbByRowId = {};
                     feedsSnap.forEach(function (f, i) { by[f.key] = l[i]; });
                     traktDefs.forEach(function (d, i) {
                         var res = l[feedsSnap.length + 1 + i];
                         if (res) traktByRowId[d.traktRow.rowId] = res;
                     });
+                    mdbDefs.forEach(function (d, i) {
+                        var res = l[feedsSnap.length + 1 + traktDefs.length + i];
+                        if (res) mdbByRowId[d.mdblistRow.rowId] = res;
+                    });
+                    function makeMdblistHomeRow(d) {
+                        var mr = mdbByRowId[d.mdblistRow.rowId];
+                        if (!mr || !(mr.items && mr.items.length)) return null;
+                        var all = mr.all || mr.items;
+                        return {
+                            key: d.mdblistRow.rowId,
+                            title: String(d.mdblistRow.nameOverride || d.mdblistRow.listName || "MDBList").trim(),
+                            sub: mr.sub || "MDBList",
+                            hero: false,
+                            items: mr.items.slice(0, ROW_MAX),
+                            all: all,
+                            def: { mdblistRow: d.mdblistRow }
+                        };
+                    }
                     function makeTraktHomeRow(d) {
                         var tr = traktByRowId[d.traktRow.rowId];
                         if (!tr || !(tr.items && tr.items.length)) return null;
@@ -2247,6 +2316,11 @@
                                 if (trow) { orderedLocal.push(trow); hasTraktContent = true; }
                                 return;
                             }
+                            if (d.mdblistRow) {
+                                var mrow = makeMdblistHomeRow(d);
+                                if (mrow) { orderedLocal.push(mrow); hasTraktContent = true; }
+                                return;
+                            }
                             (index.rows[i] || []).forEach(function (all, added) {
                                 if (!all.length) return;
                                 if (d.kind === "movies") all = watchedMoviesLast(all);
@@ -2273,6 +2347,11 @@
                         if (d.traktRow) {
                             var trow2 = makeTraktHomeRow(d);
                             if (trow2) rows.push(trow2);
+                            return;
+                        }
+                        if (d.mdblistRow) {
+                            var mrow2 = makeMdblistHomeRow(d);
+                            if (mrow2) rows.push(mrow2);
                             return;
                         }
                         var all = rowItems(d, by);
