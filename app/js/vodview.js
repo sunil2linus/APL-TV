@@ -801,10 +801,10 @@
         function artRows() {
             if (!visible || document.hidden) return;
             strips.forEach(function (s, i) { if (nearRow(i)) s.lazy(); });
-            if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 400);
+            if (!preloadTimer) preloadTimer = setTimeout(preloadNext, 150);
         }
         function artRowsSoon() {
-            if (!artRowTimer) artRowTimer = setTimeout(function () { artRowTimer = null; artRows(); }, 150);
+            if (!artRowTimer) artRowTimer = setTimeout(function () { artRowTimer = null; artRows(); }, 60);
         }
         // Use live row positions near the viewport. Distant rows can still have their
         // placeholder height under content-visibility:auto.
@@ -855,7 +855,8 @@
                 g.anchor = g.target;
                 var ahead = zone + g.dir;
                 if (ahead >= -1 && ahead < strips.length) g.target = rowY(ahead);
-                paint(true);
+                // Avoid per-row focus/glow/synopsis churn while gliding; finishGlide() runs paint() once on release.
+                artRowsSoon();
             }
             page.style.transform = "translate3d(0, " + g.y.toFixed(2) + "px, 0)";
             g.frame = global.requestAnimationFrame(glideFrame);
@@ -865,7 +866,9 @@
             var body = document.body.classList, next = zone + dir;
             if (!visible || !strips.length || grid || diag || body.contains("is-touch") || body.contains("reduce-motion") ||
                 body.contains("t-noslide") || next < (featured.length ? -1 : 0) || next >= strips.length) return false;
-            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; }
+            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; info.style.display = "none"; }
+            if (zone >= 0 && strips[zone]) strips[zone].setActive(false);
+            if (heroNav && zone === -1) heroNav.blur();
             var anchor = rowY(zone);
             // The first tap is still easing when a hold begins. Continue from the
             // displayed transform instead of jumping to that tap's destination.

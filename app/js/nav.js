@@ -67,7 +67,7 @@
         h.timer = setTimeout(function () {
             if (vertical !== h || !keyDown || top() !== scr || document.hidden) return;
             h.active = scr.holdVert(code === KEY.DOWN ? 1 : -1);
-        }, 320);
+        }, 220);
     }
     function isArrow(c) { return c >= KEY.LEFT && c <= KEY.DOWN; }
     function counts(e) {
@@ -144,10 +144,10 @@
     function artRun() {
         artWait = false;
         if (!artQ.length) return;
-        // Even during a hold, allow one decoded cover per frame, prioritizing the selected row.
+        // Even during a hold, allow decoded covers to paint promptly, prioritizing the selected row.
         var moving = TV.waveMoving || TV.touchMoving || Date.now() - TV.keyAt < 320;
-        var budget = moving ? 1 : 8, t0 = Date.now(), n = 0;
-        while (artQ.length && n < budget && Date.now() - t0 < (moving ? 1.5 : 6)) {
+        var budget = moving ? 3 : 10, t0 = Date.now(), n = 0;
+        while (artQ.length && n < budget && Date.now() - t0 < (moving ? 2.5 : 6)) {
             var k = -1;
             for (var i = artQ.length - 1; i >= 0; i--) {
                 if (artStale(artQ[i])) { artQ.splice(i, 1); continue; }

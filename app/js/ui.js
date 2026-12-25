@@ -916,7 +916,11 @@
        starts, and one already on its way is stopped (TV.card.release). Only pictures: streams and providers don't
        come here. */
     var gate = { q: [], busy: 0, paused: 0, stats: { start: 0, done: 0, late: 0, cancel: 0, drop: 0, peak: 0 } };
-    function gateMax() { return (TV.SMALL || TV.ANDROID) ? 4 : 6; }
+    function gateMax() {
+        if (TV.SMALL || TV.LOW_RAM) return 4;
+        if (TV.ANDROID) return (TV.RAM_MB && TV.RAM_MB >= 2304) ? 8 : 5;
+        return 6;
+    }
     function gateRun() {
         if (gate.paused) return;
         for (;;) {
