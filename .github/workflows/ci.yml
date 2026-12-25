@@ -21,7 +21,7 @@ jobs:
       - name: APL TV checks
         run: python3 tools/check.py
       - name: VOD checks (fork)
-        run: node tools/test-vod.js && node tools/test-api-reads.js && node tools/test-m3u-parse.js && node tools/test-trakt-public.js && node tools/test-trakt-account.js && node tools/test-taste.js && node tools/test-iptv-home.js && node tools/test-netspeed.js && node tools/test-review80.js && node tools/test-catalog-refresh.js && node tools/test-new-seasons.js && node tools/test-later-seasons.js
+        run: node tools/test-vod.js && node tools/test-api-reads.js && node tools/test-m3u-parse.js && node tools/test-trakt-public.js && node tools/test-trakt-account.js && node tools/test-trakt-sync.js && node tools/test-taste.js && node tools/test-iptv-home.js && node tools/test-netspeed.js && node tools/test-review80.js && node tools/test-catalog-refresh.js && node tools/test-new-seasons.js && node tools/test-later-seasons.js
       - name: ExoPlayer SDR routing and recovery
         run: node tools/test-exo-sdr.js && node tools/test-provider-denial.js && node tools/test-ui-recovery.js && python3 tools/test-tone.py
       - name: iOS bridge and staging check

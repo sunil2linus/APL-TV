@@ -1178,16 +1178,48 @@
     function unhide(key) { var h = hiddenMap(); delete h[key]; TV.save("hidden", h); fire("hidden"); }
 
     /* Resume points: id -> { pos, dur, at, item id, series episode } (seconds) */
+    var watchedArch = Object.create(null);
+    var watchedArchKey = "";
+    function archKey() { return TV.profileKey ? TV.profileKey("watchedArchive") : "watchedArchive"; }
+    function loadWatchedArchive() {
+        var k = archKey();
+        watchedArchKey = k;
+        watchedArch = Object.create(null);
+        if (!TV.idb || !TV.idb.get) return;
+        try {
+            TV.idb.get(k).then(function (arr) {
+                if (watchedArchKey !== k || !Array.isArray(arr)) return;
+                for (var i = 0; i < arr.length; i++) if (arr[i]) watchedArch[arr[i]] = 1;
+            }, function () {});
+        } catch (e) {}
+    }
+    function saveWatchedArchive() {
+        if (!TV.idb || !TV.idb.set) return;
+        try { TV.idb.set(archKey(), Object.keys(watchedArch)); } catch (e) {}
+    }
+    function watchedArchiveHas(key) { return !!(key && watchedArch[key]); }
+    loadWatchedArchive();
+
+    function manualMap() { return TV.load("manualWatched", {}) || {}; }
+    function manualWatchedOf(key) { return (key && manualMap()[key]) || null; }
+    function recordManualWatched(keys, on, at) {
+        var m = manualMap(), all;
+        for (var i = 0; i < keys.length; i++) m[keys[i]] = { on: !!on, at: at };
+        all = Object.keys(m);
+        if (all.length > 1500) all.sort(function (a, b) { return (m[a].at || 0) - (m[b].at || 0); }).slice(0, all.length - 1500).forEach(function (k) { delete m[k]; });
+        TV.save("manualWatched", m);
+    }
+
     function resumes() { return TV.load("resume", {}) || {}; }
     /* (id2, info2): a second one in the same write (an episode and its series: the whole history is written each time) */
-    function setResume(id, info, id2, info2) {
-        var r = resumes();
-        putResume(r, id, info);
-        if (id2) putResume(r, id2, info2);
+    function setResume(id, info, id2, info2, opts) {
+        var r = resumes(), remoteAt = opts && opts.remoteAt;
+        putResume(r, id, info, remoteAt);
+        if (id2) putResume(r, id2, info2, remoteAt);
         trimResumes(r);
         TV.save("resume", r);
     }
-    function putResume(r, id, info) {
+    function putResume(r, id, info, remoteAt) {
         if (info && info.item) keepVirtual(info.item);
         if (!info) delete r[id];
         else {
@@ -1195,36 +1227,72 @@
             // Keep evidence of a completed movie when playback restarts near the beginning.
             if (prior && !prior.manual && !info.series && !info.ep &&
                 (prior.replayed || (prior.done && info.dur > 0 && info.pos < info.dur * 0.2))) info.replayed = true;
-            info.at = Date.now(); r[id] = info;
+            var ts = (typeof remoteAt === "number" && isFinite(remoteAt) && remoteAt > 0) ? remoteAt
+                : (typeof info.remoteAt === "number" && isFinite(info.remoteAt) && info.remoteAt > 0) ? info.remoteAt : 0;
+            if (ts > 0) { info.at = ts; info.remoteAt = ts; }
+            else info.at = Date.now();
+            r[id] = info;
         }
     }
     function trimResumes(r) {
         var keys = Object.keys(r);
-        if (keys.length > 1500) keys.sort(function (a, b) { return r[a].at - r[b].at; }).slice(0, keys.length - 1500).forEach(function (k) { delete r[k]; });
+        if (keys.length <= 1500) return;
+        var over = keys.length - 1500;
+        var doneKeys = [], activeKeys = [], i, k, archived = false;
+        for (i = 0; i < keys.length; i++) {
+            k = keys[i];
+            if (r[k] && r[k].done) doneKeys.push(k);
+            else activeKeys.push(k);
+        }
+        if (doneKeys.length) {
+            doneKeys.sort(function (a, b) { return (r[a].at || 0) - (r[b].at || 0); });
+            var take = Math.min(over, doneKeys.length);
+            for (i = 0; i < take; i++) {
+                watchedArch[doneKeys[i]] = 1;
+                delete r[doneKeys[i]];
+                archived = true;
+            }
+            over -= take;
+        }
+        if (over > 0 && activeKeys.length) {
+            activeKeys.sort(function (a, b) { return (r[a].at || 0) - (r[b].at || 0); });
+            for (i = 0; i < Math.min(over, activeKeys.length); i++) delete r[activeKeys[i]];
+        }
+        if (archived) saveWatchedArchive();
     }
     function resumeOf(id) { return resumes()[id] || null; }
-    function isDone(id) { var e = resumes()[id]; return !!(e && e.done); }
+    function isDone(id) { var e = resumes()[id]; return e ? !!e.done : !!watchedArch[id]; }
     /* A movie's or an episode's tick: APL TV's own resume point when it has one, else what the media server
        said (js/media.js srvDone: the catalog and the movie's page for a movie, the series page for an episode) */
-    function watched(item, ep) { var e = resumes()[ep ? item.id + "|" + ep.id : item.id]; return e ? !!e.done : !!(ep || item).srvDone; }
+    function watched(item, ep) {
+        var key = ep ? item.id + "|" + ep.id : item.id, e = resumes()[key];
+        return e ? !!e.done : (watchedArch[key] ? true : !!(ep || item).srvDone);
+    }
     /* Marked by hand (OK held): watched or not, a movie, an episode, or many episodes at once */
     function markWatched(item, eps, on) {
-        var r = resumes(), list = eps && eps.length ? eps : [null], keys = [];
+        var r = resumes(), list = eps && eps.length ? eps : [null], keys = [], now = Date.now(), archChanged = false;
         // a movie ticked from the server's answer (js/media.js srvDone, kept in the saved catalog): unticked
         // there too, so it does not come back when the app starts again
         var resave = !on && !(eps && eps.length) && item.srvDone && cats[item.src];
         list.forEach(function (ep) {
             var k = ep ? item.id + "|" + ep.id : item.id;
             keys.push(k);
-            if (on) r[k] = { pos: 1, dur: 1, item: item.id, ep: ep ? ep.id : null, done: true, manual: true, at: Date.now() };
-            else { delete r[k]; (ep || item).srvDone = false; }
+            if (on) r[k] = { pos: 1, dur: 1, item: item.id, ep: ep ? ep.id : null, done: true, manual: true, at: now };
+            else {
+                delete r[k];
+                if (watchedArch[k]) { delete watchedArch[k]; archChanged = true; }
+                (ep || item).srvDone = false;
+            }
         });
+        recordManualWatched(keys, on, now);
         trimResumes(r);
         TV.save("resume", r);
+        if (archChanged) saveWatchedArchive();
         fire("resume", [item.id]);
         if (resave) TV.idb.set("catm:" + item.src, pack(cats[item.src].movies, "movies", item.src));
         // the same on your Jellyfin or Emby server (js/media.js; other sources: nothing)
         if (TV.media && TV.media.played) TV.media.played(item, eps, on).then(function (ok) { if (ok && on) serverHas(keys); });
+        if (TV.traktSync && TV.traktSync.onManualWatched) TV.traktSync.onManualWatched(item, eps, on, now);
     }
     /* Your media server took these (it answered): if it drops one later (marked unwatched there), so does APL TV */
     function serverHas(keys) {
@@ -1234,22 +1302,58 @@
     }
     /* Out of "Continue Watching" (OK held): where you were is forgotten, what you finished stays ticked */
     function forget(item) {
-        var r = resumes();
+        var r = resumes(), now = Date.now();
         Object.keys(r).forEach(function (k) { if ((k === item.id || k.indexOf(item.id + "|") === 0) && !(r[k] && r[k].done && k !== item.id)) delete r[k]; });
         TV.save("resume", r);
-        // only a media server's resume points can bring it back (syncResumes): nothing to keep for the others
-        var src = sourceOf(item);
-        if (src && src.type === "jellyfin") {
-            var f = forgotten(), keys;
-            f[item.id] = Date.now();
-            keys = Object.keys(f);
-            if (keys.length > 500) keys.sort(function (a, b) { return f[a] - f[b]; }).slice(0, keys.length - 500).forEach(function (k) { delete f[k]; });
-            TV.save("resumeForgot", f);
-        }
+        var f = forgotten(), keys;
+        f[item.id] = now;
+        keys = Object.keys(f);
+        if (keys.length > 500) keys.sort(function (a, b) { return f[a] - f[b]; }).slice(0, keys.length - 500).forEach(function (k) { delete f[k]; });
+        TV.save("resumeForgot", f);
         fire("resume", [item.id]);
+        if (TV.traktSync && TV.traktSync.onForget) TV.traktSync.onForget(item, now);
     }
     /* When each title was taken out of Continue Watching: a media server's older resume point does not bring it back */
     function forgotten() { return TV.load("resumeForgot", {}) || {}; }
+    function forgottenAt(itemId) { return (itemId && forgotten()[itemId]) || 0; }
+    /* Apply remote Trakt watched/playback entries without triggering Jellyfin/Emby or outbound Trakt loops */
+    function setTraktResumes(entries) {
+        if (!Array.isArray(entries) || !entries.length) return false;
+        var r = resumes(), changedIds = [], seen = Object.create(null), changed = false, archChanged = false;
+        for (var i = 0; i < entries.length; i++) {
+            var e = entries[i];
+            if (!e || !e.key) continue;
+            if (e.clear) {
+                if (r[e.key]) { delete r[e.key]; changed = true; }
+                if (watchedArch[e.key]) { delete watchedArch[e.key]; archChanged = true; changed = true; }
+            } else {
+                var prev = r[e.key];
+                var rec = {
+                    pos: e.pos || 0,
+                    dur: e.dur || 0,
+                    item: e.item,
+                    ep: e.ep || null,
+                    trakt: true
+                };
+                if (prev && prev.srv) rec.srv = true;
+                if (e.done) rec.done = true;
+                if (e.series) rec.series = true;
+                if (e.upNext) rec.upNext = true;
+                if (e.epLabel) rec.epLabel = e.epLabel;
+                if (e.replayed) rec.replayed = true;
+                if (typeof e.progressPct === "number" && isFinite(e.progressPct)) rec.progressPct = e.progressPct;
+                putResume(r, e.key, rec, e.remoteAt);
+                changed = true;
+            }
+            if (e.item && !seen[e.item]) { seen[e.item] = 1; changedIds.push(e.item); }
+        }
+        if (!changed) return false;
+        trimResumes(r);
+        TV.save("resume", r);
+        if (archChanged) saveWatchedArchive();
+        fire("resume", changedIds.length ? changedIds : undefined);
+        return true;
+    }
     /* After a video: the rows and covers that show progress are drawn again */
     function resumeChanged() { fire("resume"); }
     /* What your Jellyfin or Emby server knows (js/media.js), title by title: the most recent of the server's
@@ -1754,6 +1858,7 @@
        categories. The catalog itself (and every Stremio / TMDB cache) is shared and stays. */
     if (TV.profiles) TV.profiles.onChange(function () {
         chanIdsMemo = null;
+        loadWatchedArchive();
         applyOff();
         groupCache = {};
         fire("catalog");
@@ -1780,6 +1885,7 @@
         myList: myList, inMyList: inMyList, toggleMyList: toggleMyList,
         setResume: setResume, resumeOf: resumeOf, continueWatching: continueWatching, isDone: isDone, watched: watched, markWatched: markWatched, recentlyWatched: recentlyWatched,
         forget: forget, resumeChanged: resumeChanged, syncResumes: syncResumes, serverHas: serverHas,
+        setTraktResumes: setTraktResumes, manualWatchedOf: manualWatchedOf, forgottenAt: forgottenAt, watchedArchiveHas: watchedArchiveHas,
         isHidden: isHidden, setHidden: setHidden, preferVersion: preferVersion, setCatOff: setCatOff, setGroupOff: setGroupOff, groupLabel: groupLabel, editData: editData, renameChannel: renameChannel, applyPhoneEdit: applyPhoneEdit, offGroups: offGroups, offCats: offCats, hiddenList: hiddenList, unhide: unhide, isChanHidden: isChanHidden, setChanHidden: setChanHidden, hiddenChanList: hiddenChanList, unhideChan: unhideChan, versionKey: versionKey,
         buildThemes: buildThemes, checkTheme: checkTheme, themesOn: themesOn, catNameHidden: catNameHidden,
         itemsIn: itemsIn, vodUrl: vodUrl, vodInfo: vodInfo, seriesInfo: seriesInfo, search: search,

@@ -358,9 +358,10 @@
     function purgePersonalCaches(pid) {
         try {
             if (TV.idb && TV.idb.del) {
-                ["trakt:private:" + pid, "traktq:" + pid, "traktw:" + pid].forEach(function (k) { TV.idb.del(k); });
+                ["trakt:private:" + pid, "traktq:" + pid, "traktq:" + pid + ":" + ACCOUNT_ID, "traktSyncState:" + pid, "traktw:" + pid].forEach(function (k) { TV.idb.del(k); });
             }
         } catch (e) {}
+        try { if (TV.traktSync && TV.traktSync.onDisconnect) TV.traktSync.onDisconnect(pid); } catch (e3) {}
         try { if (TV.trakt && TV.trakt.purgePersonal) TV.trakt.purgePersonal(pid); } catch (e2) {}
     }
     function disconnect(opts) {
@@ -484,9 +485,13 @@
     TV.traktAccount = {
         isConnected: isConnected,
         username: function () { var c = isKids() ? null : readCreds(profileId()); return (c && c.username) || ''; },
-        lastSync: function () { return 0; },
-        pendingCount: function () { return 0; },
-        syncNow: function (cb) { if (typeof cb === 'function') setTimeout(function () { cb(null, { synced: 0 }); }, 0); return Promise.resolve({ synced: 0 }); },
+        lastSync: function () { return (TV.traktSync && TV.traktSync.lastSync) ? TV.traktSync.lastSync() : 0; },
+        pendingCount: function () { return (TV.traktSync && TV.traktSync.pendingCount) ? TV.traktSync.pendingCount() : 0; },
+        syncNow: function (cb) {
+            if (TV.traktSync && TV.traktSync.syncNow) return TV.traktSync.syncNow(cb);
+            if (typeof cb === 'function') setTimeout(function () { cb(null, { synced: 0 }); }, 0);
+            return Promise.resolve({ synced: 0 });
+        },
         status: status,
         onChange: onChange,
         getOpts: getOpts,

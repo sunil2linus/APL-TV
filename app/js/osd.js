@@ -981,6 +981,10 @@
         var o = vod;
         if (!o || !TV.detail || !TV.detail.playVersion) return;
         var pos = TV.player.position(), old = o.item, ep = o.ep;
+        if (TV.traktSync && o._traktSession) {
+            o._switchingVersion = true;
+            TV.traktSync.onSeekOrSwitch(o._traktSession, "version");
+        }
         v.versions = old.versions;
         D.preferVersion(v);
         TV.log("version switched for the sound");
@@ -1087,6 +1091,7 @@
                 run: function () {
                     if (mode !== "vod" || TV.player.comparisonEngine() !== engine) return;
                     lastSeekAt = Date.now();  // this intentional restart is not a bandwidth stall
+                    if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onSeekOrSwitch(vod._traktSession, "engine");
                     if (!TV.player.comparePlayer(engine, subsOn && !ext)) return;
                     closePop();
                 }
@@ -1765,6 +1770,8 @@
     /* ---------- movies and episodes ---------- */
     function vodPlay(o) {
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false; ownLines = [];
+        o._traktSession = o._traktSession || (TV.traktSync && TV.traktSync.createSession ? TV.traktSync.createSession(o) : null);
+        o._switchingVersion = false;
         clearBufPill();
         clearSkipPill();
         if (TV.stremio) {
@@ -1915,7 +1922,12 @@
                 checkSkipPill();
                 if (curMs > 0 && curMs > lastPosMs) {
                     lastPosMs = curMs;
-                    if (++playedFrames >= 3) popts.quickFail = false;
+                    if (++playedFrames >= 3) {
+                        popts.quickFail = false;
+                        if (playedFrames === 3 && !o._isPlaceholder && TV.traktSync && o._traktSession) {
+                            TV.traktSync.onConfirmedStart(o._traktSession, curMs / 1000, TV.player.duration ? TV.player.duration() : 0);
+                        }
+                    }
                 }
             },
             onSubtitle: function (s) { if (s && s.text && !ext && ownLines.length < 200 && ownLines[ownLines.length - 1] !== s.text) ownLines.push(s.text); if (subsOn && !ext) showSub(s); },
@@ -2372,7 +2384,15 @@
     function finish(keepPlayer) {
         var last = ch;
         if (tsh) tsLive();                                // the picture under Live TV is live again
-        if (mode === "vod") { save(false); tell("stop"); if (!keepPlayer) TV.player.stop(); D.resumeChanged(); }
+        if (mode === "vod") {
+            save(false);
+            tell("stop");
+            if (TV.traktSync && vod && vod._traktSession) {
+                TV.traktSync.onStopOrFinish(vod._traktSession, TV.player.position(), TV.player.duration(), !!vod.ended, !!vod._switchingVersion);
+            }
+            if (!keepPlayer) TV.player.stop();
+            D.resumeChanged();
+        }
         stopExt(); clearTimeout(subTimer); putSub(""); clearBufPill();     // no subtitle line left on screen after the video
         closeOsd();
         if (TV.pushShelf) TV.pushShelf();
@@ -2478,9 +2498,13 @@
                 if (shown && !scrub && vb && vb.tabs.length) { zone = "tabs"; tabIndex = vod.next && vod.prev ? 1 : 0; TV.sound.tick(); drawVod(); show(0); return; }
                 drawVod(); show(); return;
             case K.INFO: drawVod(); if (!scrub) openPop("info"); else show(); return;
-            case K.PLAY: TV.player.resume(); drawVod(); show(); return;
-            case K.PAUSE: TV.player.pause(); drawVod(); show(0); return;
-            case K.PLAYPAUSE: TV.player.toggle(); drawVod(); show(); return;
+            case K.PLAY: TV.player.resume(); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(); return;
+            case K.PAUSE: TV.player.pause(); save(false); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); drawVod(); show(0); return;
+            case K.PLAYPAUSE:
+                TV.player.toggle();
+                if (TV.player.state() === "PAUSED") { save(false); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); }
+                else if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+                drawVod(); show(); return;
             case K.STOP: finish(); return;
             case K.NEXT: if (vod && vod.next) goEpisode(vod.next); return;
             case K.PREV: if (vod && vod.prev) goEpisode(vod.prev); return;
@@ -2538,7 +2562,10 @@
                 return;
             }
             if (scrub) { commitSeek(); return; }
-            TV.player.toggle(); drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 1500);
+            TV.player.toggle();
+            if (TV.player.state() === "PAUSED") { save(false); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); }
+            else if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+            drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 1500);
         },
         canHold: function () { return !root.classList.contains("has-list") && !scrub && !pop && (zone === "track" || zone === "live"); },
         longOk: function () { if (mode === "live") liveMenu(); else vodMenu(); }
@@ -2570,8 +2597,17 @@
         }
     };
 
+    if (global.document && global.document.addEventListener) {
+        global.document.addEventListener("visibilitychange", function () {
+            if (global.document.hidden && open && mode === "vod" && vod) {
+                save(false);
+                if (TV.traktSync && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration());
+            }
+        });
+    }
+
     TV.osd = {
-        live: live, vod: vodPlay, isOpen: function () { return open; }, buffering: buffering, error: error, number: number,
+        live: live, vod: vodPlay, isOpen: function () { return open; }, activeVod: function () { return open && mode === "vod" ? vod : null; }, buffering: buffering, error: error, number: number,
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
         previewTouchSeek: previewTouchSeek, endTouchSeek: endTouchSeek,

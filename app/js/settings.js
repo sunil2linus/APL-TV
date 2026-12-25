@@ -98,9 +98,50 @@
                 A.setOpt(key, now); redraw();
             } });
         }
-        optRow("scrobble", "Report Live Playback (Scrobble)", "Tell Trakt what you are watching while it plays.");
-        optRow("history", "Sync Watch History", "Send what you finish watching to Trakt.");
-        optRow("resume", "Sync Resume Progress", "Share where you stopped so you can resume elsewhere.");
+        function promptFirstSync(key) {
+            var S = TV.traktSync;
+            if (!S || (S.hasFirstSync && S.hasFirstSync())) {
+                A.setOpt(key, true);
+                if (S && S.syncNow) S.syncNow(function () { redraw(); });
+                redraw();
+                return;
+            }
+            var pv = S.previewFirstSync ? S.previewFirstSync() : Promise.resolve({});
+            pv.then(function (p) {
+                p = p || {};
+                var msg = "Local profile has " + (p.localWatched || 0) + " watched and " + (p.localResume || 0) + " in-progress items. " +
+                    "Default imports compatible Trakt state while preserving your local history without uploading old watches.";
+                TV.alert({
+                    title: "First-Time Trakt Sync",
+                    message: msg,
+                    buttons: [
+                        { label: "Import & Keep Local (Recommended)", run: function () {
+                            A.setOpt(key, true);
+                            S.completeFirstSync("import_preserve_local").then(function () { redraw(); }, function () { redraw(); });
+                            redraw();
+                        } },
+                        { label: "Import & Upload Local History", run: function () {
+                            A.setOpt(key, true);
+                            S.completeFirstSync("import_and_upload").then(function () { redraw(); }, function () { redraw(); });
+                            redraw();
+                        } },
+                        { label: "Cancel" }
+                    ]
+                });
+            }, function () { A.setOpt(key, true); redraw(); });
+        }
+        optRow("scrobble", "Report Live Playback (Scrobble)", "Tell Trakt what you are watching while it plays. Note: Trakt records pauses as playback progress and completions (>=80%) in Trakt watch history.", function () {
+            TV.alert({
+                title: "Enable Live Playback Scrobbling?",
+                message: "Trakt automatically records scrobble pauses as playback progress and >=80% completions in your Trakt watch history. Existing local history is not uploaded.",
+                buttons: [
+                    { label: "Enable Scrobbling", run: function () { A.setOpt("scrobble", true); redraw(); } },
+                    { label: "Cancel" }
+                ]
+            });
+        });
+        optRow("history", "Sync Watch History", "Sync finished movies and episodes with Trakt.", function () { promptFirstSync("history"); });
+        optRow("resume", "Sync Resume Progress", "Share where you stopped so you can resume elsewhere.", function () { promptFirstSync("resume"); });
         optRow("watchlistLink", "Link Aura My List & Trakt Watchlist", "Keep My List and your Trakt Watchlist in step. You review and confirm before anything is imported or exported.", function () {
             var pv = null;
             try { pv = TV.trakt.previewWatchlistLink ? TV.trakt.previewWatchlistLink() : null; } catch (e) {}
