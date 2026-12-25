@@ -839,9 +839,11 @@
             if (!glide) return;
             if (!visible || document.hidden || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") { finishGlide(); return; }
             lastKey = TV.keyAt = Date.now();
-            // Integrate distance, preserving the unused part of a frame at a row boundary.
+            // Integrate distance with a gentle ramp-in so row titles stay readable while gliding.
             // Cap long frames so a stall never sends focus flying past the user.
-            var step = Math.max(0, Math.min(50, now - g.time)) * 2.7;
+            var dt = Math.max(0, Math.min(50, now - g.time));
+            var ramp = Math.min(1, Math.max(0, (now - g.start) / 260));
+            var step = dt * (0.9 + 0.7 * ramp);
             g.time = now;
             g.y -= g.dir * step;
             while (true) {
@@ -876,7 +878,8 @@
             var values = matrix.slice(matrix.indexOf("(") + 1, -1).split(",");
             var y = parseFloat(values[values.length === 16 ? 13 : 5]);
             if (!isFinite(y)) y = anchor;
-            glide = { dir: dir, y: y, anchor: anchor, target: rowY(next), time: global.performance.now() };
+            var tNow = global.performance.now();
+            glide = { dir: dir, y: y, anchor: anchor, target: rowY(next), time: tNow, start: tNow };
             page.classList.add("is-gliding");        // css/tv2.css sec 12b: no lean on every row passed
             page.style.transition = "none";
             page.style.transform = "translate3d(0, " + y + "px, 0)";
