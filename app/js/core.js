@@ -337,7 +337,9 @@
     };
     TV.redact = function (s) {
         return String(s)
-            .replace(/(username|password|user|pass|token|key|api_key)=([^&\s"]+)/gi, "$1=***")
+            .replace(/(username|password|user|pass|token|key|api_key|access_token|refresh_token|device_code|user_code)=([^&\s"]+)/gi, "$1=***")
+            .replace(/Bearer\s+[^\s"]+/gi, "Bearer ***")
+            .replace(/(["']?(?:trakt-api-key|access_token|refresh_token|device_code|user_code)["']?\s*[:=]\s*["']?)([^&\s"',}]+)/gi, "$1***")
             .replace(/\/(live|movie|series|timeshift)\/[^\/\s"]+\/[^\/\s"]+\//gi, "/$1/***/***/")
             .replace(/\/\/[^\/\s"@]+:[^\/\s"@]+@/g, "//***@");
     };
@@ -469,11 +471,19 @@
                 x.onreadystatechange = function () {
                     if (x.readyState !== 4 || done) return;
                     done = true; clearTimeout(timer);
-                    var after = "";
-                    if (x.status === 429 || x.status === 503) {
-                        try { after = x.getResponseHeader("Retry-After") || ""; } catch (ignored) {}
+                    var hdr = function (name) { try { return x.getResponseHeader(name) || ""; } catch (ignored) { return ""; } };
+                    var after = (x.status === 429 || x.status === 503) ? hdr("Retry-After") : "";
+                    var res = { status: x.status, retryAfter: after, text: opts.type ? null : x.responseText, body: opts.type ? x.response : null, url: x.responseURL || url };
+                    if (opts.wantHeaders) {
+                        res.headers = {
+                            retryAfter: after || hdr("Retry-After"),
+                            page: hdr("X-Pagination-Page"),
+                            limit: hdr("X-Pagination-Limit"),
+                            pageCount: hdr("X-Pagination-Page-Count"),
+                            itemCount: hdr("X-Pagination-Item-Count")
+                        };
                     }
-                    resolve({ status: x.status, retryAfter: after, text: opts.type ? null : x.responseText, body: opts.type ? x.response : null, url: x.responseURL || url });
+                    resolve(res);
                 };
                 if (opts.onprogress) x.onprogress = opts.onprogress;
                 x.send(opts.body || null);

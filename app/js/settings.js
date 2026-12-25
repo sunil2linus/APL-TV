@@ -631,8 +631,130 @@
             };
         }
         var cfg = hc.get() || {}, cats = cfg.categories || [], langs = cfg.languages || [], rows = [];
+        function traktSortLabel(s) {
+            if (s === "popularity") return "TMDB Popularity";
+            if (s === "released") return "Release Date";
+            if (s === "imdb") return "IMDb Rating";
+            if (s === "added") return "Recently Added";
+            return "Creator's Original Order";
+        }
+        function fmtTraktAgo(ts) {
+            if (!ts) return "Not yet refreshed";
+            var mins = Math.max(0, Math.round((Date.now() - ts) / 60000));
+            if (mins < 1) return "Updated just now";
+            if (mins < 60) return "Updated " + mins + "m ago";
+            var hrs = Math.round(mins / 60);
+            if (hrs < 24) return "Updated " + hrs + "h ago";
+            return "Updated " + Math.round(hrs / 24) + "d ago";
+        }
         rows.push({ section: "Home Categories (in display order)" });
         cats.forEach(function (c, idx) {
+            if (c.kind === "trakt") {
+                var tName = (hc.traktRowLabel && hc.traktRowLabel(c)) || c.nameOverride || c.listName || "Trakt List";
+                var tMedia = c.media || "both";
+                var tSort = c.sort || "original";
+                var tAvail = c.availableOnly !== false;
+                rows.push({
+                    label: (idx + 1) + ". " + tName + " (Trakt)",
+                    value: hcTypeLabel(tMedia) + " \u00B7 " + traktSortLabel(tSort),
+                    acc: "chevron",
+                    desc: (c.creator ? ("Public Trakt list by " + c.creator + ". ") : "Trakt list row. ") + "Rename, reorder, sort, filter, refresh, or remove from Home.",
+                    run: function () {
+                        var items = [];
+                        items.push({
+                            label: "Rename",
+                            run: function () {
+                                TV.prompt({
+                                    title: "Rename Row",
+                                    message: "Choose a custom name for this Home row.",
+                                    value: c.nameOverride || c.listName || "",
+                                    placeholder: c.listName || "Trakt List",
+                                    onOk: function (val) {
+                                        hc.updateTraktRow(c.rowId, { nameOverride: String(val || "").trim() });
+                                        redraw();
+                                    }
+                                });
+                            }
+                        });
+                        if (c.nameOverride) {
+                            items.push({
+                                label: "Reset Name",
+                                run: function () {
+                                    hc.updateTraktRow(c.rowId, { nameOverride: "" });
+                                    redraw();
+                                }
+                            });
+                        }
+                        if (idx > 0) items.push({ label: "Move Up", icon: "sort", run: function () { hc.move(idx, -1); redraw(); } });
+                        if (idx < cats.length - 1) items.push({ label: "Move Down", icon: "sort", run: function () { hc.move(idx, 1); redraw(); } });
+                        items.push({
+                            label: "Title Order: " + traktSortLabel(tSort),
+                            run: function () {
+                                TV.menu("Title Order", [
+                                    { label: "Creator's Original Order", check: tSort === "original", run: function () { hc.updateTraktRow(c.rowId, { sort: "original" }); redraw(); } },
+                                    { label: "TMDB Popularity", check: tSort === "popularity", run: function () { hc.updateTraktRow(c.rowId, { sort: "popularity" }); redraw(); } },
+                                    { label: "Release Date", check: tSort === "released", run: function () { hc.updateTraktRow(c.rowId, { sort: "released" }); redraw(); } },
+                                    { label: "IMDb Rating", check: tSort === "imdb", run: function () { hc.updateTraktRow(c.rowId, { sort: "imdb" }); redraw(); } },
+                                    { label: "Recently Added", check: tSort === "added", run: function () { hc.updateTraktRow(c.rowId, { sort: "added" }); redraw(); } }
+                                ]);
+                            }
+                        });
+                        items.push({
+                            label: "Media Type: " + hcTypeLabel(tMedia),
+                            run: function () {
+                                TV.menu("Media Type", [
+                                    { label: "Movies & Series", check: tMedia === "both", run: function () { hc.updateTraktRow(c.rowId, { media: "both" }); redraw(); } },
+                                    { label: "Movies Only", check: tMedia === "movies", run: function () { hc.updateTraktRow(c.rowId, { media: "movies" }); redraw(); } },
+                                    { label: "Series Only", check: tMedia === "series", run: function () { hc.updateTraktRow(c.rowId, { media: "series" }); redraw(); } }
+                                ]);
+                            }
+                        });
+                        items.push({
+                            label: "Hide Watched: " + (c.hideWatched ? "On" : "Off"),
+                            check: !!c.hideWatched,
+                            run: function () { hc.updateTraktRow(c.rowId, { hideWatched: !c.hideWatched }); redraw(); }
+                        });
+                        items.push({
+                            label: "Available Only: " + (tAvail ? "On" : "Off"),
+                            check: tAvail,
+                            run: function () { hc.updateTraktRow(c.rowId, { availableOnly: !tAvail }); redraw(); }
+                        });
+                        items.push({
+                            label: "Refresh Row",
+                            run: function () {
+                                if (!TV.trakt || !TV.trakt.refreshRow) { TV.toast("Trakt refresh unavailable"); return; }
+                                TV.toast("Refreshing " + tName + "\u2026");
+                                TV.trakt.refreshRow(c, true).then(function (r) {
+                                    if (r && r.cooledDown) TV.toast(fmtTraktAgo(r.lastUpdated));
+                                    else if (r && r.offline) TV.toast("Offline \u00B7 " + fmtTraktAgo(r.lastUpdated));
+                                    else TV.toast(fmtTraktAgo((r && r.lastUpdated) || Date.now()));
+                                    if (TV.views && TV.views.home && TV.views.home.changed) TV.views.home.changed();
+                                    redraw();
+                                }, function () {
+                                    TV.toast("Could not refresh " + tName);
+                                });
+                            }
+                        });
+                        items.push({
+                            label: "Remove Row",
+                            icon: "trash",
+                            danger: true,
+                            run: function () {
+                                TV.alert({
+                                    title: "Remove " + tName + "?",
+                                    message: "This removes only the Home row in Aura TV and does not change the list on Trakt.",
+                                    buttons: [
+                                        { label: "Remove Row", run: function () { hc.removeTraktRow(c.rowId); redraw(); } },
+                                        { label: "Cancel", run: function () {} }
+                                    ]
+                                });
+                            }
+                        });
+                        TV.menu(tName, items);
+                    }
+                });
+                return;
+            }
             if (c.kind === "service") {
                 var sName = (hc.serviceName && hc.serviceName(c.id)) || ("Service " + c.id);
                 rows.push({
@@ -775,6 +897,23 @@
                 TV.menu("Add Collection", avail.map(function (col) {
                     return { label: col.name, run: function () { hc.addCollection(col.id); redraw(); } };
                 }));
+            }
+        });
+        if (!(TV.profiles && TV.profiles.isKids && TV.profiles.isKids())) rows.push({
+            label: "+ Add Trakt List",
+            icon: "plus",
+            acc: "chevron",
+            desc: "Browse public Popular, Trending, or searched Trakt lists and add them as customizable Home rows.",
+            run: function () {
+                if (TV.trakt && TV.trakt.configured && TV.trakt.configured()) {
+                    TV.trakt.openPicker(function () { redraw(); });
+                } else {
+                    TV.alert({
+                        title: "Trakt Not Configured",
+                        message: "A Trakt public Client ID is not configured in this build.",
+                        buttons: [{ label: "OK", run: function () {} }]
+                    });
+                }
             }
         });
         rows.push({ section: "Home Rows" });
@@ -2220,6 +2359,13 @@
     TV.views = TV.views || {};
     TV.views.settings = view;
     TV.settings = TV.settings || {};
+    TV.settings.openSources = function () {
+        if (TV.profiles && TV.profiles.settingsLocked()) { TV.profiles.unlock(TV.settings.openSources); return; }
+        var cur = pages[pages.length - 1];
+        if (cur && cur.onLeave) cur.onLeave();
+        pages = [mainPage()];
+        TV.shell.go("settings", true);
+    };
     TV.settings.openHomeConfig = function () {
         if (!TV.homeConfig) return;
         if (TV.profiles && TV.profiles.settingsLocked()) { TV.profiles.unlock(TV.settings.openHomeConfig); return; }

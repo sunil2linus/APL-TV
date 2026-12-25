@@ -223,6 +223,7 @@
                 box._afterSwipe = null;
                 resume();
             }
+            if (visible && dirty && !glide && !TV.waveMoving && !TV.touchMoving) render();
         });
         /* Auto-scroll a synopsis that exceeds 4 lines: wait 10 s, scroll slowly (~18 px/s), pause 4 s at bottom, loop */
         function stopPlotScroll(box) {
@@ -508,6 +509,7 @@
                 if (c._item === was) c._item = it;
             }
             c._vodItem = it;
+            if (c.classList) c.classList.toggle("is-unmatched", !!(it && it._unmatched));
         }
         function addRow(row) {
             var items = rowItems(row), kind = row.kind || "poster";
@@ -520,7 +522,10 @@
                 make: function (it) {
                     var mk = (s && s._row) || row;
                     var c = it.seeAll ? seeAllCard(it) : mk.make ? mk.make(it) : TV.card.poster(it);
-                    if (c) c._vodItem = it;
+                    if (c) {
+                        c._vodItem = it;
+                        if (c.classList) c.classList.toggle("is-unmatched", !!(it && it._unmatched));
+                    }
                     if (c && it.seeAll) it._countEl = c.querySelector(".card__seeall");
                     return c;
                 },
@@ -537,6 +542,7 @@
                 }
             });
             s._title = row.title;
+            s._key = row.key || "";
             s._row = row;
             s.walkEnd = true;               // a finger's drag can bring every title to the focus (js/ui.js setScrollPx)
             if (kind === "poster") s._seeAll = items[items.length - 1];
@@ -588,7 +594,7 @@
            place); only a row that changed is made again, and the hero only when its titles changed. Making the whole
            page again at each change (My List, a title found) reloaded every poster and flickered the page. */
         var rowCache = {}, heroSig = "";
-        function rowKey(row) { return (row.kind || "poster") + "|" + row.title; }
+        function rowKey(row) { return (row.kind || "poster") + "|" + (row.key || row.title); }
         // a title's id, and its name and picture: a row whose titles stay but one of them was corrected is not "the same"
         function itemSig(x) { return (x.id || (x.item && x.item.id) || "") + (x.item ? "" : "~" + (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || "")); }
         function itemsSig(items) { return (items || []).map(itemSig).join(","); }
@@ -627,6 +633,11 @@
                 // a poster row with titles added or moved: the same row, its covers kept by title (only new ones made)
                 if (!s && was && (row.kind || "poster") === "poster" && was.strip.setItems && (row.items || []).length) {
                     s = was.strip; s._row = row;
+                    if (s._title !== row.title) {
+                        s._title = row.title;
+                        var tEl0 = s.root && s.root.querySelector(".row__title");
+                        if (tEl0) tEl0.textContent = row.title;
+                    }
                     s.setItems(rowItems(row), reuseCard);
                     s._seeAll = s.items[s.items.length - 1];
                     delete oldCache[k];
@@ -636,6 +647,11 @@
                 }
                 if (s) {
                     delete oldCache[k];
+                    if (s._title !== row.title) {
+                        s._title = row.title;
+                        var tEl1 = s.root && s.root.querySelector(".row__title");
+                        if (tEl1) tEl1.textContent = row.title;
+                    }
                     // the See All card: the whole list behind it and its count, kept up to date in place
                     if (s._seeAll) {
                         s._seeAll.all = row.all || row.items; s._seeAll.def = row.def || null;
@@ -663,12 +679,12 @@
         var lastSig = "";
         function rowSig(rows) {
             return (rows || []).map(function (r) {
-                return r.title + ":" + itemsSig(r.items);
+                return (r.key || r.title) + ":" + itemsSig(r.items);
             }).join("|");
         }
         var listChanged = false;
         function render() {
-            if (glide) { dirty = true; return; }
+            if (glide || TV.waveMoving || TV.touchMoving) { dirty = true; return; }
             if (page && strips.length && TV.wakeDelay && TV.wakeDelay()) {
                 dirty = true;
                 if (!document.hidden) settle();
@@ -681,7 +697,7 @@
             if (cfg.start) cfg.start();
             cfg.data().then(function (d) {
                 if (mine !== token) return;
-                if (glide) { dirty = true; return; }
+                if (glide || TV.waveMoving || TV.touchMoving) { dirty = true; return; }
                 lastRows = d.rows || [];
                 var sig = rowSig(d.rows) + "|" + TV.taste.day();
                 if (sig === lastSig && strips.length) {
@@ -710,15 +726,15 @@
                 if (visible) paint();
             }, function (e) { TV.log(cfg.id + ": " + e.message); });
         }
-        /* where each row's focus is (by the row's title), to keep it when the rows are drawn again */
+        /* where each row's focus is (by the row's key/title), to keep it when the rows are drawn again */
         function where() {
             var at = {};
-            strips.forEach(function (s, i) { var c = s.current(); at[s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
+            strips.forEach(function (s, i) { var c = s.current(); at[s._key || s._title] = { id: c && (c.id || (c.item && c.item.id)), i: s.index, on: i === zone }; });
             return at;
         }
         function back(at) {
             strips.forEach(function (s, i) {
-                var w = at[s._title];
+                var w = at[s._key || s._title];
                 if (!w) return;
                 var j = -1;
                 s.items.forEach(function (c, k) { if (j < 0 && w.id && (c.id || (c.item && c.item.id)) === w.id) j = k; });
@@ -921,13 +937,34 @@
             if (visible && showsHero()) heroBackground(featured[heroIndex]);
             else if (zone >= 0 && visible) TV.bg("");            // the rows: the calm backdrop (bgSoon)
         }
+        function openUnmatchedPrompt(it, detailOpts) {
+            TV.alert({
+                title: (it && (it.title || it.name)) || "Unavailable",
+                message: "No playable source found for this title",
+                buttons: [
+                    {
+                        label: "Set Up Sources",
+                        run: function () {
+                            if (TV.settings && TV.settings.openSources) TV.settings.openSources();
+                            else if (TV.shell && TV.shell.go) TV.shell.go("settings", true);
+                        }
+                    },
+                    {
+                        label: "More Info",
+                        run: function () { TV.detail.open(it, detailOpts); }
+                    }
+                ]
+            });
+        }
         function activate(it) {
             if (!it) return;
             if (it.channel) { TV.live.play(it.channel, it.channels); return; }
             if (it.diag) { openDiag(); return; }
             if (it.seeAll) { openGrid(it); return; }
+            if (it._unmatched) { openUnmatchedPrompt(it); return; }
             if (it.newEp) { TV.detail.open(it.item, { playEp: { season: it.newEp.season, episode: it.newEp.episode, pos: 0 } }); return; }
             if (it.item) {
+                if (it.item._unmatched) { openUnmatchedPrompt(it.item); return; }
                 var liveR = (D.resumeOf && D.resumeOf(it.item.id)) || it.resume;
                 var startPos = liveR && !liveR.done ? (liveR.pos || 0) : 0;
                 if (it.item.kind === "movie") TV.detail.play(it.item, startPos);
@@ -1401,12 +1438,14 @@
         }
         var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);
         function openGridDetail(g, it) {
-            TV.detail.open(it, { onClose: function () {
+            var opts = { onClose: function () {
                 if (grid !== g || g.inPills || g.items[g.i] !== it) return;
                 var box = g.info, slot = box._slots && box._slots[box._cur];
                 // Detail may have populated the provider plot or the metadata cache.
                 if (!slot || !slot._pEl.textContent) gridInfo(g, it, true);
-            } });
+            } };
+            if (it && it._unmatched) { openUnmatchedPrompt(it, opts); return; }
+            TV.detail.open(it, opts);
         }
         function closeGrid() {
             if (!grid) return;

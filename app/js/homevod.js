@@ -113,10 +113,37 @@
     function kidsOn() { return !!(TV.profiles && TV.profiles.isKids()); }
     function pk(k) { return TV.profileKey ? TV.profileKey(k) : k; }
 
+    var TRAKT_SORTS = { original: 1, popularity: 1, released: 1, imdb: 1, added: 1 };
+    function traktRowLabel(c) {
+        if (!c) return "Trakt List";
+        var ov = String(c.nameOverride || "").trim();
+        if (ov) return ov;
+        var ln = String(c.listName || "").trim();
+        return ln || "Trakt List";
+    }
+    function makeTraktRowId() {
+        return "trakt_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+    }
     function cloneCat(c) {
         if (c.kind === "genre") return { kind: "genre", id: c.id, type: c.type || "both" };
         if (c.kind === "service") return { kind: "service", id: c.id, type: c.type || "both" };
         if (c.kind === "collection") return { kind: "collection", id: c.id };
+        if (c.kind === "trakt") {
+            return {
+                kind: "trakt",
+                rowId: String(c.rowId || ""),
+                listId: String(c.listId || ""),
+                scope: String(c.scope || "public"),
+                accountId: String(c.accountId || ""),
+                listName: String(c.listName || ""),
+                creator: String(c.creator || ""),
+                nameOverride: String(c.nameOverride || ""),
+                media: (c.media === "movies" || c.media === "series" || c.media === "both") ? c.media : "both",
+                sort: TRAKT_SORTS[c.sort] ? c.sort : "original",
+                hideWatched: !!c.hideWatched,
+                availableOnly: c.availableOnly !== false
+            };
+        }
         return { kind: "lang", code: c.code, type: c.type || "both", genres: (c.genres || []).slice() };
     }
     function cloneConfig(c) {
@@ -131,7 +158,7 @@
 
     function normalizeConfig(raw) {
         if (!raw || typeof raw !== "object") return cloneConfig(DEFAULT);
-        var seenLang = {}, seenGenre = {}, seenSvc = {}, seenCol = {}, cats = [];
+        var seenLang = {}, seenGenre = {}, seenSvc = {}, seenCol = {}, seenTrakt = {}, cats = [];
         function addLang(l) {
             if (!l || !l.code || !LANG_MAP[l.code] || seenLang[l.code]) return;
             seenLang[l.code] = 1;
@@ -166,12 +193,35 @@
             seenCol[cid] = 1;
             cats.push({ kind: "collection", id: cid });
         }
+        function addTrakt(tr) {
+            if (!tr || typeof tr !== "object") return;
+            var lid = String(tr.listId || "").trim();
+            if (!lid) return;
+            var rid = String(tr.rowId || "").trim() || makeTraktRowId();
+            if (seenTrakt[rid]) return;
+            seenTrakt[rid] = 1;
+            cats.push({
+                kind: "trakt",
+                rowId: rid,
+                listId: lid,
+                scope: String(tr.scope || "public"),
+                accountId: String(tr.accountId || ""),
+                listName: String(tr.listName || ""),
+                creator: String(tr.creator || ""),
+                nameOverride: String(tr.nameOverride || ""),
+                media: (tr.media === "movies" || tr.media === "series" || tr.media === "both") ? tr.media : "both",
+                sort: TRAKT_SORTS[tr.sort] ? tr.sort : "original",
+                hideWatched: !!tr.hideWatched,
+                availableOnly: tr.availableOnly !== false
+            });
+        }
         if (Array.isArray(raw.categories)) {
             raw.categories.forEach(function (c) {
                 if (!c || typeof c !== "object") return;
                 if (c.kind === "genre") addGenre(c);
                 else if (c.kind === "service") addService(c);
                 else if (c.kind === "collection") addCollection(c);
+                else if (c.kind === "trakt") addTrakt(c);
                 else addLang(c);
             });
         } else if (Array.isArray(raw.languages)) {
@@ -232,6 +282,13 @@
         var id = String(cid || ""), list = cfg.categories || [];
         for (var i = 0; i < list.length; i++) {
             if (list[i].kind === "collection" && list[i].id === id) return list[i];
+        }
+        return null;
+    }
+    function findTraktEntry(cfg, rowId) {
+        var id = String(rowId || ""), list = cfg.categories || [];
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].kind === "trakt" && list[i].rowId === id) return list[i];
         }
         return null;
     }
@@ -340,6 +397,52 @@
             cfg.categories = next;
             return saveCfg(cfg);
         },
+        addTraktRow: function (spec) {
+            if (!spec || typeof spec !== "object") return getCfg();
+            var lid = String(spec.listId || "").trim();
+            if (!lid) return getCfg();
+            var cfg = getCfg();
+            var rid = String(spec.rowId || "").trim() || makeTraktRowId();
+            while (findTraktEntry(cfg, rid)) rid = makeTraktRowId();
+            cfg.categories.push({
+                kind: "trakt",
+                rowId: rid,
+                listId: lid,
+                scope: String(spec.scope || "public"),
+                accountId: String(spec.accountId || ""),
+                listName: String(spec.listName || ""),
+                creator: String(spec.creator || ""),
+                nameOverride: String(spec.nameOverride || ""),
+                media: (spec.media === "movies" || spec.media === "series" || spec.media === "both") ? spec.media : "both",
+                sort: TRAKT_SORTS[spec.sort] ? spec.sort : "original",
+                hideWatched: !!spec.hideWatched,
+                availableOnly: spec.availableOnly !== false
+            });
+            return saveCfg(cfg);
+        },
+        updateTraktRow: function (rowId, patch) {
+            if (!patch || typeof patch !== "object") return getCfg();
+            var cfg = getCfg(), entry = findTraktEntry(cfg, rowId);
+            if (!entry) return cfg;
+            if (patch.nameOverride !== undefined) entry.nameOverride = String(patch.nameOverride || "");
+            if (patch.listName !== undefined) entry.listName = String(patch.listName || "");
+            if (patch.creator !== undefined) entry.creator = String(patch.creator || "");
+            if (patch.scope !== undefined) entry.scope = String(patch.scope || "public");
+            if (patch.accountId !== undefined) entry.accountId = String(patch.accountId || "");
+            if (patch.media === "both" || patch.media === "movies" || patch.media === "series") entry.media = patch.media;
+            if (patch.sort && TRAKT_SORTS[patch.sort]) entry.sort = patch.sort;
+            if (patch.hideWatched !== undefined) entry.hideWatched = !!patch.hideWatched;
+            if (patch.availableOnly !== undefined) entry.availableOnly = !!patch.availableOnly;
+            return saveCfg(cfg);
+        },
+        removeTraktRow: function (rowId) {
+            var id = String(rowId || ""), cfg = getCfg();
+            var next = cfg.categories.filter(function (c) { return !(c.kind === "trakt" && c.rowId === id); });
+            if (next.length === cfg.categories.length) return cfg;
+            cfg.categories = next;
+            return saveCfg(cfg);
+        },
+        traktRowLabel: traktRowLabel,
         setFlag: function (k, v) {
             var cfg = getCfg();
             cfg[k] = !!v;
@@ -357,6 +460,7 @@
             if (c.kind === "genre") return GENRE_MAP[+c.id] ? GENRE_MAP[+c.id].name : "";
             if (c.kind === "service") return SERVICE_MAP[+c.id] ? SERVICE_MAP[+c.id].name : "";
             if (c.kind === "collection") return COLLECTION_MAP[String(c.id || "")] ? COLLECTION_MAP[String(c.id || "")].name : "";
+            if (c.kind === "trakt") return traktRowLabel(c);
             return LANG_MAP[c.code] || c.code || "";
         },
         firstRunPrompt: function () {
@@ -722,6 +826,18 @@
 
         (cfg.categories || []).forEach(function (cat) {
             // Every category can contribute. Prefer movies for mixed categories.
+            if (cat.kind === "trakt") {
+                if (kids) return;
+                ROWDEFS.push({
+                    title: traktRowLabel(cat),
+                    key: cat.rowId,
+                    kind: "trakt",
+                    traktRow: cloneCat(cat),
+                    feeds: [],
+                    hero: false
+                });
+                return;
+            }
             if (cat.kind === "service") {
                 var sDef = SERVICE_MAP[+cat.id];
                 if (!sDef) return;
@@ -2062,9 +2178,36 @@
                 else localIndex = null;
                 var tasks = feedsSnap.map(function (f) { return itemsOf(f, (lists[f.key] || []).length, false, !!readOnly); });
                 var recPromise = !local && cfg.showRecommended && cfg.languages.length ? recItems(!!readOnly) : Promise.resolve([]);
-                return Promise.all(tasks.concat([recPromise])).then(function (l) {
-                    var by = {}, rec = l[feedsSnap.length] || [];
+                var traktDefs = rowsSnap.filter(function (d) { return d && d.traktRow; });
+                var traktTasks = (traktDefs.length && TV.trakt && TV.trakt.rowData)
+                    ? traktDefs.map(function (d) {
+                        return TV.trakt.rowData(d.traktRow, !!readOnly)
+                            .then(function (r) { return r; }, function () { return null; });
+                    })
+                    : [];
+                return Promise.all(tasks.concat([recPromise]).concat(traktTasks)).then(function (l) {
+                    var by = {}, rec = l[feedsSnap.length] || [], traktByRowId = {};
                     feedsSnap.forEach(function (f, i) { by[f.key] = l[i]; });
+                    traktDefs.forEach(function (d, i) {
+                        var res = l[feedsSnap.length + 1 + i];
+                        if (res) traktByRowId[d.traktRow.rowId] = res;
+                    });
+                    function makeTraktHomeRow(d) {
+                        var tr = traktByRowId[d.traktRow.rowId];
+                        if (!tr || !(tr.items && tr.items.length)) return null;
+                        var all = tr.all || tr.items;
+                        var sub = tr.sub !== undefined ? tr.sub : (d.traktRow.creator ? ("Trakt \u00b7 by " + d.traktRow.creator) : "Trakt");
+                        return {
+                            key: d.traktRow.rowId,
+                            title: traktRowLabel(d.traktRow),
+                            sub: sub,
+                            hero: false,
+                            items: tr.items.slice(0, ROW_MAX),
+                            all: all,
+                            def: { traktRow: d.traktRow },
+                            listed: tr.listed
+                        };
+                    }
 
                     var rows = [
                         {
@@ -2097,22 +2240,28 @@
                         rows.push({ myList: true, title: T("My List"), items: ml.slice(0, ROW_MAX), all: ml });
                     }
                     if (local) {
-                        var pool = [], localFeed = {};
+                        var orderedLocal = [], localFeed = {}, hasLocalContent = false, hasTraktContent = false;
                         rowsSnap.forEach(function (d, i) {
+                            if (d.traktRow) {
+                                var trow = makeTraktHomeRow(d);
+                                if (trow) { orderedLocal.push(trow); hasTraktContent = true; }
+                                return;
+                            }
                             (index.rows[i] || []).forEach(function (all, added) {
                                 if (!all.length) return;
                                 if (d.kind === "movies") all = watchedMoviesLast(all);
                                 var title = added ? T("Recently Added") + " · " + d.title.replace(/^Latest /, "") : d.title;
-                                pool.push({ title: title, hero: true, items: all.slice(0, ROW_MAX), all: all });
+                                orderedLocal.push({ title: title, hero: true, items: all.slice(0, ROW_MAX), all: all });
                                 localFeed[title] = all;
+                                hasLocalContent = true;
                             });
                         });
-                        if (cfg.showRecommended && pool.length) {
+                        if (cfg.showRecommended && hasLocalContent) {
                             var picks = completeRecommendations([], localFeed, cfg, preferences(), true);
                             if (picks.length) rows.push({ title: "Recommended for You", items: picks, all: picks });
                         }
-                        pool.forEach(function (row) { rows.push(row); });
-                        if (!pool.length) liveHome(rows, index.catalog);
+                        orderedLocal.forEach(function (row) { rows.push(row); });
+                        if (!hasLocalContent && !hasTraktContent) liveHome(rows, index.catalog);
                         rowsSnap = [];
                     }
                     if (!local && cfg.showRecommended && cfg.languages.length) {
@@ -2121,6 +2270,11 @@
                     }
 
                     rowsSnap.forEach(function (d) {
+                        if (d.traktRow) {
+                            var trow2 = makeTraktHomeRow(d);
+                            if (trow2) rows.push(trow2);
+                            return;
+                        }
                         var all = rowItems(d, by);
                         var uniqListed;
                         if (d.feeds.length) {
@@ -2146,7 +2300,8 @@
                     var anyList = feedsSnap.some(function (f) { return (lists[f.key] || []).length; });
                     var emptyMsg;
                     if (!cfg.categories.length) emptyMsg = T("Choose the languages and genres you want on Home. You can change them later in Settings.");
-                    else if (local && !cfg.languages.length) emptyMsg = "Add your TMDB key in Settings to see Streaming Services and Collections.";
+                    else if (local && !cfg.languages.length && !traktDefs.length) emptyMsg = "Add your TMDB key in Settings to see Streaming Services and Collections.";
+                    else if (traktDefs.length && !cfg.languages.length && !anyList) emptyMsg = T("Loading…");
                     else if (local) emptyMsg = D.sources().some(function (src) { return !src.off && (src.type === "xtream" || src.type === "m3u"); }) ?
                         T("No matching titles in your playlist. Check your Home languages and genres.") : T("Add a Playlist");
                     else if (!anyList) emptyMsg = feedsSnap.some(function (f) { return loading[f.key]; }) ? T("Loading…") : "TMDB did not answer. Try again later.";
@@ -2168,8 +2323,16 @@
                     }) };
                 });
             },
-            more: function (def) { return fetchMore(def.feeds); },
+            more: function (def) {
+                if (def && def.traktRow) {
+                    return (TV.trakt && TV.trakt.moreRow) ? TV.trakt.moreRow(def.traktRow) : Promise.resolve(false);
+                }
+                return fetchMore(def.feeds);
+            },
             items: function (def) {
+                if (def && def.traktRow) {
+                    return Promise.resolve((TV.trakt && TV.trakt.allRowItems) ? TV.trakt.allRowItems(def.traktRow) : []);
+                }
                 return Promise.all(def.feeds.map(function (k) {
                     var f = byKey[k];
                     return f ? itemsOf(f, (lists[k] || []).length, true) : Promise.resolve([]);

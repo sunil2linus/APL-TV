@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.97",
+ "version": "1.5.0.98",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.97: faster M3U import, wide-card generation guards, cleaner Guide channel labels, iOS timeshift session cleanup, and mobile badge legibility",
+ "notes": "Aura TV 1.5.0.98: public Trakt list picker and customizable Home rows",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -18,8 +18,7 @@
   "ios": {
    "reinstall": "1.0.3",
    "package": "1.5.0.97",
-   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa",
-   "off": true
+   "ipaUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-ios-latest/aura-tv-ios.ipa"
   }
  },
  "scripts": [
@@ -54,6 +53,7 @@
   "js/vod.js",
   "js/library.js",
   "js/taste.js",
+  "js/trakt.js",
   "js/vodview.js",
   "js/homevod.js",
   "js/detail.js",
