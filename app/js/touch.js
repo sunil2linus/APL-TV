@@ -1615,31 +1615,70 @@
         }
     }, { passive: true });
 
-    // Double-tap left/right in fullscreen VOD to seek -10s / +10s
-    var lastVodTapAt = 0, lastVodTapSide = 0;
+    // Cumulative double-tap left/right in fullscreen VOD to seek ±10s -> ±20s -> ±30s + two-finger pinch Fit/Fill
+    var lastVodTapAt = 0, lastVodTapSide = 0, vodTapTotal = 0, vodTapHud = null, vodTapTimer = null;
+    function showTapSeekHud(total) {
+        if (!document.body) return;
+        if (!vodTapHud) {
+            vodTapHud = document.createElement("div");
+            vodTapHud.className = "osd__tapseek";
+            document.body.appendChild(vodTapHud);
+        }
+        vodTapHud.textContent = (total > 0 ? "+" : "") + total + "s";
+        vodTapHud.className = "osd__tapseek is-on " + (total < 0 ? "is-left" : "is-right");
+        clearTimeout(vodTapTimer);
+        vodTapTimer = setTimeout(function () { if (vodTapHud) vodTapHud.classList.remove("is-on"); vodTapTotal = 0; }, 750);
+    }
+    var pinchStartDist = 0, pinchFired = false;
+    function touchDist(t0, t1) {
+        var dx = t0.clientX - t1.clientX, dy = t0.clientY - t1.clientY;
+        return Math.sqrt(dx * dx + dy * dy);
+    }
+    document.addEventListener("touchstart", function (ev) {
+        if (!ev.touches || ev.touches.length !== 2 || !document.body || !document.body.classList.contains("is-fullscreen")) { pinchStartDist = 0; pinchFired = false; return; }
+        var osdEl = TV.$("osd");
+        if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("osd--vod")) return;
+        pinchStartDist = touchDist(ev.touches[0], ev.touches[1]);
+        pinchFired = false;
+    }, { passive: true });
+    document.addEventListener("touchmove", function (ev) {
+        if (!pinchStartDist || pinchFired || !ev.touches || ev.touches.length !== 2) return;
+        var ratio = touchDist(ev.touches[0], ev.touches[1]) / pinchStartDist;
+        if (ratio > 1.22 || ratio < 0.80) {
+            pinchFired = true;
+            lastDragAt = Date.now();
+            var mode = ratio > 1.22 ? "fill" : "fit";
+            if (TV.setPref) TV.setPref("pictureMode", mode);
+            if (TV.player && TV.player.setPicture) TV.player.setPicture(mode);
+            if (TV.toast) TV.toast(mode === "fill" ? "Fill the Screen" : "Fit to Screen");
+        }
+    }, { passive: true });
     document.addEventListener("touchend", function (ev) {
+        if (!ev.touches || ev.touches.length < 2) { pinchStartDist = 0; pinchFired = false; }
         if (touchDragged || !document.body || !document.body.classList.contains("is-fullscreen")) return;
         var osdEl = TV.$("osd");
         if (!osdEl || !osdEl.classList.contains("is-on") || !osdEl.classList.contains("osd--vod")) return;
-        if (closest(ev.target, ".osd__bar, .osd__pop, .osd__nextcard, .mback, .osd__skippill")) return;
+        if (closest(ev.target, ".osd__bar, .osd__pop, .osd__nextcard, .mback, .osd__skippill, .osd__err")) return;
         var t = ev.changedTouches && ev.changedTouches[0];
         if (!t) return;
         var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;
         var side = t.clientX < vw * 0.33 ? -1 : t.clientX > vw * 0.67 ? 1 : 0;
         var now = Date.now();
-        if (side !== 0 && side === lastVodTapSide && now - lastVodTapAt < 320) {
-            lastVodTapAt = 0; lastVodTapSide = 0;
+        if (side !== 0 && side === lastVodTapSide && now - lastVodTapAt < 650) {
+            lastVodTapAt = now;
             lastDragAt = now;
+            vodTapTotal = (vodTapTotal && ((vodTapTotal > 0) === (side > 0))) ? vodTapTotal + side * 10 : side * 10;
             if (TV.player && TV.player.position && TV.player.duration) {
                 var pos = TV.player.position() + side * 10;
                 var dur = TV.player.duration();
                 if (dur > 0) pos = Math.max(0, Math.min(dur - 2, pos));
                 if (TV.osd && TV.osd.seekTo) TV.osd.seekTo(pos);
+                else if (TV.osd && TV.osd.voice && TV.osd.voice.seekTo) TV.osd.voice.seekTo(pos);
                 else if (TV.player.seekTo) TV.player.seekTo(pos);
-                TV.toast(side < 0 ? "-10s" : "+10s");
+                showTapSeekHud(vodTapTotal);
             }
         } else {
-            lastVodTapAt = now; lastVodTapSide = side;
+            lastVodTapAt = now; lastVodTapSide = side; vodTapTotal = 0;
         }
     }, { passive: true });
 

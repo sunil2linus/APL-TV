@@ -15,7 +15,7 @@
     var TV = global.TV;
     var PER_PROFILE = {
         auraLikes: 1, auraDislikes: 1, auraHeroDays: 1, auraHomeConfig: 1, resume: 1, resumeForgot: 1, manualWatched: 1, lastWatch: 1, mylist: 1, favs: 1, recent: 1, hidden: 1, hiddenChans: 1,
-        chanGroups: 1, prefVersion: 1, stremioPicks: 1, stremioSeries: 1
+        chanGroups: 1, prefVersion: 1, versionPrefs: 1, recentSearches: 1, epSortOrder: 1, stremioPicks: 1, stremioSeries: 1
     };
     var COLORS = ["#0a84ff", "#ff9f0a", "#30d158", "#ff375f", "#bf5af2", "#64d2ff", "#ffd60a", "#8e8e93"];
     var DEFAULT_PROFILE = { id: "default", name: "Default", color: "#0a84ff", kids: false, pin: "" };
@@ -243,7 +243,7 @@
     function label(p) { return p.name + (p.kids ? " (Kids)" : "") + (p.pin ? " · PIN" : ""); }
     function picker() {
         var items = list.map(function (p) {
-            return { label: label(p), check: p.id === activeId, run: function () { switchTo(p.id); } };
+            return { label: label(p), swatch: p.color, check: p.id === activeId, run: function () { switchTo(p.id); } };
         });
         items.push({ label: "Manage Profiles", icon: "gear", run: openManage });
         TV.menu("Who's watching?", items, {});
@@ -265,7 +265,7 @@
     }
     function pickColor(p, done) {
         TV.menu("Color", COLORS.map(function (c, i) {
-            return { label: ["Blue", "Orange", "Green", "Pink", "Purple", "Teal", "Yellow", "Gray"][i], check: p.color === c, run: function () { update(p.id, { color: c }); if (done) done(); } };
+            return { label: ["Blue", "Orange", "Green", "Pink", "Purple", "Teal", "Yellow", "Gray"][i], swatch: c, check: p.color === c, run: function () { update(p.id, { color: c }); if (done) done(); } };
         }));
     }
     function editMenu(p0, done) {
@@ -300,10 +300,35 @@
             function made(kids) {
                 // Authorize leaving Kids before persisting anything. Cancel leaves no orphan profile.
                 askPin(pinsToEnter({ kids: kids }), "Enter PIN", "A parent PIN is needed to leave " + active().name + ".", function () {
-                    var p = create({ name: name, kids: kids });
-                    apply(p.id);
-                    if (done) done(p);
-                    if (kids && !parentPin(null)) TV.toast("Tip: set a PIN on your own profile so Kids mode cannot be left without it.");
+                    function finishCreate() {
+                        var p = create({ name: name, kids: kids });
+                        apply(p.id);
+                        if (done) done(p);
+                    }
+                    if (kids && !parentPin(null)) {
+                        TV.alert({
+                            title: "Set a Parent PIN?",
+                            message: "A 4-digit parent PIN prevents leaving Kids mode or opening Settings without permission.",
+                            buttons: [
+                                { label: "Set Parent PIN", run: function () {
+                                    pinPad({
+                                        set: true,
+                                        title: "Parent PIN",
+                                        sub: "Saved on the Default adult profile to guard Kids mode.",
+                                        onOk: function (pin) {
+                                            update("default", { pin: pin });
+                                            TV.toast("Parent PIN saved");
+                                            finishCreate();
+                                        },
+                                        onCancel: finishCreate
+                                    });
+                                } },
+                                { label: "Skip for Now", run: finishCreate }
+                            ]
+                        });
+                        return;
+                    }
+                    finishCreate();
                 });
             }
         } });

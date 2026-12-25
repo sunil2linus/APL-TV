@@ -1386,7 +1386,15 @@
         var tiles = [];
         items.forEach(function (it) {
             if (it.header) { list.appendChild(el("div", "menu__head", esc(it.header))); return; }
-            var r = el("div", "menu__item" + (it.danger ? " is-danger" : ""), "<span class='menu__label'>" + esc(it.label) + "</span>" + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
+            var sw = it.swatch ? "<span class='menu__swatch' style='background:" + esc(it.swatch) + "'></span>" : "";
+            var bdg = "";
+            if (Array.isArray(it.badges) && it.badges.length) {
+                bdg = "<span class='menu__badges'>" + it.badges.map(function (b) {
+                    return "<span class='vbadge vbadge--" + esc(b.kind || "meta") + "'>" + esc(b.text) + "</span>";
+                }).join("") + "</span>";
+            }
+            var rt = it.rightText ? "<span class='menu__right'>" + esc(it.rightText) + "</span>" : "";
+            var r = el("div", "menu__item" + (it.danger ? " is-danger" : ""), sw + "<span class='menu__label'>" + esc(it.label) + bdg + "</span>" + rt + (it.check ? "<span class='menu__check'>" + TV.icon("check", 30) + "</span>" : (it.icon ? TV.icon(it.icon, 30) : "")));
             list.appendChild(r);
             tiles.push(r);
         });
@@ -1463,6 +1471,24 @@
         inp.setAttribute("autocomplete", "off"); inp.setAttribute("autocapitalize", "off"); inp.setAttribute("autocorrect", "off");
         inp.spellcheck = false;
         wrap.appendChild(inp);
+        if (o.secret) {
+            var eye = document.createElement("button");
+            eye.type = "button";
+            eye.className = "kprompt__eye";
+            eye.textContent = "Show";
+            eye.setAttribute("aria-label", "Show password");
+            eye.setAttribute("aria-pressed", "false");
+            eye.addEventListener("click", function (ev) {
+                ev.stopPropagation();
+                var show = inp.type === "password";
+                inp.type = show ? "text" : "password";
+                eye.textContent = show ? "Hide" : "Show";
+                eye.setAttribute("aria-label", show ? "Hide password" : "Show password");
+                eye.setAttribute("aria-pressed", show ? "true" : "false");
+                try { inp.focus(); } catch (e) {}
+            });
+            wrap.appendChild(eye);
+        }
         var ended = false, close = null;
         function end() {
             if (ended) return false;

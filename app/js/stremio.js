@@ -1760,7 +1760,58 @@
         var g = gigs(t); if (g > 0) n += Math.min(6, Math.round(Math.log(g + 1) / Math.LN2));
         // a torrent: more seeders, a faster start (Torrentio's 👤 count)
         if (x.s.infoHash && !x.s.url) { var sd = t.match(/👤\s*(\d+)/); n += sd ? Math.min(10, Math.round(Math.log(+sd[1] + 1) / Math.LN2)) : 0; if (sd && +sd[1] < 3) n -= 8; }
+        // Per-profile Version Preferences (E1): device-safe defaults & user preferences without hiding any version
+        var vp = (TV.load && TV.load("versionPrefs", null)) || null;
+        if (vp && typeof vp === "object") {
+            if (vp.maxRes === "1080p" && q === "2160p") n -= 22;
+            else if (vp.maxRes === "720p" && (q === "2160p" || q === "1440p" || q === "1080p")) n -= 22;
+            if (vp.hdrPref === "sdr" && (isDv || /\bhdr(10\+?)?\b/i.test(t))) n -= 18;
+            else if (vp.hdrPref === "dv_hdr" && (isDv || /\bhdr(10\+?)?\b/i.test(t))) n += 8;
+            if (vp.maxSizeGb > 0 && g > vp.maxSizeGb) n -= 16;
+            if (vp.langPref && vp.langPref !== "auto") {
+                var wantCodes = ORIG_LANG_CODES[vp.langPref] || [String(vp.langPref).toUpperCase()];
+                if (languagesOf(tAudio).some(function (c) { return wantCodes.indexOf(c) >= 0; })) n += 20;
+            }
+            if (vp.cachedOnly) {
+                var isC = /⚡|\[RD\+\]|\[TB ⚡\]|\binstant\b|\bcached\b/i.test(String(x.s.name || "") + " " + String(x.s.title || "")) && !/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""));
+                if (!isC) n -= 40;
+            }
+        }
+        if (TV.canUhd && !TV.canUhd() && q === "2160p") n -= 18;
         return n;
+    }
+    function parseBadges(x) {
+        if (!x) return { res: "", hdr: "", audio: "", langs: [], size: "", gigs: 0, cached: false };
+        var t = textOf(x), full = streamFullText(x), q = qualityOf(t);
+        var res = q === "2160p" ? "4K" : q || "";
+        var hdr = /\b(dolby ?vision|dovi|dv)\b/i.test(t) ? "DV" : /\bhdr10\+/i.test(t) ? "HDR10+" : /\bhdr(10)?\b/i.test(t) ? "HDR" : "";
+        var audio = /\batmos\b/i.test(full) ? "Atmos" : /\btrue-?hd\b/i.test(full) ? "TrueHD" : /\bdts[-.]?(hd|ma|x)\b/i.test(full) ? "DTS-HD" : /\bdts\b/i.test(full) ? "DTS" : /\b(e-?ac-?3|ddp|dd\+)\b/i.test(full) ? "DD+" : /\b7\.1\b/.test(full) ? "7.1" : /\b5\.1\b/.test(full) ? "5.1" : "";
+        var hdrRaw = String((x.s && x.s.name) || "") + " " + String((x.s && x.s.title) || "");
+        var uncached = /\b(download|uncached|not cached)\b|⏳/i.test(hdrRaw);
+        var cached = !uncached && (/⚡|\[RD\+\]|\[TB ⚡\]|\binstant\b|\bcached\b/i.test(hdrRaw));
+        return {
+            res: res,
+            hdr: hdr,
+            audio: audio,
+            langs: languagesOf(audioTextOf(t)),
+            size: sizeOf(t),
+            gigs: gigs(t),
+            cached: cached
+        };
+    }
+    function rankedCandidates(sUrl, failedMap) {
+        failedMap = failedMap || {};
+        var key = canonUrl(sUrl), c = cache[key];
+        var list = (c && c.r && c.r.playable) || [];
+        var nowF = Date.now();
+        return list.filter(function (x) {
+            if (!x || !x.link || failedMap[x.link]) return false;
+            var fAt = failedDebrid[x.link];
+            if (fAt && (nowF - fAt) <= FAILED_DEBRID_TTL) return false;
+            var hkF = hashFailKey(x.link);
+            if (hkF && failedHashes[hkF] && (nowF - failedHashes[hkF]) <= FAILED_DEBRID_TTL) return false;
+            return true;
+        });
     }
     function describe(x) {
         var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(audioTextOf(t)), z = sizeOf(t);
@@ -2300,7 +2351,7 @@
         delete resolvedDebrid[link];
         return resolveLink(link);
     }
-    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
+    TV.stremio = { renewLink: renewLink, setMediaFusion: setMediaFusion, synopsis: synopsis, load: load, seriesInfo: seriesInfo, info: info, resolve: resolve, versions: versions, choose: choose, chosen: chosenOf, markFailed: markFailed, nextStepDown: nextStepDown, parseBadges: parseBadges, rankedCandidates: rankedCandidates, rememberComfort: rememberComfort, noteStreamMeta: noteStreamMeta, _lastLink: "", _lastStreamText: "",
                    link: { create: linkCreate, read: linkRead }, user: user, serverOf: serverOf, engine: engine, engineReady: engineReady, stremioInstalled: stremioInstalled, openStremio: openStremio,
                    addons: addons, install: install, remove: remove, move: move, catalog: catalog, kinds: kinds, configurable: configurable,
                    configureUrl: configureUrl, isAddonUrl: isAddonUrl, search: search,

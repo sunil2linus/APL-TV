@@ -574,6 +574,12 @@
                     seasonRow.appendChild(c);
                     return c;
                 });
+                var sortChip = el("div", "chip chip--sort", esc(epSortLabel(seasonKeys[seasonIndex])));
+                sortChip.addEventListener("click", function (ev) { ev.stopPropagation(); toggleEpSort(); });
+                seasonRow.appendChild(sortChip);
+                seasonEls.push(sortChip);
+            } else if (seasonEls.length > seasonKeys.length) {
+                seasonEls[seasonKeys.length].textContent = epSortLabel(seasonKeys[seasonIndex]);
             }
             parts.push(seasonRow);
             var eps = displayEps(seasonKeys[seasonIndex]);
@@ -747,11 +753,39 @@
         inner.style.transition = "";
     });
 
-    /* Shows with >20 episodes in a season (daily/weekly IPTV shows): newest episode first so you don't scroll past 90+ episodes.
-       Shorter shows (<=20 episodes): ascending order (Ep 1, 2, 3...). */
+    function effectiveEpOrder(k) {
+        var saved = TV.load ? TV.load("epSortOrder", "") : "";
+        if (saved === "asc" || saved === "desc") return saved;
+        var list = seasons[k] || [];
+        return list.length > 20 ? "desc" : "asc";
+    }
+    function epSortLabel(k) {
+        return effectiveEpOrder(k) === "desc" ? "\u21C5 Newest First" : "\u21C5 Oldest First";
+    }
+    function toggleEpSort() {
+        var k = seasonKeys[seasonIndex];
+        if (!k) return;
+        var curEp = epStrip && epStrip.current ? epStrip.current() : null;
+        var curId = curEp && curEp.id;
+        var next = effectiveEpOrder(k) === "desc" ? "asc" : "desc";
+        if (TV.save) TV.save("epSortOrder", next);
+        if (seasonEls[seasonKeys.length]) seasonEls[seasonKeys.length].textContent = epSortLabel(k);
+        var eps = displayEps(k);
+        if (epStrip) {
+            var ni = 0;
+            if (curId) {
+                for (var i = 0; i < eps.length; i++) if (eps[i] && eps[i].id === curId) { ni = i; break; }
+            }
+            epStrip.items = eps; epStrip.index = ni; epStrip.scroll = 0; epStrip.build(); epStrip.focus(ni, true);
+            Object.keys(keptStrips).forEach(function (kk) { if (keptStrips[kk].strip === epStrip) delete keptStrips[kk]; });
+        }
+        paint();
+    }
+    /* Shows with >20 episodes in a season (daily/weekly IPTV shows): newest episode first by default until the viewer chooses.
+       Shorter shows (<=20 episodes): ascending order (Ep 1, 2, 3...) by default. */
     function displayEps(k) {
         var list = (seasons[k] || []).slice();
-        return list.length > 20 ? list.reverse() : list;
+        return effectiveEpOrder(k) === "desc" ? list.reverse() : list;
     }
     function firstEp() { var k = seasonKeys[0]; return k ? seasons[k][0] : null; }
     function findEp(id) { for (var i = 0; i < seasonKeys.length; i++) { var l = seasons[seasonKeys[i]]; for (var j = 0; j < l.length; j++) if (l[j].id === id) return l[j]; } return null; }
@@ -944,6 +978,20 @@
     function isNativeStream(x) {
         return !!(x && (/^debrid:\/\//i.test(String(x.link || "")) || /^Aura\b/i.test(String(x.addon || ""))));
     }
+    function streamBadgeItem(x, on, runFn) {
+        var info = TV.stremio && TV.stremio.parseBadges ? TV.stremio.parseBadges(x) : null;
+        var badges = [];
+        if (info) {
+            if (info.res) badges.push({ text: info.res, kind: "res" });
+            if (info.hdr) badges.push({ text: info.hdr, kind: "hdr" });
+            if (info.audio) badges.push({ text: info.audio, kind: "audio" });
+            if (info.cached) badges.push({ text: "\u26A1 Cached", kind: "cached" });
+            if (info.langs && info.langs.length) badges.push({ text: info.langs.slice(0, 2).join("/"), kind: "lang" });
+        }
+        var from = String((x && x.addon) || (x && x.s && x.s.name) || "").replace(/\s*\n\s*/g, " ").trim();
+        var lbl = badges.length ? (from || x.label) : x.label;
+        return { label: lbl, badges: badges.length ? badges : undefined, rightText: (info && info.size) || "", check: on, focus: on, run: runFn };
+    }
     function versionsMenu(it, pl, st, others) {
         others = others || [];
         var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url);
@@ -973,11 +1021,11 @@
             if (nativeSt.length) {
                 byQuality(nativeSt).forEach(function (x) {
                     var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
-                    items.push({ label: x.label, check: on, focus: on, run: function () {
+                    items.push(streamBadgeItem(x, on, function () {
                         TV.stremio.choose(url, x);
                         var r = D.resumeOf(it.id);
                         play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
-                    } });
+                    }));
                 });
             } else {
                 items.push({ label: "No matches from on-device scrapers", run: function () {} });
@@ -988,12 +1036,12 @@
             if (addonSt.length) {
                 byQuality(addonSt).forEach(function (x) {
                     var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
-                    items.push({ label: x.label, check: on, focus: on, run: function () {
+                    items.push(streamBadgeItem(x, on, function () {
                         // fork: selecting a version immediately starts playing it (no need to go back and press Play)
                         TV.stremio.choose(url, x);
                         var r = D.resumeOf(it.id);
                         play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
-                    } });
+                    }));
                 });
             } else if (!others.length) {
                 items.push({ label: "No matches from Stremio addons", run: function () {} });
@@ -1271,13 +1319,17 @@
             if (zone === "btns") { btnMoved = true; btnNav.key(code); return; }
             if (zone === "seasons") {
                 if (code === K.LEFT || code === K.RIGHT) {
+                    var maxIdx = seasonEls.length - 1;
                     var n = seasonIndex + (code === K.LEFT ? -1 : 1);
-                    if (n < 0 || n >= seasonKeys.length) { TV.sound.edge(); return; }
+                    if (n < 0 || n > maxIdx) { TV.sound.edge(); return; }
                     seasonIndex = n; TV.sound.tick();
-                    var eps = displayEps(seasonKeys[seasonIndex]);
-                    epStrip.items = eps; epStrip.index = 0; epStrip.scroll = 0; epStrip.build(); epStrip.focus(0, true);
-                    Object.keys(keptStrips).forEach(function (k) { if (keptStrips[k].strip === epStrip) delete keptStrips[k]; });
-                    paint(); enrichSeason();
+                    if (seasonIndex < seasonKeys.length) {
+                        var eps = displayEps(seasonKeys[seasonIndex]);
+                        epStrip.items = eps; epStrip.index = 0; epStrip.scroll = 0; epStrip.build(); epStrip.focus(0, true);
+                        Object.keys(keptStrips).forEach(function (k) { if (keptStrips[k].strip === epStrip) delete keptStrips[k]; });
+                        enrichSeason();
+                    }
+                    paint();
                 }
                 return;
             }
@@ -1286,7 +1338,11 @@
         },
         ok: function () {
             if (zone === "btns") { btnNav.ok(); return; }
-            if (zone === "seasons") { if (zones.indexOf("eps") >= 0) { zone = "eps"; paint(); } return; }
+            if (zone === "seasons") {
+                if (seasonIndex >= seasonKeys.length) { toggleEpSort(); return; }
+                if (zones.indexOf("eps") >= 0) { zone = "eps"; paint(); }
+                return;
+            }
             if (zone === "cast") { var who = castStrip && castStrip.current(); if (who) TV.person.open(who, item); return; }
             if (zone === "eps") { var ep = epStrip && epStrip.current(); if (ep) playEp(ep, 0); return; }
             var x = extraOf(zone), t = x && x.strip.current();
@@ -1305,7 +1361,46 @@
     // your Stremio addons were found to play more titles: the rows under the title are made again
     D.onChange(function (w) { if (w === "virtual" && isOpen && meta) { extraLists = {}; loadExtras(token); } });
 
+    function hasVersions(vodObj) {
+        if (!vodObj || !vodObj.item) return false;
+        var it = vodObj.item;
+        var pl = playlistVersions(it);
+        if (pl.length > 1) return true;
+        if (it._sUrl || it._imdb || (it._streams && it._streams.length) || (it._epStreams && it._epStreams.length)) return true;
+        return !!(vodObj.alts && vodObj.alts.length);
+    }
+    function nextRecoveryCandidate(vodObj, failedMap) {
+        if (!vodObj || !vodObj.item) return null;
+        failedMap = failedMap || {};
+        var it = vodObj.item, sUrl = vodObj.ep ? epStremioUrl(vodObj.ep) : it._sUrl;
+        if (sUrl && TV.stremio && TV.stremio.rankedCandidates) {
+            var cands = TV.stremio.rankedCandidates(sUrl, failedMap);
+            if (cands && cands.length) return { url: sUrl, stream: cands[0], label: cands[0].label || "Next Version" };
+        }
+        var pl = playlistVersions(it);
+        for (var i = 0; i < pl.length; i++) {
+            var u = vodObj.ep ? D.vodUrl(pl[i], vodObj.ep) : D.vodUrl(pl[i]);
+            if (u && !failedMap[u]) return { url: u, item: pl[i], label: pl[i].name || "Playlist Version" };
+        }
+        var alts = vodObj.alts || [];
+        for (var j = 0; j < alts.length; j++) {
+            if (alts[j] && alts[j].url && !failedMap[alts[j].url]) return alts[j];
+        }
+        return null;
+    }
+    function openVersionsForVod(vodObj) {
+        if (!vodObj || !vodObj.item) return;
+        var it = vodObj.item, pl = playlistVersions(it);
+        if (vodObj.ep) {
+            var epSUrl = epStremioUrl(vodObj.ep);
+            epVersions(vodObj.ep, epSUrl, (it._epSUrl === epSUrl && it._epStreams) || [], (it._epSUrl === epSUrl && it._epOthers) || [], pl);
+        } else {
+            versionsMenu(it, pl, it._streams || [], it._others || []);
+        }
+    }
+
     TV.detail = { open: open, close: close, dismiss: dismiss, isOpen: function () { return isOpen; },
+        hasVersions: hasVersions, nextRecoveryCandidate: nextRecoveryCandidate, openVersionsForVod: openVersionsForVod,
         play: function (it, start) { if (it.kind === "movie") { item = it; meta = null; TV.meta.lookup(it).then(function (m) { meta = m; }); play(it, start); } else open(it); },
         /* Another version of what is playing (its sound in your language): the movie, or the same episode, at that moment */
         playVersion: function (v, ep, pos) {

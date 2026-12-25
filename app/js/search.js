@@ -11,6 +11,82 @@
 
     var TV = global.TV, el = TV.el, esc = TV.esc, T = TV.t, D = TV.data;
     var root, field, results, resIn, strips = [], zone = "field", query = "", visible = false, first = "";
+    var sugChips = [], sugIdx = 0;
+
+    function getRecent() {
+        var arr = TV.load ? TV.load("recentSearches", []) : [];
+        return Array.isArray(arr) ? arr : [];
+    }
+    function saveRecent(q) {
+        q = String(q || "").trim().slice(0, 60);
+        if (q.length < 2 || !TV.save) return;
+        var low = q.toLowerCase();
+        var next = [q].concat(getRecent().filter(function (x) { return String(x || "").toLowerCase() !== low; })).slice(0, 12);
+        TV.save("recentSearches", next);
+    }
+    function clearRecent() {
+        if (TV.save) TV.save("recentSearches", []);
+        renderEmptySuggestions();
+    }
+    function trendingOn() { return TV.load ? TV.load("searchTrending", true) !== false : true; }
+    function toggleTrending() {
+        if (TV.save) TV.save("searchTrending", !trendingOn());
+        renderEmptySuggestions();
+    }
+    function trendingNames() {
+        if (!trendingOn() || !D || !D.itemsIn) return [];
+        var out = [], seen = {};
+        ["movies", "series"].forEach(function (k) {
+            var list = D.itemsIn(k, "trend") || [];
+            for (var i = 0; i < list.length && out.length < 10; i++) {
+                var nm = list[i] && (list[i].title || list[i].name);
+                if (nm && !seen[nm.toLowerCase()]) { seen[nm.toLowerCase()] = 1; out.push(nm); }
+            }
+        });
+        return out;
+    }
+    function renderEmptySuggestions() {
+        sugChips = []; sugIdx = 0;
+        resIn.innerHTML = "";
+        var recent = getRecent(), trends = trendingNames();
+        var wrap = el("div", "search__sug");
+        if (recent.length) {
+            wrap.appendChild(el("div", "search__sughead", "Recent Searches"));
+            var rRow = el("div", "search__chips");
+            recent.forEach(function (q) {
+                var c = el("div", "chip search__chip", esc(q));
+                c.addEventListener("click", function (ev) { ev.stopPropagation(); ask(q); });
+                rRow.appendChild(c);
+                sugChips.push({ el: c, run: function () { ask(q); } });
+            });
+            var clr = el("div", "chip search__chip chip--clear", "Clear Recent");
+            clr.addEventListener("click", function (ev) { ev.stopPropagation(); clearRecent(); });
+            rRow.appendChild(clr);
+            sugChips.push({ el: clr, run: clearRecent });
+            wrap.appendChild(rRow);
+        }
+        var tHead = el("div", "search__sughead", "Trending Suggestions");
+        wrap.appendChild(tHead);
+        var tRow = el("div", "search__chips");
+        if (trendingOn() && trends.length) {
+            trends.forEach(function (nm) {
+                var tc = el("div", "chip search__chip", esc(nm));
+                tc.addEventListener("click", function (ev) { ev.stopPropagation(); ask(nm); });
+                tRow.appendChild(tc);
+                sugChips.push({ el: tc, run: function () { ask(nm); } });
+            });
+        }
+        var tog = el("div", "chip search__chip chip--clear", trendingOn() ? "Hide Trending" : "Show Trending");
+        tog.addEventListener("click", function (ev) { ev.stopPropagation(); toggleTrending(); });
+        tRow.appendChild(tog);
+        sugChips.push({ el: tog, run: toggleTrending });
+        wrap.appendChild(tRow);
+        if (!recent.length && (!trendingOn() || !trends.length)) {
+            wrap.appendChild(el("div", "empty__text", esc(T("Type at least two letters."))));
+        }
+        resIn.appendChild(wrap);
+        paint();
+    }
 
     function build() {
         root = TV.$("v-search");
@@ -33,6 +109,7 @@
                once the keyboard has gone */
             onDone: function (v) {
                 query = String(v || "").slice(0, 60); drawField();
+                saveRecent(query);
                 var into = function () { if (strips.length) zone = 0; paint(); };
                 runSoon.cancel();
                 if (ranFor === query) { into(); return; }
@@ -62,10 +139,11 @@
         strips = [];
         var my = ++asked;
         if (query.trim().length < 2) {
-            resIn.innerHTML = "";
-            if (!query) resIn.innerHTML = "<div class='empty' style='top:110px'><div class='empty__text'>" + esc(T("Type at least two letters.")) + "</div></div>";
+            if (!query) renderEmptySuggestions();
+            else { sugChips = []; resIn.innerHTML = ""; }
             return;
         }
+        sugChips = [];
         var r = D.search(query, 40);
         function add(title, items, kind, what) {
             if (!items.length) return null;
@@ -152,6 +230,7 @@
         var active = TV.shell.focusOn() === "view";
         var si = typeof zone === "number" ? zone : -1;
         strips.forEach(function (s, i) { s.setActive(active && i === si); s.root.classList.toggle("is-above", si >= 0 && i < si); });
+        sugChips.forEach(function (c, i) { c.el.classList.toggle("is-focused", active && zone === "sug" && i === sugIdx); });
         field.classList.toggle("is-focused", zone === "field" && active);
         root.classList.toggle("is-results", si >= 0);
         document.body.classList.toggle("in-results", si >= 0 && visible);
@@ -161,7 +240,7 @@
     }
 
     var view = {
-        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); paint(); if (D.prefold) D.prefold(); },
+        show: function () { if (!root) build(); visible = true; TV.bg("", "dark"); if (!query) renderEmptySuggestions(); else paint(); if (D.prefold) D.prefold(); },
         hide: function () { visible = false; TV.$("bg").classList.remove("is-dark"); document.body.classList.remove("in-results"); },
         enter: function () { zone = "field"; paint(); },
         blur: function () { paint(); },
@@ -173,8 +252,19 @@
             if (code === 8) { type("del"); return true; }
             if (zone === "field") {
                 if (code === K.UP) return false;
-                if (code === K.DOWN) { if (strips.length) { zone = 0; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
+                if (code === K.DOWN) {
+                    if (strips.length) { zone = 0; TV.sound.tick(); paint(); }
+                    else if (sugChips.length) { zone = "sug"; sugIdx = 0; TV.sound.tick(); paint(); }
+                    else TV.sound.edge();
+                    return true;
+                }
                 return code === K.LEFT || code === K.RIGHT;
+            }
+            if (zone === "sug") {
+                if (code === K.LEFT) { if (sugIdx > 0) { sugIdx--; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
+                if (code === K.RIGHT) { if (sugIdx < sugChips.length - 1) { sugIdx++; TV.sound.tick(); paint(); } else TV.sound.edge(); return true; }
+                if (code === K.UP || TV.isBack(code)) { zone = "field"; TV.sound.tick(); paint(); return true; }
+                return true;
             }
             var s = strips[zone];
             if (code === K.LEFT || code === K.RIGHT) { if (!s.move(code === K.LEFT ? -1 : 1)) TV.sound.edge(); return true; }
@@ -185,8 +275,10 @@
         },
         ok: function () {
             if (zone === "field") { tvKeyboard(); return; }
+            if (zone === "sug") { if (sugChips[sugIdx]) sugChips[sugIdx].run(); return; }
             var s = strips[zone], it = s.current();
             if (!it) return;
+            saveRecent(query);
             if (s.kindOf === "channel") TV.live.play(it, s.items); else TV.detail.open(it);
         },
         backHandled: function () { if (zone !== "field") { zone = "field"; paint(); return !document.body.classList.contains("is-mobile"); } return false; },
@@ -207,6 +299,7 @@
     function ask(q, kind) {
         if (!root) build();
         query = String(q || "").toLowerCase().slice(0, 60);
+        saveRecent(query);
         first = kind || "";
         drawField();
         run();

@@ -1208,7 +1208,8 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { subs: "cc", audio: "speaker", quality: "quality", picture: "aspect", info: "info" };
+    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", info: "info" };
+    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", info: "Stream Info" };
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
        set from that (a quarter of a second taken off for the time the thumb takes). ◀ ▶ another line. */
     function lineFrom(t) {
@@ -1378,7 +1379,10 @@
         out.push("picture", "info");
         return out;
     }
-    function vodIcons() { return ["subs", "audio"].concat(hasQuality() ? ["quality"] : [], ["picture", "info"]); }
+    function hasVodVersions() {
+        return !!(vod && vod.item && ((TV.detail && TV.detail.hasVersions && TV.detail.hasVersions(vod)) || vod.item._sUrl || vod.item._imdb || (vod.item.versions && vod.item.versions.length > 1)));
+    }
+    function vodIcons() { return ["restart", "subs", "audio"].concat(hasVodVersions() ? ["versions"] : [], hasQuality() ? ["quality"] : [], ["picture", "info"]); }
     /* The live bar is made once per channel and patched: its text when the programme or the minutes change, the
        icons' focus as the remote moves (1.5.0.4 made the logo, the text and every icon again at each step and every
        15 s, every second in timeshift) */
@@ -1772,6 +1776,8 @@
         vod = o; ch = null; tracksDone = false; subsOn = false; scrub = null; vb = null; ext = null; delayMs = 0; os = { state: "idle", list: [] }; nextShown = false; ownLines = [];
         o._traktSession = o._traktSession || (TV.traktSync && TV.traktSync.createSession ? TV.traktSync.createSession(o) : null);
         o._switchingVersion = false;
+        o._failedUrls = o._failedUrls || {};
+        o._lastGoodPos = o.start || 0;
         clearBufPill();
         clearSkipPill();
         if (TV.stremio) {
@@ -1922,6 +1928,7 @@
                 checkSkipPill();
                 if (curMs > 0 && curMs > lastPosMs) {
                     lastPosMs = curMs;
+                    if (curMs >= 5000) o._lastGoodPos = Math.floor(curMs / 1000);
                     if (++playedFrames >= 3) {
                         popts.quickFail = false;
                         if (playedFrames === 3 && !o._isPlaceholder && TV.traktSync && o._traktSession) {
@@ -2116,7 +2123,7 @@
     function buildVodBar() {
         var tabs = vodTabs(), kinds = vodIcons();
         bar.innerHTML = "<div class='pv'><div class='pv__top'><div class='pv__titles'><div class='pv__subline'><span class='pv__age'></span><span class='pv__sub'></span></div><div class='pv__title'></div></div>" +
-            "<div class='pv__icons'>" + kinds.map(function (k) { return "<div class='pv__btn'>" + TV.icon(BTN_ICON[k], 30) + "</div>"; }).join("") + "</div></div>" +
+            "<div class='pv__icons'>" + kinds.map(function (k) { var lb = BTN_LABEL[k] || k; return "<div class='pv__btn' role='button' aria-label='" + esc(lb) + "' title='" + esc(lb) + "'>" + TV.icon(BTN_ICON[k], 30) + "</div>"; }).join("") + "</div></div>" +
             "<div class='osd__seek'><div class='bar'><i></i><em></em><b class='osd__bubble'><span></span><small></small></b><u></u></div></div>" +
             "<div class='pv__times'><span class='osd__now'></span><span class='pv__pp'></span><span class='pv__end'></span><span class='osd__left'></span></div>" +
             "<div class='pv__tabs'>" + tabs.map(function (t) { return "<div class='pv__tab'>" + esc(t.label) + "</div>"; }).join("") + "</div></div>";
@@ -2347,6 +2354,7 @@
         var items = [{ label: T("Start Over"), icon: "restart", run: function () { scrub = null; TV.player.seekTo(0); show(); } },
                      { label: T("Subtitles"), icon: "cc", run: function () { openPop("subs"); } },
                      { label: T("Audio"), icon: "speaker", run: function () { openPop("audio"); } }];
+        if (hasVodVersions() && TV.detail && TV.detail.openVersionsForVod) items.push({ label: T("Versions"), icon: "list", run: function () { TV.detail.openVersionsForVod(vod); } });
         if (TV.tone && TV.tone.session()) items.push({ label:"Adjust SDR picture", icon:"aspect", run:openTone });
         if (hasQuality()) items.push({ label: T("Quality"), icon: "quality", run: function () { openPop("quality"); } });
         items.push({ label: T("Stream Info"), icon: "info", run: function () { openPop("info"); } });
@@ -2375,8 +2383,66 @@
     }
 
     /* ---------- shared ---------- */
+    var errBtns = [], errIdx = 0;
+    function paintErrBtns() {
+        for (var i = 0; i < errBtns.length; i++) errBtns[i].el.classList.toggle("is-focused", zone === "err" && i === errIdx);
+    }
+    function tryNextVodVersion(cand) {
+        if (!vod || !cand || !cand.url) return;
+        var o = vod;
+        var resumePos = Math.max(o.start || 0, o._lastGoodPos || 0);
+        if (TV.traktSync && o._traktSession) TV.traktSync.onSeekOrSwitch(o._traktSession, "recovery");
+        if (cand.stream && TV.stremio && TV.stremio.choose) TV.stremio.choose(cand.url, cand.stream);
+        errBox.classList.remove("is-on");
+        errBtns = [];
+        zone = "track";
+        o._switchingVersion = true;
+        var nextOpts = {
+            url: cand.url,
+            item: cand.item || o.item,
+            ep: o.ep,
+            title: o.title,
+            sub: o.sub,
+            resumeKey: o.resumeKey,
+            start: resumePos,
+            alts: o.alts,
+            next: o.next,
+            prev: o.prev,
+            onEpisode: o.onEpisode,
+            onClose: o.onClose,
+            _traktSession: o._traktSession,
+            _failedUrls: o._failedUrls
+        };
+        TV.toast("Trying next version\u2026");
+        vodPlay(nextOpts);
+    }
     function error(title, detail, hint) {
-        errBox.innerHTML = "<h3>" + esc(title) + "</h3><p>" + esc(hint || T("Try another channel, or try again later.")) + (detail ? "<br><small style='opacity:.6'>" + esc(detail) + "</small>" : "") + "</p>";
+        errBtns = []; errIdx = 0;
+        var html = "<h3>" + esc(title) + "</h3><p>" + esc(hint || T("Try another channel, or try again later.")) + (detail ? "<br><small style='opacity:.6'>" + esc(detail) + "</small>" : "") + "</p>";
+        errBox.innerHTML = html;
+        if (mode === "vod" && vod) {
+            var curU = vod._activeUrl || vod.url;
+            if (curU) vod._failedUrls[curU] = 1;
+            if (vod._playedUrl) vod._failedUrls[vod._playedUrl] = 1;
+            var nextCand = TV.detail && TV.detail.nextRecoveryCandidate ? TV.detail.nextRecoveryCandidate(vod, vod._failedUrls) : null;
+            var acts = [];
+            if (nextCand) acts.push({ label: "Try Next Version", primary: true, run: function () { tryNextVodVersion(nextCand); } });
+            if (hasVodVersions() && TV.detail && TV.detail.openVersionsForVod) acts.push({ label: "Choose Version\u2026", run: function () { TV.detail.openVersionsForVod(vod); } });
+            acts.push({ label: "Close", run: function () { finish(); } });
+            if (!nextCand && acts.length === 1) {
+                errBox.querySelector("p").innerHTML = esc("All available versions failed to play.") + (detail ? "<br><small style='opacity:.6'>" + esc(detail) + "</small>" : "");
+            }
+            var row = el("div", "osd__errbtns");
+            acts.forEach(function (a, i) {
+                var b = el("div", "osd__errbtn" + (a.primary ? " is-primary" : ""), esc(a.label));
+                b.addEventListener("click", function (ev) { ev.stopPropagation(); a.run(); });
+                row.appendChild(b);
+                errBtns.push({ el: b, run: a.run });
+            });
+            errBox.appendChild(row);
+            zone = "err";
+            paintErrBtns();
+        }
         errBox.classList.add("is-on");
         stateBox.classList.remove("is-on");
     }
@@ -2468,6 +2534,12 @@
             if (TV.isBack(code) || code === K.STOP) { finish(true); return; }
             return;
         }
+        if (zone === "err" && errBtns.length) {
+            if (code === K.LEFT) { if (errIdx > 0) { errIdx--; TV.sound.tick(); paintErrBtns(); } else TV.sound.edge(); return; }
+            if (code === K.RIGHT) { if (errIdx < errBtns.length - 1) { errIdx++; TV.sound.tick(); paintErrBtns(); } else TV.sound.edge(); return; }
+            if (TV.isBack(code) || code === K.STOP) { finish(); return; }
+            return;
+        }
         var d = TV.digit(code), shown = root.classList.contains("is-shown");
         if (zone === "next") {
             if (code === K.UP || code === K.LEFT || code === K.RIGHT) { /* the card keeps the focus */ return; }
@@ -2550,10 +2622,17 @@
                 return;
             }
             if (rateOpen) { actRate(rateIndex); return; }
+            if (zone === "err" && errBtns[errIdx]) { errBtns[errIdx].run(); return; }
             if (mode === "vod" && stepDownAction && bufPill && bufPill.classList.contains("is-on")) { stepDownAction(); return; }
             if (mode === "vod" && skipCur && zone === "track" && !scrub && skipPill && skipPill.classList.contains("is-on")) { doSkipSegment(); return; }
             if (zone === "next") { goEpisode(vod.next); return; }
-            if (zone === "icons") { openPop((vb && vb.kinds[iconIndex]) || "subs"); return; }
+            if (zone === "icons") {
+                var ik = (vb && vb.kinds[iconIndex]) || "subs";
+                if (ik === "restart") { scrub = null; TV.player.seekTo(0); zone = "track"; drawVod(); show(); return; }
+                if (ik === "versions") { if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
+                openPop(ik);
+                return;
+            }
             if (zone === "tabs") {
                 var t = vb.tabDefs[tabIndex];
                 if (t && t.id === "prev") goEpisode(vod.prev);

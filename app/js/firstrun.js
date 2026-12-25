@@ -372,7 +372,14 @@
             foot.appendChild(fin);
             tiles.push(fin); acts.push(finish);
             want = tiles.length - 1;
-        } else foot.appendChild(el("div", "frun__hint", esc(editing ? T("Back closes this step without changes.") : T("Home appears once every step is done or skipped."))));
+        } else {
+            foot.appendChild(el("div", "frun__hint", esc(editing ? T("Back closes this step without changes.") : "You can finish setup later anytime in Settings.")));
+            if (!editing) {
+                var laterBtn = el("div", "btn frun__btn frun__later", "<span>Finish Setup Later</span>");
+                foot.appendChild(laterBtn);
+                tiles.push(laterBtn); acts.push(finishLater);
+            }
+        }
         panel.appendChild(foot);
 
         if (nav) TV.popNav(nav);
@@ -422,7 +429,11 @@
         if (root) root.classList.remove("is-open");
         if (nav) { TV.popNav(nav); nav = null; }
     }
-    function finish() {
+    function finishLater() {
+        TV.save("auraSetupDeferred", 1);
+        finish(true);
+    }
+    function finish(deferred) {
         stopQr();
         hide();
         away = false;
@@ -430,8 +441,9 @@
         document.body.classList.remove("is-setup");
         TV.save(DONE_KEY, 1);
         TV.save("auraHomeSetupV1", 1);
+        if (!deferred) TV.save("auraSetupDeferred", 0);
         TV.setPref("setupDone", 1);                 // the playlist's tidy options keep their defaults (Settings › Playback)
-        TV.log("first-run setup: " + STEPS.map(function (id) { return id + "=" + state[id]; }).join(" "));
+        TV.log("first-run setup: " + (deferred ? "deferred " : "") + STEPS.map(function (id) { return id + "=" + state[id]; }).join(" "));
         if (TV.shell) { TV.shell.go("home", true); }
         var f = onFinish; onFinish = null;
         if (f) f();
@@ -439,6 +451,7 @@
 
     TV.firstRun = {
         needed: function () { return !TV.load(DONE_KEY, 0); },
+        isDeferred: function () { return !!TV.load("auraSetupDeferred", 0); },
         active: function () { return open || away; },
         away: function () { return away; },
         /* again: from Settings, every step open again (what is set shows as done) */

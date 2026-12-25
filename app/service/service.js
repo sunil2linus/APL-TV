@@ -660,7 +660,7 @@ function phoneCss() {
         "input{width:100%;border:0;background:none;color:#fff;font:17px inherit;padding:6px 16px 14px;outline:none}.card+.card{margin-top:0}.row{border-top:1px solid rgba(255,255,255,.08)}" +
         ".hint{font-size:14px;color:rgba(255,255,255,.5);margin:2px 4px 22px;line-height:1.4}button.go{width:100%;border:0;border-radius:14px;background:#fff;color:#000;font:600 18px inherit;padding:16px;margin-top:8px}" +
         "button.go:disabled{opacity:.5}.msg{margin-top:16px;text-align:center;color:#ff6961}.done{text-align:center;padding-top:60px}.done .big{font-size:80px}.done h2{font-size:28px;margin:16px 0 8px}" +
-        ".done p{color:rgba(255,255,255,.65)}.hide{display:none}";
+        ".done p{color:rgba(255,255,255,.65)}.hide{display:none}.pw{display:flex;align-items:center}.pw input{flex:1}.pw button{border:0;background:none;color:#0a84ff;font:600 14px inherit;padding:6px 14px 14px}";
 }
 /* The phone page in Polish, keyed by its English texts (the French is written next to each one below) */
 var PHONE_PL = {
@@ -752,7 +752,7 @@ function phonePage(lang, token, ok) {
         "<div class=seg><button id=bx class=on type=button>Xtream</button><button id=bm type=button>M3U</button><button id=bs type=button>Stalker</button><button id=bj type=button>Jellyfin</button><button id=bp type=button>Plex</button></div>" +
         "<div id=fx><div class=card><label>" + t("Server", "Serveur") + "</label><input id=server inputmode=url autocapitalize=off autocorrect=off placeholder='http://example.com:8080'>" +
         "<div class=row><label>" + t("Username", "Identifiant") + "</label><input id=user autocapitalize=off autocorrect=off></div>" +
-        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><input id=pass type=password autocapitalize=off autocorrect=off></div></div>" +
+        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><div class=pw><input id=pass type=password autocapitalize=off autocorrect=off><button type=button onclick=\"var p=document.getElementById('pass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'\">Show</button></div></div></div>" +
         "<p class=hint>" + t("The three details your provider gave you. A get.php link pasted in Server works too.", "Les trois infos données par ton fournisseur. Un lien get.php collé dans Serveur marche aussi.") + "</p></div>" +
         "<div id=fm class=hide><div class=card><label>" + t("Playlist address (M3U)", "Adresse de la playlist (M3U)") + "</label><input id=url inputmode=url autocapitalize=off autocorrect=off placeholder='http://…/playlist.m3u'></div>" +
         "<p class=hint>" + t("Paste the link of your M3U playlist.", "Colle le lien de ta playlist M3U.") + "</p></div>" +
@@ -764,7 +764,7 @@ function phonePage(lang, token, ok) {
         "<p class=hint>" + t("The portal (MAG, Ministra) and the MAC address your provider registered. The serial number and device IDs only if it asks for them.", "Le portail (MAG, Ministra) et l'adresse MAC enregistrée par ton fournisseur. Le numéro de série et les ID d'appareil seulement s'il les demande.") + "</p></div>" +
         "<div id=fj class=hide><div class=card><label>" + t("Server", "Serveur") + "</label><input id=jserver inputmode=url autocapitalize=off autocorrect=off placeholder='http://192.168.1.20:8096'>" +
         "<div class=row><label>" + t("Username", "Nom d'utilisateur") + "</label><input id=juser autocapitalize=off autocorrect=off></div>" +
-        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><input id=jpass type=password autocapitalize=off autocorrect=off></div></div>" +
+        "<div class=row><label>" + t("Password", "Mot de passe") + "</label><div class=pw><input id=jpass type=password autocapitalize=off autocorrect=off><button type=button onclick=\"var p=document.getElementById('jpass');p.type=p.type=='password'?'text':'password';this.textContent=p.type=='password'?'Show':'Hide'\">Show</button></div></div></div>" +
         "<p class=hint>" + t("Your Jellyfin or Emby server: its address, your user name and your password.", "Ton serveur Jellyfin ou Emby : son adresse, ton nom d'utilisateur et ton mot de passe.") + "</p></div>" +
         "<div id=fp class=hide><p class=hint>" + t("Plex links with a code: tap the button below, a code appears on the TV, then type it on plex.tv/link with this phone.", "Plex se relie avec un code : touche le bouton ci-dessous, un code s'affiche sur la TV, puis tape-le sur plex.tv/link avec ce t\u00E9l\u00E9phone.") + "</p></div>" +
         "<div class=card id=fe><label>" + t("Name (optional)", "Nom (facultatif)") + "</label><input id=name placeholder='" + t("My TV", "Ma TV") + "'>" +
@@ -883,7 +883,11 @@ var EDIT_CSS = ".r{display:flex;align-items:center;gap:8px;padding:10px 12px;bor
     "@keyframes fl{from{background:rgba(52,199,89,.4)}to{background:rgba(52,199,89,0)}}.r.flash{animation:fl 1.8s ease-out}" +
     ".bulk{display:flex;gap:8px;margin:0 0 8px}.bulk button{flex:1;padding:11px 4px}.cnt{font-size:13px;color:rgba(255,255,255,.5);margin:0 0 10px 4px}" +
     ".placing .r{box-shadow:inset 3px 0 0 #0a84ff}.placing .r.sel{opacity:.45;box-shadow:none}.placing .sw,.placing .hd{pointer-events:none;opacity:.35}" +
-    ".r .n2{overflow:hidden;text-overflow:ellipsis}.r .n2 small{display:block;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis}";
+    ".r .n2{overflow:hidden;text-overflow:ellipsis}.r .n2 small{display:block;margin:2px 0 0;overflow:hidden;text-overflow:ellipsis}" +
+    ".mdl{position:fixed;inset:0;z-index:20;background:rgba(4,6,10,.76);display:flex;align-items:center;justify-content:center;padding:20px}" +
+    ".mdl__box{width:100%;max-width:420px;background:#1a1e28;border:1px solid rgba(255,255,255,.14);border-radius:18px;padding:20px}" +
+    ".mdl__t{font-size:18px;font-weight:700;margin-bottom:12px}.mdl__in{width:100%;background:rgba(255,255,255,.1);border:0;border-radius:10px;color:#fff;font:16px inherit;padding:10px 12px;margin-bottom:14px}" +
+    ".mdl__acts{display:flex;gap:10px}.mdl__acts button{flex:1;border:0;border-radius:12px;padding:12px;font:600 15px inherit;background:rgba(255,255,255,.12);color:#fff}.mdl__acts button.ok{background:#0a84ff}.mdl__acts button.red{background:#ff453a}";
 function editScript() {
     var D = null, tab = "cats", kind = "live", picker = null, byId = {}, filter = "", placing = false, drag = null, nameQ = "";
     var app = document.getElementById("app");
@@ -1096,6 +1100,19 @@ function editScript() {
         x.onerror = function () { $("send").disabled = false; $("msg").textContent = L.noAnswer; };
         x.send(JSON.stringify(b));
     }
+    function askModal(o, cb) {
+        var m = document.createElement("div");
+        m.className = "mdl";
+        m.innerHTML = "<div class=mdl__box><div class=mdl__t>" + h(o.title || "") + "</div>" +
+            (o.isConfirm ? "" : "<input class=mdl__in id=mdlin value='" + h(o.value || "") + "'>") +
+            "<div class=mdl__acts><button type=button id=mdlno>" + h(L.cancel || "Cancel") + "</button><button type=button id=mdlok class='" + (o.danger ? "red" : "ok") + "'>" + h(o.ok || L.done || "OK") + "</button></div></div>";
+        document.body.appendChild(m);
+        var inp = $("mdlin");
+        if (inp) { inp.focus(); inp.select(); }
+        function close(val) { if (m.parentNode) m.parentNode.removeChild(m); cb(val); }
+        $("mdlno").onclick = function () { close(null); };
+        $("mdlok").onclick = function () { close(o.isConfirm ? true : (inp ? inp.value : "")); };
+    }
     document.addEventListener("click", function (e) {
         var t = e.target;
         while (t && t.nodeType === 1 && !(t.getAttribute("data-a") || t.getAttribute("data-v") || t.getAttribute("data-id"))) t = t.parentNode;
@@ -1136,16 +1153,19 @@ function editScript() {
         if (a === "splace") { placing = true; drawCats(); drawBar(); return; }
         if (a === "sclear") { cs.forEach(function (x) { x.sel = false; }); drawCats(); drawBar(); return; }
         if (a === "cdel") listOf(l).splice(i, 1);
-        else if (a === "gnew") { var nm = prompt(L.groupName, ""); if (nm && nm.trim()) D.groups.push({ id: "", name: nm.trim().slice(0, 40), ids: [] }); }
-        else if (a === "gren") { var nn = prompt(L.groupName, D.groups[g].name); if (nn && nn.trim()) D.groups[g].name = nn.trim().slice(0, 40); }
-        else if (a === "gdel") { if (confirm(L.delGroup.replace("{name}", D.groups[g].name))) D.groups.splice(g, 1); }
+        else if (a === "gnew") { askModal({ title: L.groupName, value: "" }, function (nm) { if (nm && nm.trim()) { D.groups.push({ id: "", name: nm.trim().slice(0, 40), ids: [] }); draw(); } }); return; }
+        else if (a === "gren") { askModal({ title: L.groupName, value: D.groups[g].name }, function (nn) { if (nn && nn.trim()) { D.groups[g].name = nn.trim().slice(0, 40); draw(); } }); return; }
+        else if (a === "gdel") { askModal({ title: L.delGroup.replace("{name}", D.groups[g].name), isConfirm: true, danger: true, ok: L.del }, function (ok) { if (ok) { D.groups.splice(g, 1); draw(); } }); return; }
         else if (a === "gadd") { openPicker("g" + g); return; }
         else if (a === "nren" && id !== null) {
-            var c0 = byId[id], nv = prompt(L.newName, D.names[id] || (c0 ? c0[3] || c0[1] : ""));
-            if (nv === null) return;
-            nv = nv.replace(/\s+/g, " ").trim().slice(0, 60);
-            // the provider's own name typed back, or nothing: no name of yours
-            if (!nv || (c0 && nv === (c0[3] || c0[1]))) delete D.names[id]; else D.names[id] = nv;
+            var c0 = byId[id];
+            askModal({ title: L.newName, value: D.names[id] || (c0 ? c0[3] || c0[1] : "") }, function (nv) {
+                if (nv === null) return;
+                nv = nv.replace(/\s+/g, " ").trim().slice(0, 60);
+                if (!nv || (c0 && nv === (c0[3] || c0[1]))) delete D.names[id]; else D.names[id] = nv;
+                draw();
+            });
+            return;
         }
         else if (a === "nreset" && id !== null) delete D.names[id];
         else if (a === "nhide" && id !== null) D.hid[id] = 1;

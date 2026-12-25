@@ -168,9 +168,13 @@
     }
     function mainPage() {
         var generalRows = [];
-        if (TV.firstRun) generalRows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron",
-            desc: T("Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start."),
-            run: function () { TV.firstRun.open(null, true); } });
+        if (TV.firstRun) {
+            var deferred = !!(TV.firstRun.isDeferred && TV.firstRun.isDeferred());
+            generalRows.push({ label: T("First-Time Setup"), icon: "star", acc: "chevron",
+                value: deferred ? "Paused" : undefined,
+                desc: deferred ? "Setup was paused earlier. Resume anytime to configure Home, IPTV, Service Provider, or TMDB." : T("Your name, Home, IPTV, Service Provider and TMDB key, step by step, as on the first start."),
+                run: function () { TV.firstRun.open(null, true); } });
+        }
         if (TV.profiles) {
             var ap = TV.profiles.active();
             generalRows.push({ label: "Profiles", icon: "star", acc: "chevron", value: ap.name + (ap.kids ? " (Kids)" : ""),
@@ -404,6 +408,21 @@
                     ["auto", T("Automatic")]
                 ]);
             }
+        });
+        playbackRows.push({
+            label: "Version Preferences",
+            value: (function () {
+                var vp = TV.load("versionPrefs", null) || {};
+                var parts = [];
+                if (vp.maxRes && vp.maxRes !== "auto") parts.push(vp.maxRes.toUpperCase());
+                if (vp.hdrPref && vp.hdrPref !== "auto") parts.push(vp.hdrPref === "sdr" ? "SDR" : "DV/HDR");
+                if (vp.maxSizeGb > 0) parts.push("\u2264" + vp.maxSizeGb + " GB");
+                if (vp.cachedOnly) parts.push("Cached");
+                return parts.length ? parts.join(" \u00B7 ") : "Automatic";
+            })(),
+            acc: "chevron",
+            desc: "Per-profile automatic stream preferences (resolution, HDR, size cap, language, cached). All versions remain reachable in Versions, and explicit picks always win.",
+            run: function () { push(versionPrefsPage()); }
         });
         if (TV.netSpeed) playbackRows.push({ label: T("Connection Speed"), value: TV.netSpeed.label(), acc: "chevron",
             desc: T("Measured while you watch, from the stream itself, and updated every play. Play takes the best quality this speed keeps up with. OK measures again from the next play."),
@@ -1109,6 +1128,41 @@
             return { label: o[1], check: TV.pref(key) === o[0], focus: TV.pref(key) === o[0], run: function () { TV.setPref(key, o[0]); if (after) after(); redraw(); } };
         }));
     }
+    function versionPrefsPage() {
+        var vp = TV.load("versionPrefs", null) || {};
+        function setVp(k, v) {
+            var next = Object.assign({}, TV.load("versionPrefs", null) || {});
+            next[k] = v;
+            TV.save("versionPrefs", next);
+            redraw();
+        }
+        function pickVp(title, key, opts) {
+            TV.menu(title, opts.map(function (o) {
+                return { label: o[1], check: (vp[key] || opts[0][0]) === o[0], focus: (vp[key] || opts[0][0]) === o[0], run: function () { setVp(key, o[0]); } };
+            }));
+        }
+        return {
+            title: "Version Preferences",
+            icon: "quality",
+            desc: "Per-profile preferences for automatic stream selection. Manual picks in Versions always take priority.",
+            rebuild: versionPrefsPage,
+            rows: [
+                { label: "Max Resolution", value: { auto: "Automatic (Device Safe)", "4k": "4K (2160p)", "1080p": "1080p", "720p": "720p" }[vp.maxRes || "auto"], acc: "chevron",
+                    run: function () { pickVp("Max Resolution", "maxRes", [["auto", "Automatic (Device Safe)"], ["4k", "4K (2160p)"], ["1080p", "1080p"], ["720p", "720p"]]); } },
+                { label: "HDR / Format", value: { auto: "Automatic", dv_hdr: "Prefer Dolby Vision / HDR", sdr: "Prefer SDR" }[vp.hdrPref || "auto"], acc: "chevron",
+                    run: function () { pickVp("HDR / Format", "hdrPref", [["auto", "Automatic"], ["dv_hdr", "Prefer Dolby Vision / HDR"], ["sdr", "Prefer SDR"]]); } },
+                { label: "Max File Size", value: vp.maxSizeGb > 0 ? "\u2264 " + vp.maxSizeGb + " GB" : "No Limit", acc: "chevron",
+                    run: function () { pickVp("Max File Size", "maxSizeGb", [[0, "No Limit"], [30, "30 GB"], [15, "15 GB"], [5, "5 GB"]]); } },
+                { label: "Preferred Stream Language", value: vp.langPref && vp.langPref !== "auto" ? TV.langs.name(vp.langPref) : "Automatic", acc: "chevron",
+                    run: function () { pickVp("Preferred Stream Language", "langPref", [["auto", "Automatic"]].concat(langChoices())); } },
+                { label: "Cached Streams", value: vp.cachedOnly ? "Cached Only" : "Prefer Cached",
+                    desc: "Prefer verified instant cached streams when ranking versions.",
+                    run: function () { setVp("cachedOnly", !vp.cachedOnly); } },
+                { label: "Reset Version Preferences", danger: true, run: function () { TV.save("versionPrefs", {}); TV.toast("Version preferences reset"); redraw(); } }
+            ]
+        };
+    }
+
     function subStylePage() {
         var O = TV.subtitles.options;
         function row(label, key, list) {
@@ -2029,19 +2083,17 @@
                 } else if (keyMode === "debrid" && onTouch()) {
                     debridChooser(function (ok) { if (ok) { stopPhone(); pop(); } });
                 } else if (keyMode === "tmdb") {
-                    var v = global.prompt ? global.prompt("Paste your TMDB API Key (v3 key or v4 Read Access Token):", TV.meta && TV.meta.key ? TV.meta.key() : "") : "";
-                    v = String(v || "").replace(/\s+/g, "");
-                    if (!v) return;
-                    TV.toast("Checking API key…");
-                    takeTmdbKey(v).then(function () {
-                        if (TV.meta && TV.meta.key && TV.meta.key() === v) { stopPhone(); pop(); }
-                    });
+                    TV.editText({ title: "TMDB API Key", value: TV.meta && TV.meta.key ? TV.meta.key() : "", placeholder: "TMDB API key",
+                        onDone: function (v) {
+                            v = String(v || "").replace(/\s+/g, "");
+                            if (!v) return;
+                            TV.toast("Checking API key\u2026");
+                            takeTmdbKey(v).then(function () {
+                                if (TV.meta && TV.meta.key && TV.meta.key() === v) { stopPhone(); pop(); }
+                            });
+                        } });
                 } else if (keyMode === "debrid") {
-                    var rd = global.prompt ? global.prompt("Paste Real-Debrid API Key (leave blank to skip):", "") : "";
-                    var tb = global.prompt ? global.prompt("Paste TorBox API Key (leave blank to skip):", "") : "";
-                    if ((rd && rd.trim()) || (tb && tb.trim())) {
-                        takeDebridKeys(rd, tb).then(function (ok) { if (ok) { stopPhone(); pop(); } });
-                    }
+                    debridChooser(function (ok) { if (ok) { stopPhone(); pop(); } });
                 }
             });
         }

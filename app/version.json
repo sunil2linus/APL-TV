@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.100",
+ "version": "1.5.0.101",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.100: Optional two-way Trakt history and resume sync",
+ "notes": "Aura TV 1.5.0.101: Versions badges, playback recovery, episode sort, setup/profile polish, and search/touch UX",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
