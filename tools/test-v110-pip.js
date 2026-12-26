@@ -5,6 +5,7 @@ const path = require("node:path");
 
 const manifest = fs.readFileSync(path.join(__dirname, "..", "android", "app", "src", "main", "AndroidManifest.xml"), "utf8");
 const mainAct = fs.readFileSync(path.join(__dirname, "..", "android", "app", "src", "main", "java", "com", "knikt", "apltv", "MainActivity.java"), "utf8");
+const player = fs.readFileSync(path.join(__dirname, "..", "android", "app", "src", "main", "java", "com", "knikt", "apltv", "Player.java"), "utf8");
 const osdSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "osd.js"), "utf8");
 const tv2Css = fs.readFileSync(path.join(__dirname, "..", "app", "css", "tv2.css"), "utf8");
 const coreSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "core.js"), "utf8");
@@ -24,5 +25,18 @@ assert.ok(osdSrc.includes("pipReturnedAt && Date.now() - pipReturnedAt < 3000"),
 assert.ok(mainAct.includes("boolean entered = enterPictureInPictureMode(b.build());"), "MainActivity inspects enterPictureInPictureMode return value");
 assert.ok(mainAct.includes("TV.pip._onChange(false)"), "MainActivity notifies JS on PiP denial or error");
 assert.ok(tv2Css.includes("body.is-pip .osd__bar"), "tv2.css hides Aura controls in PiP mode");
+
+// Native Home gesture entry is independent of the JavaScript PiP button.
+assert.match(mainAct, /new Player\(this, stage, this::updateAutoPip\)/);
+assert.match(mainAct, /void setFullscreen\(boolean on\)[^}]*updateAutoPip\(\)/);
+assert.match(mainAct, /if \(!videoFullscreen \|\| player == null/);
+assert.match(mainAct, /video != null && canUsePip\(\)/);
+assert.match(mainAct, /!isTvDevice\(\)[\s\S]*FEATURE_PICTURE_IN_PICTURE/);
+assert.match(mainAct, /setPictureInPictureParams\(b\.setAutoEnterEnabled\(video != null\)\.build\(\)\)/);
+assert.match(mainAct, /onUserLeaveHint\(\)[^}]*SDK_INT >= 31 \|\| inPip\) return;[^}]*autoPipVideo\(\)[^}]*enterPiPNow/);
+assert.match(player, /!exo\.isPlaying\(\) \|\| suspended/);
+assert.match(player, /size\.width > 0 && size\.height > 0/);
+assert.match(player, /EVENT_IS_PLAYING_CHANGED[^}]*EVENT_VIDEO_SIZE_CHANGED[^}]*pipChanged\.run\(\)/);
+assert.match(player, /exo\.release\(\); exo = null; pipChanged\.run\(\)/);
 
 console.log("ALL v110 MOBILE PIP CHECKS PASS");

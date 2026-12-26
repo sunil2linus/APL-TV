@@ -828,7 +828,21 @@ final class Player {
         }
     }
 
-    Player(Activity act, FrameLayout root) { this.act = act; this.root = root; }
+    private final Runnable pipChanged;
+
+    Player(Activity act, FrameLayout root, Runnable pipChanged) {
+        this.act = act;
+        this.root = root;
+        this.pipChanged = pipChanged;
+    }
+
+    // Called on the activity thread. Audio-only streams and paused or ended
+    // playback must not leave an automatic video window behind on Home.
+    androidx.media3.common.VideoSize playingVideo() {
+        if (exo == null || !exo.isPlaying() || suspended) return null;
+        androidx.media3.common.VideoSize size = exo.getVideoSize();
+        return size.width > 0 && size.height > 0 ? size : null;
+    }
 
     /* 4K first only where it can be shown and decoded: a 4K mode on the screen and a decoder for HEVC 2160p at 50
        frames a second (a Fire TV Stick on an HD TV, or an older box, gets the FHD version of a channel first) */
@@ -946,6 +960,10 @@ final class Player {
         });
         view.setPlayer(exo);
         exo.addListener(new androidx.media3.common.Player.Listener() {
+            @Override public void onEvents(androidx.media3.common.Player source, androidx.media3.common.Player.Events events) {
+                if (source == exo && events.containsAny(androidx.media3.common.Player.EVENT_IS_PLAYING_CHANGED,
+                        androidx.media3.common.Player.EVENT_VIDEO_SIZE_CHANGED)) pipChanged.run();
+            }
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == androidx.media3.common.Player.STATE_BUFFERING) event("buffering", "true");
                 else if (s == androidx.media3.common.Player.STATE_READY) {
@@ -1121,7 +1139,7 @@ final class Player {
         lastFrameAt = 0;
         stallSaid = false;
         if (view != null) view.setPlayer(null);
-        if (exo != null) { exo.release(); exo = null; }
+        if (exo != null) { exo.release(); exo = null; pipChanged.run(); }
         audioTrack.clear();
         resetBufferSize();
         resetWindowColorMode();

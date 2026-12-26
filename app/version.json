@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.116",
+ "version": "1.5.0.117",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "",
+ "notes": "Aura TV 1.5.0.117 brings back smooth single-row movement and synopsis fades, keeps hold scrolling continuous, and opens Picture-in-Picture when you go Home during fullscreen Android phone video.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,8 +12,9 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.83",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
+   "package": "1.5.0.117",
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
+   "off": true
   },
   "ios": {
    "reinstall": "1.0.3",

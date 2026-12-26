@@ -120,7 +120,7 @@ public class MainActivity extends Activity {
         root.addView(stage, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
 
         this.stage = stage;
-        player = new Player(this, stage);
+        player = new Player(this, stage, this::updateAutoPip);
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitWebView());
@@ -638,9 +638,7 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public boolean supportsExoSdr() { return android.os.Build.VERSION.SDK_INT >= 29; }
         @JavascriptInterface public boolean supportsPiP() {
-            return android.os.Build.VERSION.SDK_INT >= 26
-                && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
-                && !isTv();
+            return canUsePip();
         }
         @JavascriptInterface public boolean isInPiP() { return inPip; }
         @JavascriptInterface public boolean enterPiP(int width, int height) {
@@ -828,6 +826,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setFullscreen(boolean on) {
             videoFullscreen = on;
             runOnUiThread(() -> {
+                updateAutoPip();
                 applyFullscreen();
                 if (stage != null) stage.post(MainActivity.this::fitWebView);
             });
@@ -1322,6 +1321,7 @@ public class MainActivity extends Activity {
         super.onResume();
         VodTrace.log("LIFECYCLE", "onResume");
         resumed = true;
+        updateAutoPip();
         if (installerOpen) installerReturned();
         String retryUrl = pendingApkUrl;
         pendingApkUrl = null;
@@ -1335,39 +1335,77 @@ public class MainActivity extends Activity {
     private static final String ACTION_PIP_TOGGLE = "com.knikt.apltv.PIP_TOGGLE";
     private android.content.BroadcastReceiver pipReceiver = null;
 
-    private boolean isTv() {
-        android.app.UiModeManager um = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
-        return um != null && um.getCurrentModeType() == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION;
+    private boolean canUsePip() {
+        return Build.VERSION.SDK_INT >= 26 && !isTvDevice()
+            && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    // On Android 12+ the launcher reads this flag before onPause during a
+    // swipe Home. Update it when playback actually changes, not when leaving.
+    private boolean autoPipArmed;
+
+    private androidx.media3.common.VideoSize autoPipVideo() {
+        if (!videoFullscreen || player == null || isFinishing() || isDestroyed()) return null;
+        androidx.media3.common.VideoSize video = player.playingVideo();
+        return video != null && canUsePip() ? video : null;
+    }
+
+    private void updateAutoPip() {
+        if (Build.VERSION.SDK_INT < 31 || isFinishing() || isDestroyed()) return;
+        androidx.media3.common.VideoSize video = autoPipVideo();
+        if (video == null && !autoPipArmed) return;
+        try {
+            android.app.PictureInPictureParams.Builder b = video == null
+                ? new android.app.PictureInPictureParams.Builder() : pipParams(video.width, video.height);
+            setPictureInPictureParams(b.setAutoEnterEnabled(video != null).build());
+            autoPipArmed = video != null;
+            VodTrace.log("PIP", "automatic=" + autoPipArmed);
+        } catch (RuntimeException e) {
+            VodTrace.log("PIP", "automatic update failed: " + e.getMessage());
+        }
+    }
+
+    @Override protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= 31 || inPip) return;
+        androidx.media3.common.VideoSize video = autoPipVideo();
+        if (video != null) enterPiPNow(video.width, video.height);
+    }
+
+    private android.app.PictureInPictureParams.Builder pipParams(int width, int height) {
+        if (pipReceiver == null) {
+            pipReceiver = new android.content.BroadcastReceiver() {
+                @Override public void onReceive(Context c, android.content.Intent i) {
+                    if (inPip && ACTION_PIP_TOGGLE.equals(i.getAction()) && web != null) {
+                        web.evaluateJavascript("window.TV&&TV.player&&TV.player.toggle&&TV.player.toggle()", null);
+                    }
+                }
+            };
+            android.content.IntentFilter flt = new android.content.IntentFilter(ACTION_PIP_TOGGLE);
+            if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, flt, Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(pipReceiver, flt);
+        }
+        int w = width > 0 ? width : 16, h = height > 0 ? height : 9;
+        float r = (float) w / (float) h;
+        if (r < 0.42f) { w = 42; h = 100; }
+        else if (r > 2.39f) { w = 239; h = 100; }
+        android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(new android.util.Rational(w, h));
+        android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
+            this, 101, new android.content.Intent(ACTION_PIP_TOGGLE).setPackage(getPackageName()),
+            android.os.Build.VERSION.SDK_INT >= 23
+                ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
+                : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+        android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_play);
+        b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, "Play/Pause", "Play or Pause", pi)));
+        return b;
     }
 
     private void enterPiPNow(int width, int height) {
         if (android.os.Build.VERSION.SDK_INT < 26 || isFinishing() || isDestroyed()) return;
         try {
-            if (pipReceiver == null) {
-                pipReceiver = new android.content.BroadcastReceiver() {
-                    @Override public void onReceive(Context c, android.content.Intent i) {
-                        if (ACTION_PIP_TOGGLE.equals(i.getAction()) && web != null) {
-                            web.evaluateJavascript("window.TV&&TV.player&&TV.player.toggle&&TV.player.toggle()", null);
-                        }
-                    }
-                };
-                android.content.IntentFilter flt = new android.content.IntentFilter(ACTION_PIP_TOGGLE);
-                if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, flt, Context.RECEIVER_NOT_EXPORTED);
-                else registerReceiver(pipReceiver, flt);
-            }
-            int w = width > 0 ? width : 16, h = height > 0 ? height : 9;
-            float r = (float) w / (float) h;
-            if (r < 0.42f) { w = 42; h = 100; }
-            else if (r > 2.39f) { w = 239; h = 100; }
-            android.app.PictureInPictureParams.Builder b = new android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(new android.util.Rational(w, h));
-            android.app.PendingIntent pi = android.app.PendingIntent.getBroadcast(
-                this, 101, new android.content.Intent(ACTION_PIP_TOGGLE).setPackage(getPackageName()),
-                android.os.Build.VERSION.SDK_INT >= 23
-                    ? android.app.PendingIntent.FLAG_UPDATE_CURRENT | android.app.PendingIntent.FLAG_IMMUTABLE
-                    : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
-            android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_play);
-            b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, "Play/Pause", "Play or Pause", pi)));
+            android.app.PictureInPictureParams.Builder b = pipParams(width, height);
+            if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(autoPipArmed);
             boolean entered = enterPictureInPictureMode(b.build());
             if (!entered) {
                 inPip = false;

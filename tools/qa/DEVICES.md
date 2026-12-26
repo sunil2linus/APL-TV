@@ -17,6 +17,8 @@ with private titles, identifiers, addresses, playlists or credentials.
 
 - [ ] Navigate away from a detail sheet using each bottom tab. Check back, side swipe, focus after rotation, paste, and a single-row swipe versus a fling.
 - [ ] Check seek thumb against elapsed time and progress, drag and rotate, chapter text and preview. Test PiP entry, return and permission denial.
+- [ ] With PiP allowed, play a full-screen movie and swipe Home without tapping PiP. Verify that the floating video advances, pause/resume works, and expansion restores playback. Repeat with Live TV and both playback engines.
+- [ ] Swipe Home when paused, after closing a video, during a preview and with Android PiP permission denied. Confirm no automatic window appears. Confirm the manual PiP button still works when permission is restored.
 - [ ] Check foreground service progress on Wi-Fi, blocked background data on cellular and recovery on returning to Wi-Fi.
 
 ## iPhone and iPad
