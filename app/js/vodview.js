@@ -823,10 +823,15 @@
             if (!glide) return;
             global.cancelAnimationFrame(glide.frame);
             page.classList.remove("is-gliding");
-            // Settle the remaining fraction of a row promptly. Ordinary taps keep
-            // the regular easing, including a new tap during this short landing.
-            page.style.transition = "transform 145ms ease-out";
-            landingTimer = setTimeout(endLanding, 160);
+            // A press released before the first frame is an ordinary tap.
+            // Otherwise match the landing to the distance left in this row.
+            if (glide.time === glide.start) page.style.transition = "";
+            else {
+                var remaining = (glide.y - glide.anchor) * glide.dir;
+                var duration = Math.max(145, Math.min(360, Math.round(remaining * 0.65)));
+                page.style.transition = "transform " + duration + "ms " + (duration === 145 ? "ease-out" : "cubic-bezier(.25,.2,.4,1)");
+                landingTimer = setTimeout(endLanding, duration + 20);
+            }
             glide = null;
             lastKey = TV.keyAt = Date.now();
             if (visible) paint();
@@ -863,23 +868,36 @@
             page.style.transform = "translate3d(0, " + g.y.toFixed(2) + "px, 0)";
             g.frame = global.requestAnimationFrame(glideFrame);
         }
-        function holdVert(dir) {
+        function holdVert(dir, firstStep) {
             if (!dir) { finishGlide(); return true; }
-            var body = document.body.classList, next = zone + dir;
-            if (!visible || !strips.length || grid || diag || body.contains("is-touch") || body.contains("reduce-motion") ||
+            var first = firstStep ? zone + dir : zone, next = first + dir;
+            var body = document.body.classList;
+            if (!visible || document.hidden || !strips.length || grid || diag || body.contains("is-touch") || body.contains("reduce-motion") ||
                 body.contains("t-noslide") || next < (featured.length ? -1 : 0) || next >= strips.length) return false;
-            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; info.style.display = "none"; }
-            if (zone >= 0 && strips[zone]) strips[zone].setActive(false);
-            if (heroNav && zone === -1) heroNav.blur();
-            var anchor = rowY(zone);
-            // The first tap is still easing when a hold begins. Continue from the
-            // displayed transform instead of jumping to that tap's destination.
+            // Read the displayed position before changing classes. A previous
+            // tap can still be settling when the next press arrives.
+            var anchor = rowY(first);
             var matrix = global.getComputedStyle(page).transform;
             var values = matrix.slice(matrix.indexOf("(") + 1, -1).split(",");
             var y = parseFloat(values[values.length === 16 ? 13 : 5]);
-            if (!isFinite(y)) y = anchor;
+            if (!isFinite(y)) y = rowY(zone);
+            // A stationary hero-to-Continue Watching step or a reversal near
+            // its target still needs ordinary focus navigation.
+            if (firstStep && (y - anchor) * dir < 220) return false;
+            var target = rowY(next);
+            endLanding();
+            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; info.style.display = "none"; }
+            if (zone >= 0 && strips[zone]) strips[zone].setActive(false);
+            if (heroNav && zone === -1) heroNav.blur();
             var tNow = global.performance.now();
-            glide = { dir: dir, y: y, anchor: anchor, target: rowY(next), time: tNow, start: tNow };
+            glide = { dir: dir, y: y, anchor: anchor, target: target, time: tNow, start: tNow };
+            if (firstStep) {
+                // Reserve exactly one row for a tap. Don't focus it or start
+                // synopsis work while the same motion can carry on past it.
+                zone = first;
+                TV.sound.tick();
+                scrollTo();
+            }
             page.classList.add("is-gliding");        // css/tv2.css sec 12b: no lean on every row passed
             page.style.transition = "none";
             page.style.transform = "translate3d(0, " + y + "px, 0)";
@@ -1706,7 +1724,7 @@
                 if (s.items[0] && s.items[0].channel) s.cards.forEach(function (c) { if (c && c._update) c._update(); });
             });
             var it = zone >= 0 && strips[zone] && strips[zone].current();
-            if (it && it.channel && info) {
+            if (!glide && it && it.channel && info) {
                 var n = TV.epg.now(it.channel);
                 if (info._program !== (n && n.cur && n.cur[0])) { infoOf = null; showInfo(it); }
             }

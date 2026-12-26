@@ -31,16 +31,32 @@ const L = require('./lib');
     const first = await idx();
     await L.key(page, 'DOWN', 1, 500);
     assert.equal(await idx(), first + 1, 'tap moves only one row');
+    // Real remote taps usually last several frames. Release well before
+    // the old 220ms handoff, even when the remote has sent repeats.
+    for (const direction of ['DOWN', 'UP']) {
+        const start = await idx();
+        await page.evaluate(async name => {
+            const key = TV.KEY[name];
+            __aplKey('keydown', key, false);
+            await new Promise(done => setTimeout(done, 80));
+            __aplKey('keydown', key, true);
+            await new Promise(done => setTimeout(done, 70));
+            __aplKey('keyup', key, false);
+        }, direction);
+        await page.waitForTimeout(450);
+        assert.equal(await idx(), start + (direction === 'DOWN' ? 1 : -1), 'short press lands one row away');
+    }
     async function hold(direction, duration) {
         return page.evaluate(async ({direction, duration}) => {
             const key = TV.KEY[direction], start = qa.idx();
+            const info = document.querySelector('#v-home .wfocus');
             __aplKey('keydown', key, false);
             const repeat = setInterval(() => __aplKey('keydown', key, true), 72);
             const samples = [];
             await new Promise(done => {
                 const t = performance.now();
                 requestAnimationFrame(function sample(now) {
-                    if (now - t > 410) samples.push([qa.idx(), qa.y()]);
+                    samples.push([qa.idx(), qa.y(), now - t, info.offsetHeight]);
                     if (now - t >= duration) return done();
                     requestAnimationFrame(sample);
                 });
@@ -63,6 +79,15 @@ const L = require('./lib');
         assert.ok((r.stop - r.start) * d >= 2);
         assert.equal(r.end, r.stop, 'release stops on the focused row');
         assert.equal(r.focus, 1);
+        const early = r.samples.filter(p => p[2] < 400);
+        assert.ok(early.length >= 3 && early.every(p => p[0] === -1 && !p[3]),
+            'no first-row focus or synopsis while held');
+        const synopsis = await page.evaluate(() => {
+            const box = document.querySelector('#v-home .wfocus');
+            const card = qa.home.querySelector('.is-active .card.is-focused');
+            return [box.offsetHeight > 0, box.querySelector('.is-cur .wfocus__title').textContent, card._vodItem.title];
+        });
+        assert.deepEqual(synopsis, [true, synopsis[2], synopsis[2]], 'landed synopsis matches the focused card');
         assert.ok(Math.abs(r.aligned - 380) <= 1, r.aligned);
         assert.ok(delta.length > 5 && delta.every(x => x > 0), JSON.stringify(delta));
     }
@@ -73,7 +98,11 @@ const L = require('./lib');
     });
     await page.waitForTimeout(750);
     const selected = await page.evaluate(() => {
-        const id = qa.home.querySelector('.is-active .card.is-focused')._vodItem.id;
+        // During a hold OK should select the card nearest the landing line.
+        const rows = Array.from(qa.home.querySelectorAll('.row'));
+        const distance = row => Math.abs(row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop) - 380);
+        const nearest = rows.reduce((a,b) => distance(a) < distance(b) ? a : b);
+        const id = nearest._strip.cards[nearest._strip.index]._vodItem.id;
         __aplKey('keydown', 13, false);
         __aplKey('keyup', 13, false);
         __aplKey('keyup', 40, false);

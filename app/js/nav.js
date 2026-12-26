@@ -51,8 +51,8 @@
             else { horizDir = 0; horizScr = null; }
         }, HORIZ_WAVE_MS);
     }
-    // A single tap goes through key() immediately. During a hold the row view owns
-    // motion until release, independent of how frequently the remote sends repeats.
+    // A shelf can own the first step as well as the hold. Other views still
+    // receive the normal key immediately (including Down from the tab bar).
     var vertical = null;
     function stopVertical() {
         var h = vertical;
@@ -63,10 +63,15 @@
     }
     function watchVertical(code, scr) {
         if (!scr.holdVert || vertical) return;
+        var dir = code === KEY.DOWN ? 1 : -1;
         var h = vertical = { code: code, scr: scr, active: false };
+        if (scr.holdVert(dir, true)) {
+            h.active = true;
+            return true;
+        }
         h.timer = setTimeout(function () {
             if (vertical !== h || !keyDown || top() !== scr || document.hidden) return;
-            h.active = scr.holdVert(code === KEY.DOWN ? 1 : -1);
+            h.active = scr.holdVert(dir);
         }, 220);
     }
     function isArrow(c) { return c >= KEY.LEFT && c <= KEY.DOWN; }
@@ -310,8 +315,8 @@
             if (heldArrow) { heldArrow = 0; fireArrowRelease(); }
             stopHorizHold();
         }
+        if ((code === KEY.UP || code === KEY.DOWN) && !e.repeat && watchVertical(code, s)) return;
         if (s.key) s.key(code, e);
-        if ((code === KEY.UP || code === KEY.DOWN) && !e.repeat && top() === s) watchVertical(code, s);
         // Development builds: how long a press takes to show on screen (two frames later = painted)
         if (TV.DEV && TV.perf) requestAnimationFrame(function () { requestAnimationFrame(function () { TV.perf.key(Date.now() - t0); }); });
     }, false);

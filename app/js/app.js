@@ -216,9 +216,9 @@
         },
         canHold: function () { var v = viewOf(current); return focusOn === "view" && !!v.longOk && (!v.canHold || v.canHold()); },
         longOk: function () { viewOf(current).longOk(); },
-        holdVert: function (dir) {
+        holdVert: function (dir, firstStep) {
             var v = viewOf(current);
-            return !!(v && v.holdVert && (!dir || focusOn === "view") && v.holdVert(dir));
+            return !!(v && v.holdVert && (!dir || focusOn === "view") && v.holdVert(dir, firstStep));
         },
         holdHoriz: function (dir) { if (focusOn !== "view") return false; var v = viewOf(current); return !!(v && v.holdHoriz && v.holdHoriz(dir)); }
     };
