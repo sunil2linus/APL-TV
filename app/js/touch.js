@@ -587,6 +587,7 @@
         if (seekTrack) endTouch(true);
         if (!e.touches || e.touches.length !== 1) {
             touchTracking = false;
+            cancelLongPress();
             return;
         }
         // a text field: the phone's own touch (cursor, selection, long press to paste), none of the page's gestures
@@ -630,10 +631,34 @@
                 longPressTarget = null;
                 if (focusHoldTarget(tgt) && sendLongOk()) {
                     longPressFired = true;
+                    touchDragged = true;
                     touchTracking = false;
                     lastDragAt = Date.now();
                 }
             }, 500);
+        } else {
+            var osdEl = TV.$("osd");
+            var canHoldOsd = !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen() &&
+                !(TV.pip && TV.pip.active && TV.pip.active()) &&
+                osdEl && osdEl.classList.contains("is-on") && !osdEl.classList.contains("has-list") &&
+                osdEl.contains(e.target) &&
+                !(osdEl.classList.contains("is-shown") && closest(e.target, ".osd__bar")) &&
+                !closest(e.target, ".osd__pop.is-on, .osd__nextcard.is-on, .osd__skippill.is-on, .osd__bufpill.is-on, .osd__err.is-on, .osd__rate.is-on, .mback"));
+            if (canHoldOsd) {
+                longPressTarget = osdEl;
+                longPressTimer = setTimeout(function () {
+                    longPressTimer = null;
+                    if (!touchTracking || touchDragged || !longPressTarget) return;
+                    longPressTarget = null;
+                    var s = TV.topNav();
+                    if (s && s.longOk && (!s.canHold || s.canHold()) && sendLongOk()) {
+                        longPressFired = true;
+                        touchDragged = true;
+                        touchTracking = false;
+                        lastDragAt = Date.now();
+                    }
+                }, 500);
+            }
         }
     }, false);
 
@@ -731,6 +756,10 @@
         cancelLongPress();
         vlcGesture = "";
         touchAxis = "";
+        if (longPressFired) {
+            longPressFired = false;
+            lastDragAt = Date.now();
+        }
         if (!touchTracking) { cancelDragRaf(); return; }
         touchTracking = false;
         if (seekTrack) {

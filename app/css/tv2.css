@@ -1113,7 +1113,9 @@ body.is-mobile-land .qr__pin--big { font-size: 44px; letter-spacing: 6px; }
 body.is-mobile-land .qr__state { margin-top: 12px; font-size: 20px; }
 body.is-mobile-land .steps, body.is-mobile-land .steps--wide { left: 430px; right: 48px; top: 162px; width: auto; }
 body.is-mobile-land .step { font-size: 23px; margin-bottom: 26px; }
-body.is-mobile-land .menu__panel, body.is-mobile-land .alert__box { max-height: 86vh; overflow-y: auto; }
+body.is-mobile-land .menu__panel { display: flex; flex-direction: column; max-height: 86vh; overflow: hidden; }
+body.is-mobile-land .menu__list { flex: 1 1 auto; min-height: 0; max-height: none; }
+body.is-mobile-land .alert__box { max-height: 86vh; overflow-y: auto; }
 
 .osd__bufpill {
     position: absolute; left: 50%; top: calc(50% + 94px); transform: translateX(-50%);

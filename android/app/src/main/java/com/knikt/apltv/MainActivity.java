@@ -228,14 +228,29 @@ public class MainActivity extends Activity {
         notifyViewport(1920, 1080);
     }
 
+    private float effectiveWindowBrightness() {
+        return (!inPip && resumed && windowBrightness >= 0f && windowBrightness <= 1f)
+            ? windowBrightness
+            : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+    }
+
+    private void applyWindowBrightness() {
+        try {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            float want = effectiveWindowBrightness();
+            if (lp.screenBrightness != want) {
+                lp.screenBrightness = want;
+                getWindow().setAttributes(lp);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     @SuppressWarnings("deprecation")
     private void applyFullscreen() {
         try {
             boolean wantFs = !isMobileMode() || videoFullscreen;
             WindowManager.LayoutParams lp = getWindow().getAttributes();
-            if (windowBrightness >= 0f && windowBrightness <= 1f) {
-                lp.screenBrightness = windowBrightness;
-            }
+            lp.screenBrightness = effectiveWindowBrightness();
             if (wantFs) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -250,8 +265,8 @@ public class MainActivity extends Activity {
                 } else {
                     if (Build.VERSION.SDK_INT >= 28) {
                         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                        getWindow().setAttributes(lp);
                     }
+                    getWindow().setAttributes(lp);
                     getWindow().getDecorView().setSystemUiVisibility(
                             View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                             | View.SYSTEM_UI_FLAG_FULLSCREEN
@@ -277,8 +292,8 @@ public class MainActivity extends Activity {
                 } else {
                     if (Build.VERSION.SDK_INT >= 28) {
                         lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-                        getWindow().setAttributes(lp);
                     }
+                    getWindow().setAttributes(lp);
                     getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
                 }
             }
@@ -897,23 +912,11 @@ public class MainActivity extends Activity {
             if (level < 0f) { resetBrightness(); return; }
             final float clamped = Math.max(0.01f, Math.min(1f, level));
             windowBrightness = clamped;
-            runOnUiThread(() -> {
-                try {
-                    WindowManager.LayoutParams lp = getWindow().getAttributes();
-                    lp.screenBrightness = clamped;
-                    getWindow().setAttributes(lp);
-                } catch (Throwable ignored) {}
-            });
+            runOnUiThread(MainActivity.this::applyWindowBrightness);
         }
         @JavascriptInterface public void resetBrightness() {
             windowBrightness = -1f;
-            runOnUiThread(() -> {
-                try {
-                    WindowManager.LayoutParams lp = getWindow().getAttributes();
-                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-                    getWindow().setAttributes(lp);
-                } catch (Throwable ignored) {}
-            });
+            runOnUiThread(MainActivity.this::applyWindowBrightness);
         }
         @JavascriptInterface public float getVolume() {
             try {
@@ -1311,6 +1314,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onPause() {
         resumed = false;
+        applyWindowBrightness();
         super.onPause();
         VodTrace.log("LIFECYCLE", "onPause");
         if (web == null) return;
@@ -1322,6 +1326,7 @@ public class MainActivity extends Activity {
         super.onResume();
         VodTrace.log("LIFECYCLE", "onResume");
         resumed = true;
+        applyWindowBrightness();
         updateAutoPip();
         if (installerOpen) installerReturned();
         String retryUrl = pendingApkUrl;
@@ -1429,6 +1434,7 @@ public class MainActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, android.content.res.Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPip = isInPictureInPictureMode;
+        applyWindowBrightness();
         // A live channel can be playing in a small preview behind the channel
         // browser. Only show the video surface while that preview is pinned.
         if (player != null) player.setPipMode(inPip);

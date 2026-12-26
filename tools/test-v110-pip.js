@@ -74,4 +74,13 @@ assert.match(player, /size\.width > 0 && size\.height > 0/);
 assert.match(player, /EVENT_IS_PLAYING_CHANGED[^}]*EVENT_VIDEO_SIZE_CHANGED[^}]*pipChanged\.run\(\)/);
 assert.match(player, /exo\.release\(\); exo = null; pipChanged\.run\(\)/);
 
+// Player brightness override stays isolated from Android Home / PiP window brightness.
+assert.match(mainAct, /private float effectiveWindowBrightness\(\)\s*\{\s*return \(!inPip && resumed && windowBrightness >= 0f && windowBrightness <= 1f\)\s*\?\s*windowBrightness\s*:\s*WindowManager\.LayoutParams\.BRIGHTNESS_OVERRIDE_NONE;/);
+assert.match(mainAct, /lp\.screenBrightness = effectiveWindowBrightness\(\);/);
+assert.match(mainAct, /onPictureInPictureModeChanged\([^)]*\)\s*\{[\s\S]*?inPip = isInPictureInPictureMode;\s*applyWindowBrightness\(\);/);
+assert.match(mainAct, /onPause\(\)\s*\{\s*resumed = false;\s*applyWindowBrightness\(\);/);
+assert.match(mainAct, /onResume\(\)\s*\{[\s\S]*?resumed = true;\s*applyWindowBrightness\(\);/);
+assert.match(mainAct, /public void setBrightness\(float level\)[\s\S]*?windowBrightness = clamped;\s*runOnUiThread\(MainActivity\.this::applyWindowBrightness\);/);
+assert.match(mainAct, /public void resetBrightness\(\)\s*\{\s*windowBrightness = -1f;\s*runOnUiThread\(MainActivity\.this::applyWindowBrightness\);/);
+
 console.log("ALL v110 MOBILE PIP CHECKS PASS");
