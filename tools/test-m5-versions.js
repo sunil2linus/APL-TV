@@ -63,7 +63,24 @@ function run() {
         assert.strictEqual(b2.audio, "");
         assert.strictEqual(b2.size, "");
         assert.strictEqual(b2.cached, false);
-        console.log("OK   E1 parseBadges extracts verified fields and leaves unknown fields unlabeled");
+
+        const b3 = s.ctx.TV.stremio.parseBadges({
+            addon: "MediaFusion",
+            link: "https://mf.example/stream",
+            s: {
+                name: "MediaFusion | TB+",
+                description: "Movie_2024_2160p_Dolby.Vision_DDP5.1.mkv\n[TB+] Instant",
+                behaviorHints: { videoSize: 16 * 1073741824 }
+            }
+        });
+        assert.strictEqual(b3.res, "4K");
+        assert.strictEqual(b3.hdr, "DV");
+        assert.strictEqual(b3.audio, "DD+");
+        assert.strictEqual(b3.size, "16 GB");
+        assert.strictEqual(b3.gigs, 16);
+        assert.strictEqual(b3.cached, true);
+        assert.strictEqual(b3.uncached, false);
+        console.log("OK   E1 parseBadges extracts verified fields, underscore names, description cached, and videoSize");
     }
 
     // 2. E1 per-profile versionPrefs scoring & device-safe 4K guard

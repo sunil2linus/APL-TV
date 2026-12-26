@@ -284,6 +284,9 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         assert.deepEqual(resBadges(h.menus[0]), ["4K", "4K", "1080p", "720p"]);
         assert.equal(h.menus[0].items[0].label, "[TB] MediaFusion");
         assert.equal(h.menus[0].items[1].label, "[TB] Torrentio");
+        assert.equal(h.menus[0].items[0].focus, true, "Top highest-quality row must be focused by default");
+        assert.equal(h.menus[0].items.filter(x => x.focus).length, 1, "Only top row should be focused");
+        assert.equal(h.menus[0].items[2].check, false, "IPTV row must not be checked when 4K stream is default");
         // Pressing Play S1 E1 automatically selects the 4K DV Stremio/scraper stream over 1080p IPTV
         h.nav.selectByAct("play");
         assert.equal(h.played.length, 1);
@@ -404,9 +407,43 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.nav.selectByAct("versions");
         assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
         assert.deepEqual(srcBadges(h.menus[0]), ["IO", "IPTV", "IPTV"]);
+        assert.equal(h.menus[0].items[0].focus, true);
     }
 
-    console.log("all 8 unified quality-sorted versions & 3-way source badge checks passed");
+    // 9. Movies: pure highest-to-lowest quality sort (res -> hdr -> uncached -> gigs -> te), top row focused even with IPTV
+    {
+        const s1080Te = { link: "debrid://tb/te1080", addon: "Aura Scrapers", te: 80, label: "1080p \u00b7 SDR \u00b7 4.2 GB \u00b7 [TB\u26A1] Torrentio", score: 190, s: { name: "[TB\u26A1] Torrentio" } };
+        const s4kDvNoEmoji = { link: "https://mediafusion.example/1", addon: "MediaFusion", label: "4K \u00b7 DV \u00b7 24.5 GB \u00b7 MediaFusion", score: 110, s: { name: "MediaFusion", description: "[TB+] 4K DV 24.5 GB" } };
+        const s4kDvSmallOd = { link: "debrid://tb/dv6", addon: "Aura Scrapers", label: "4K \u00b7 DV \u00b7 6.2 GB \u00b7 [TB\u26A1] Torrentio", score: 140, s: { name: "[TB\u26A1] Torrentio" } };
+        const s4kHdr10p = { link: "https://aio.example/h10p", addon: "AIOStreams", label: "4K \u00b7 HDR10+ \u00b7 18.0 GB \u00b7 Comet", score: 120, s: { name: "Comet", description: "4K HDR10+ 18.0 GB" } };
+        const s4kHdr = { link: "https://aio.example/hdr", addon: "AIOStreams", label: "4K \u00b7 HDR \u00b7 20.0 GB \u00b7 Jackettio", score: 115, s: { name: "Jackettio", description: "4K HDR 20.0 GB" } };
+        const s4kSdrBig = { link: "https://aio.example/sdr", addon: "AIOStreams", label: "4K \u00b7 SDR \u00b7 14.0 GB \u00b7 MediaFusion", score: 105, s: { name: "MediaFusion", description: "4K 14.0 GB" } };
+        const h = createHarness({
+            sources: [{ id: "p1", type: "xtream", name: "My IPTV" }],
+            hasStremio: true,
+            hasNative: true,
+            streams: [s1080Te, s4kSdrBig, s4kHdr, s4kDvSmallOd, s4kHdr10p, s4kDvNoEmoji]
+        });
+        const mv4k = { id: "mv1", src: "p1", kind: "movie", name: "Movie (2024) 4K", _catName: "EN 4K" };
+        const mvHd = { id: "mv2", src: "p1", kind: "movie", name: "Movie (2024) HD", _catName: "EN Movies" };
+        mv4k.versions = [mv4k, mvHd];
+        mvHd.versions = [mv4k, mvHd];
+        h.detail.open(mv4k);
+        await flush();
+        h.nav.selectByAct("versions");
+        assert.equal(h.menus.length, 1);
+        const items = h.menus[0].items;
+        // Expected order: 4K DV 24.5 GB (IO) -> 4K DV 6.2 GB (OD) -> 4K HDR10+ 18 GB (IO) -> 4K HDR 20 GB (IO) -> 4K SDR 14 GB (IO) -> 4K IPTV (0 GB) -> 1080p Telugu (OD) -> 720p IPTV
+        assert.deepEqual(Array.from(items.map(x => x.rightText || x.label)), [
+            "24.5 GB", "6.2 GB", "18.0 GB", "20.0 GB", "14.0 GB", "EN 4K", "4.2 GB", "EN Movies"
+        ]);
+        assert.equal(items[0].focus, true, "Movie Versions must focus row 0 (highest quality) by default");
+        assert.equal(items.filter(x => x.focus).length, 1, "Only row 0 may be focused");
+        assert.equal(items[5].focus, undefined, "IPTV 4K row must not steal focus");
+        assert.equal(items[5].check, false, "IPTV 4K row must not be checked when 4K DV stream wins");
+    }
+
+    console.log("all 9 unified quality-sorted versions & top-row focus checks passed");
 })().catch(e => {
     console.error(e);
     process.exit(1);

@@ -1700,7 +1700,17 @@
         en: { strong: /\b(english|eng)\b|🇬🇧|🇺🇸/i, weak: /\bmulti\b/i }
     };
     function textOf(x) { var s = x.s; return [s.name, s.title, s.description, (s.behaviorHints || {}).filename].filter(Boolean).join(" \n "); }
-    function qualityOf(t) { var m = t.match(/\b(2160p|4k|uhd|1440p|1080p|720p|576p|480p|360p)\b/i); if (!m) return ""; var q = m[1].toLowerCase(); return q === "4k" || q === "uhd" ? "2160p" : q; }
+    function qualityOf(t) {
+        t = String(t || "");
+        if (/(?:^|[^a-z0-9])(2160p|4k|uhd)(?=$|[^a-z0-9])/i.test(t)) return "2160p";
+        if (/(?:^|[^a-z0-9])1440p(?=$|[^a-z0-9])/i.test(t)) return "1440p";
+        if (/(?:^|[^a-z0-9])(1080p|fhd)(?=$|[^a-z0-9])/i.test(t)) return "1080p";
+        if (/(?:^|[^a-z0-9])720p(?=$|[^a-z0-9])/i.test(t)) return "720p";
+        if (/(?:^|[^a-z0-9])576p(?=$|[^a-z0-9])/i.test(t)) return "576p";
+        if (/(?:^|[^a-z0-9])480p(?=$|[^a-z0-9])/i.test(t)) return "480p";
+        if (/(?:^|[^a-z0-9])360p(?=$|[^a-z0-9])/i.test(t)) return "360p";
+        return "";
+    }
     /* "🇫🇷" -> "FR", "🇬🇧" -> "EN": the TV's fonts often have no flags */
     function flags(t) {
         var out = [], re = /([\uD83C][\uDDE6-\uDDFF])([\uD83C][\uDDE6-\uDDFF])/g, m;
@@ -1750,8 +1760,18 @@
         if (/\b(vostfr|legendado|lat(?:ino)?[\s._-]*sub|sub[\s._-]*(?:esp|ita|pt|pl|rus))\b/i.test(t)) return "No EN Sub";
         return "EN Sub ?";
     }
-    function sizeOf(t) { var m = t.match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)\b/i); return m ? m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB") : ""; }
-    function gigs(t) { var z = sizeOf(t), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
+    function sizeOf(t, x) {
+        var m = String(t || "").match(/(\d+(?:[.,]\d+)?)\s*(GB|GiB|MB|MiB|Go|Mo)(?=$|[^a-z0-9])/i);
+        if (m) return m[1].replace(",", ".") + " " + m[2].replace(/i?B$/i, "B").replace(/^G.*/i, "GB").replace(/^M.*/i, "MB");
+        var bytes = x && x.s && x.s.behaviorHints && Number(x.s.behaviorHints.videoSize);
+        if (bytes > 0 && isFinite(bytes)) {
+            var gb = bytes / 1073741824;
+            if (gb >= 1) return (gb >= 10 ? gb.toFixed(1) : gb.toFixed(2)).replace(/\.?0+$/, "") + " GB";
+            return Math.max(1, Math.round(bytes / 1048576)) + " MB";
+        }
+        return "";
+    }
+    function gigs(t, x) { var z = sizeOf(t, x), n = parseFloat(z); return !z ? 0 : /MB/.test(z) ? n / 1024 : n; }
     var ORIG_LANG_CODES = {
         en: ["EN", "US", "GB"], id: ["ID", "MY"], ko: ["KO", "KR"], ja: ["JA", "JP"], th: ["TH"],
         te: ["TEL"], ta: ["TAM"], hi: ["HIN"], kn: ["KAN"], ml: ["MAL"], bn: ["BEN"],
@@ -1865,20 +1885,21 @@
             ? { "2160p": 14, "1440p": 16, "1080p": 26, "720p": 12, "576p": 3, "480p": 2, "360p": 0 }
             : { "2160p": 24, "1440p": 18, "1080p": 15, "720p": 8, "576p": 3, "480p": 2, "360p": 0 };
         n += qMap[q] || 4;
-        var isDv = /\b(dolby ?vision|dovi|dv)\b/i.test(t);
+        var isDv = /(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t);
         var isDvP7 = isDv && (/\b(profile[\s._-]*7|dv[\s._-]*p7|p7|fel|mel)\b/i.test(t) || /\bremux\b/i.test(t)) && !/\b(profile[\s._-]*[58]|dv[\s._-]*p[58]|p[58])\b/i.test(t);
         if (isDvP7) n -= 8;
         else if (isDv) n += 4;
-        else if (/\bhdr(10\+?)?\b/i.test(t)) n += 2;
+        else if (/(?:^|[^a-z0-9])(hdr10(?:\+|plus)?|hdr|hlg)(?=$|[^a-z0-9])/i.test(t)) n += 2;
         if (x.s.url && (TV.ANDROID || !(x.s.behaviorHints || {}).proxyHeaders)) n += 20;    // plays at once (a debrid service's cached link…)
-        if (/⚡|\[TB ⚡\]|\bcached\b/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n += 8;    // verified instant cached stream over unverified
-        if (/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""))) n -= 25;    // the service has to fetch it first
+        var stStatus = statusTextOf(x);
+        if (!UNCACHED_RE.test(stStatus) && CACHED_RE.test(stStatus)) n += 8;    // verified instant cached stream over unverified
+        if (UNCACHED_RE.test(stStatus)) n -= 25;    // the service has to fetch it first
         if (/\bav1\b/i.test(t)) n -= 6;                                                     // many TVs cannot decode it
         if (/\b(cam|camrip|hdcam|ts|telesync|hdts)\b/i.test(t)) n -= 20;
         // fork: a copy with betting ads burnt in, or dubbed into a language you did not choose (Polish voice-over…): last
         if (/1x-?bet/i.test(t)) n -= 40;
         if (FOREIGN_DUB.test(t) && !L.strong.test(t) && !/\bmulti\b/i.test(t)) n -= 30;
-        var g = gigs(t); if (g > 0) n += Math.min(6, Math.round(Math.log(g + 1) / Math.LN2));
+        var g = gigs(t, x); if (g > 0) n += Math.min(6, Math.round(Math.log(g + 1) / Math.LN2));
         // a torrent: more seeders, a faster start (Torrentio's 👤 count)
         if (x.s.infoHash && !x.s.url) { var sd = t.match(/👤\s*(\d+)/); n += sd ? Math.min(10, Math.round(Math.log(+sd[1] + 1) / Math.LN2)) : 0; if (sd && +sd[1] < 3) n -= 8; }
         // Per-profile Version Preferences (E1): device-safe defaults & user preferences without hiding any version
@@ -1886,38 +1907,58 @@
         if (vp && typeof vp === "object") {
             if (vp.maxRes === "1080p" && q === "2160p") n -= 22;
             else if (vp.maxRes === "720p" && (q === "2160p" || q === "1440p" || q === "1080p")) n -= 22;
-            if (vp.hdrPref === "sdr" && (isDv || /\bhdr(10\+?)?\b/i.test(t))) n -= 18;
-            else if (vp.hdrPref === "dv_hdr" && (isDv || /\bhdr(10\+?)?\b/i.test(t))) n += 8;
+            if (vp.hdrPref === "sdr" && (isDv || /(?:^|[^a-z0-9])(hdr10(?:\+|plus)?|hdr|hlg)(?=$|[^a-z0-9])/i.test(t))) n -= 18;
+            else if (vp.hdrPref === "dv_hdr" && (isDv || /(?:^|[^a-z0-9])(hdr10(?:\+|plus)?|hdr|hlg)(?=$|[^a-z0-9])/i.test(t))) n += 8;
             if (vp.maxSizeGb > 0 && g > vp.maxSizeGb) n -= 16;
             if (vp.langPref && vp.langPref !== "auto") {
                 var wantCodes = ORIG_LANG_CODES[vp.langPref] || [String(vp.langPref).toUpperCase()];
                 if (languagesOf(tAudio).some(function (c) { return wantCodes.indexOf(c) >= 0; })) n += 20;
             }
             if (vp.cachedOnly) {
-                var isC = /⚡|\[RD\+\]|\[TB ⚡\]|\binstant\b|\bcached\b/i.test(String(x.s.name || "") + " " + String(x.s.title || "")) && !/\b(download|uncached|not cached)\b|⏳/i.test(String(x.s.name || "") + " " + String(x.s.title || ""));
+                var isC = !UNCACHED_RE.test(stStatus) && CACHED_RE.test(stStatus);
                 if (!isC) n -= 40;
             }
         }
         if (TV.canUhd && !TV.canUhd() && q === "2160p") n -= 18;
         return n;
     }
+    var UNCACHED_RE = /\b(download|uncached|not cached)\b|\u23F3/i;
+    var CACHED_RE = /\u26A1|\u2705|\[(?:RD|TB|AD|PM|DL|ED|OC|PK|DB|TR)\s*(?:\+|\u26A1)\]|\b(?:instant|cached)\b/i;
+    function statusTextOf(x) {
+        var s = x && x.s;
+        return s ? [s.name, s.title, s.description].filter(Boolean).join(" ") : "";
+    }
+    function hdrOf(t) {
+        t = String(t || "");
+        if (/(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t)) return "DV";
+        if (/(?:^|[^a-z0-9])hdr10(?:\+|plus)(?=$|[^a-z0-9])/i.test(t)) return "HDR10+";
+        if (/(?:^|[^a-z0-9])(hdr10|hdr|hlg)(?=$|[^a-z0-9])/i.test(t)) return "HDR";
+        return "";
+    }
     function parseBadges(x) {
-        if (!x) return { res: "", hdr: "", audio: "", langs: [], size: "", gigs: 0, cached: false };
+        if (!x) return { res: "", hdr: "", audio: "", langs: [], size: "", gigs: 0, cached: false, uncached: false };
         var t = textOf(x), full = streamFullText(x), q = qualityOf(t);
         var res = q === "2160p" ? "4K" : q || "";
-        var hdr = /\b(dolby ?vision|dovi|dv)\b/i.test(t) ? "DV" : /\bhdr10\+/i.test(t) ? "HDR10+" : /\bhdr(10)?\b/i.test(t) ? "HDR" : "";
-        var audio = /\batmos\b/i.test(full) ? "Atmos" : /\btrue-?hd\b/i.test(full) ? "TrueHD" : /\bdts[-.]?(hd|ma|x)\b/i.test(full) ? "DTS-HD" : /\bdts\b/i.test(full) ? "DTS" : /\b(e-?ac-?3|ddp|dd\+)\b/i.test(full) ? "DD+" : /\b7\.1\b/.test(full) ? "7.1" : /\b5\.1\b/.test(full) ? "5.1" : "";
-        var hdrRaw = String((x.s && x.s.name) || "") + " " + String((x.s && x.s.title) || "");
-        var uncached = /\b(download|uncached|not cached)\b|⏳/i.test(hdrRaw);
-        var cached = !uncached && (/⚡|\[RD\+\]|\[TB ⚡\]|\binstant\b|\bcached\b/i.test(hdrRaw));
+        var hdr = hdrOf(full);
+        var audio = /(?:^|[^a-z0-9])atmos(?=$|[^a-z0-9])/i.test(full) ? "Atmos"
+            : /(?:^|[^a-z0-9])true[\s._-]*hd(?=$|[^a-z0-9])/i.test(full) ? "TrueHD"
+            : /(?:^|[^a-z0-9])dts[\s._-]*(?:hd|ma|x)(?=$|[^a-z0-9])/i.test(full) ? "DTS-HD"
+            : /(?:^|[^a-z0-9])dts(?=$|[^a-z0-9])/i.test(full) ? "DTS"
+            : /(?:^|[^a-z0-9])(?:e[\s._-]*ac[\s._-]*3|ddp|dd\+)(?=$|[^a-z])/i.test(full) ? "DD+"
+            : /(?:^|[^a-z0-9])7\.1(?=$|[^a-z0-9])/.test(full) ? "7.1"
+            : /(?:^|[^a-z0-9])5\.1(?=$|[^a-z0-9])/.test(full) ? "5.1" : "";
+        var statusTxt = statusTextOf(x);
+        var uncached = UNCACHED_RE.test(statusTxt);
+        var cached = !uncached && CACHED_RE.test(statusTxt);
         return {
             res: res,
             hdr: hdr,
             audio: audio,
             langs: languagesOf(audioTextOf(t)),
-            size: sizeOf(t),
-            gigs: gigs(t),
-            cached: cached
+            size: sizeOf(t, x),
+            gigs: gigs(t, x),
+            cached: cached,
+            uncached: uncached
         };
     }
     function rankedCandidates(sUrl, failedMap) {
@@ -1935,9 +1976,9 @@
         });
     }
     function describe(x) {
-        var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(audioTextOf(t)), z = sizeOf(t);
+        var t = textOf(x), bits = [], q = qualityOf(t), l = languagesOf(audioTextOf(t)), z = sizeOf(t, x);
         bits.push(q ? (q === "2160p" ? "4K" : q) : "WEB");
-        var dv = /\b(dolby ?vision|dovi|dv)\b/i.test(t), hdr = /\bhdr(10\+?)?\b/i.test(t);
+        var dv = /(?:^|[^a-z0-9])(dolby[\s._-]*vision|dovi|dv)(?=$|[^a-z0-9])/i.test(t), hdr = /(?:^|[^a-z0-9])(hdr10(?:\+|plus)?|hdr|hlg)(?=$|[^a-z0-9])/i.test(t);
         bits.push(dv && hdr ? "DV/HDR" : dv ? "DV" : hdr ? "HDR" : "SDR");
         if (l.length) bits.push(l.slice(0, 4).map(flagLang).join(" "));
         bits.push(engSubOf(x, t));

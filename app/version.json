@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.124",
+ "version": "1.5.0.125",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.124 replaces mobile double-tap seeking with VLC-style speed-sensitive and chained horizontal swipe-to-seek, a minimal seek-only HUD, and stricter brightness/volume axis locking.",
+ "notes": "Versions menu now strictly sorts highest to lowest quality across all sources and focuses the top row by default on Android TV",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
