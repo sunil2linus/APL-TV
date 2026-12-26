@@ -62,10 +62,11 @@ final class SdrOutput implements VideoFrameReleaseControl.FrameTimingEvaluator {
     void selectPath() {
         if (sink.isInitialized()) return;
         boolean yuv = GlUtil.isYuvTargetExtensionSupported();
-        // On Shield, the actual shader compiler rejected EXT_YUV_target on both P7 and HDR10.
         boolean shield = "NVIDIA".equalsIgnoreCase(android.os.Build.MANUFACTURER)
             && android.os.Build.MODEL.toUpperCase(java.util.Locale.ROOT).contains("SHIELD");
-        rgb = window.requestWide || shield || !yuv;
+        // Always use RgbToneMap so live SDR picture controls (gamma, midtones, shadows,
+        // paper white, adaptive scene brightness) work on phones and non-Shield devices too.
+        rgb = true;
         VodTrace.log("SDR", "path=" + path() + " yuvTarget=" + yuv + " shield=" + shield + " requestWide=" + window.requestWide);
     }
 

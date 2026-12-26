@@ -1374,7 +1374,16 @@ final class Player {
         view.setLayoutParams(p);
     }
     void method(String m) {
-        ui.post(() -> view.setResizeMode(m != null && m.contains("FULL_SCREEN") ? AspectRatioFrameLayout.RESIZE_MODE_FILL : AspectRatioFrameLayout.RESIZE_MODE_FIT));
+        // RESIZE_MODE_ZOOM keeps the SurfaceView at the video's aspect ratio scaled to cover
+        // the display, so Media3's FinalShaderProgramWrapper (which applies LAYOUT_SCALE_TO_FIT
+        // to the output surface in experimental SDR mode) fills the screen with no black bars.
+        ui.post(() -> {
+            if (view != null) {
+                view.setResizeMode(m != null && m.contains("FULL_SCREEN")
+                    ? AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    : AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            }
+        });
     }
     private DefaultHttpDataSource.Factory http;
     void property(String key, String value) {

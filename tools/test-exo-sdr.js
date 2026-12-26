@@ -172,3 +172,11 @@ console.log("ExoPlayer defaults, Live TV, legacy preferences, capability and one
     assert.equal(toasts.length, 1);
     assert.match(toasts[0], /cannot show the picture of this video \(Dolby Vision P5\)/);
 }
+// Experimental SDR always routes through RgbToneMap (enabling live gamma/tone controls on mobile
+// as well as Shield TV) and uses RESIZE_MODE_ZOOM for Fill so FinalShaderProgramWrapper fills edge-to-edge.
+{
+    const sdrOutput = fs.readFileSync(__dirname + "/../android/app/src/main/java/com/knikt/apltv/SdrOutput.java", "utf8");
+    const playerJava = fs.readFileSync(__dirname + "/../android/app/src/main/java/com/knikt/apltv/Player.java", "utf8");
+    assert.match(sdrOutput, /void selectPath\(\)[\s\S]*?rgb = true;/, "SdrOutput always uses RgbToneMap for tone controls");
+    assert.match(playerJava, /void method\(String m\)[\s\S]*?AspectRatioFrameLayout\.RESIZE_MODE_ZOOM[\s\S]*?AspectRatioFrameLayout\.RESIZE_MODE_FIT/, "Player.method uses RESIZE_MODE_ZOOM for Fill");
+}
