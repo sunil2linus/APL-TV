@@ -108,8 +108,8 @@
     var SMALLER = { w342: "w185", w500: "w342", w780: "w500", w1280: "w780", original: "w780" };     // little memory: covers of a third of the pixels
     TV.sized = function (u, w, exact) { if (!exact && TV.SMALL && SMALLER[w]) w = SMALLER[w]; return u ? String(u).replace(/(image\.tmdb\.org\/t\/p\/)[^\/]+\//, "$1" + w + "/") : u; };
     TV.bgUrl = function (u, poster) {
-        var compact = TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304);
-        return TV.sized(u, poster ? (compact ? "w500" : "w780") : (compact ? "w1280" : "original"));
+        var compact = TV.SMALL || (TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304));
+        return TV.sized(u, poster ? (compact ? "w500" : "w780") : (compact ? "w1280" : "original"), true);
     };
     /* Apple's activity indicator: eight rounded bars around a centre, the brightest one going round (the whole turns
        in eight steps on a layer of its own: nothing is painted again while it turns) */

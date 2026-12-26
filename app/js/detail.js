@@ -26,13 +26,18 @@
         root.appendChild(inner);
     }
 
-    var bgToken = 0;
-    /* A better backdrop found later (TMDB's after the playlist's) is taken only while none shows yet: swapping the
-       picture under a page already on screen flashed the whole page */
-    function laterBg(url) { if (!bgEl.style.backgroundImage) setBg(url); }
-    function setBg(url) {
-        url = TV.bgUrl ? TV.bgUrl(url, false) : TV.sized(url, "original");
+    var bgToken = 0, bgCurrent = "", bgIsPoster = false;
+    function isTmdbImg(u) { return /image\.tmdb\.org\/t\/p\//i.test(String(u || "")); }
+    /* A better TMDB backdrop found later replaces an empty background, poster fallback, or low-res IPTV provider backdrop */
+    function laterBg(url) {
         if (!url) return;
+        if (!bgEl.style.backgroundImage || bgIsPoster || (!isTmdbImg(bgCurrent) && isTmdbImg(url))) setBg(url, false);
+    }
+    function setBg(url, isPoster) {
+        url = TV.bgUrl ? TV.bgUrl(url, !!isPoster) : TV.sized(url, isPoster ? "w780" : "original", true);
+        if (!url) return;
+        bgCurrent = url;
+        bgIsPoster = !!isPoster;
         var myBg = ++bgToken, myTok = token;
         var im = new Image();
         im.onload = function () {
@@ -42,21 +47,10 @@
         };
         im.src = url;
     }
-    /* No backdrop (#49: a portal's series without TMDB, the page was all black): its poster behind, drawn small and
-       stretched by the browser, blurred that way without a filter (cheap on an LG), darkened by the page's shade */
+    /* No backdrop yet: use a sharp w780 poster background until TMDB's full-res backdrop arrives (instead of a 24px blurred canvas) */
     function posterBg(url, my) {
-        url = TV.sized(url, "w342");
-        if (!url) return;
-        var im = new Image();
-        im.onload = function () {
-            if (my !== token || bgEl.style.backgroundImage) return;
-            var c = document.createElement("canvas"), w = 24, h = Math.max(1, Math.round(w * im.height / im.width));
-            c.width = w; c.height = h; c.className = "detail__poster";
-            try { c.getContext("2d").drawImage(im, 0, 0, w, h); } catch (e) { return; }
-            var old = bgEl.querySelector("canvas"); if (old) bgEl.removeChild(old);
-            bgEl.appendChild(c);
-        };
-        im.src = url;
+        if (!url || my !== token || bgEl.style.backgroundImage) return;
+        setBg(url, true);
     }
 
     function open(it, opts) {
@@ -71,12 +65,15 @@
         isOpen = true;
         root.classList.add("is-open");
         bgEl.style.backgroundImage = "";
+        bgCurrent = "";
+        bgIsPoster = false;
         bgToken++;
-        setBg(it.backdrop || "");
-        var oldC = bgEl.querySelector("canvas"); if (oldC) bgEl.removeChild(oldC);
-        if (!it.backdrop && it.poster) posterBg(it.poster, my);
-        // what is already known goes into the first frame (its buttons included), so fewer arrive later
+        // what is already known goes into the first frame (its buttons & TMDB backdrop included), so fewer arrive later
         var cachedMeta = TV.meta && TV.meta.known ? TV.meta.known(it) : null;
+        var initBg = (cachedMeta && cachedMeta.backdrop) || it.backdrop || "";
+        setBg(initBg);
+        var oldC = bgEl.querySelector("canvas"); if (oldC) bgEl.removeChild(oldC);
+        if (!initBg && it.poster) posterBg(it.poster, my);
         if (cachedMeta) {
             meta = cachedMeta;
             if (it.kind === "series") tmdbTv = cachedMeta.tmdbId;
@@ -87,7 +84,7 @@
         TV.pushNav(screen);
         var t0 = Date.now();
         if (cachedMeta) {
-            if (cachedMeta.backdrop && !it.backdrop) laterBg(cachedMeta.backdrop);
+            if (cachedMeta.backdrop) laterBg(cachedMeta.backdrop);
             loadExtras(my);
         }
         function fetchMdbRating(m) {

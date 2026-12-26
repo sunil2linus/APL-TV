@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.127",
+ "version": "1.5.0.128",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Upgraded poster tile thumbnails to w500 and full-screen backgrounds to original TMDB quality (with low-RAM fallbacks)",
+ "notes": "Fixed Hero and Detail backgrounds upgrading low-res IPTV/poster backgrounds to original TMDB quality and removed 24px pixelated poster canvas",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

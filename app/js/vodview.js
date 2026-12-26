@@ -431,9 +431,12 @@
             var row = strips[zone] && strips[zone]._row;
             return !!(row && row.keepHero && (!isMobile() || page._touchScrollY <= HERO_SCROLL_LIMIT));
         }
-        function heroBackground(it) {
-            var poster = !it.backdrop && it.poster;
-            TV.bg(it.backdrop || poster || "", poster ? "poster" : "");
+        function isTmdbImg(u) { return /image\.tmdb\.org\/t\/p\//i.test(String(u || "")); }
+        function heroBackground(it, m) {
+            var km = m || (TV.meta && TV.meta.known ? TV.meta.known(it) : null);
+            var bg = (km && km.backdrop) || (it && it.backdrop) || "";
+            var poster = !bg && ((km && km.poster) || (it && it.poster));
+            TV.bg(bg || poster || "", poster ? "poster" : "");
         }
         function drawHero(item) {
             var heroKeep = heroNav && heroNav.index === 1 ? 1 : 0;     // the next featured title keeps Play or More Info in focus
@@ -463,7 +466,7 @@
             heroNav = new TV.Nav({ onSelect: function (i) { if (i === 0 && item.kind === "movie") TV.detail.play(item, r && !r.done && r.pos >= 10 ? r.pos : 0); else TV.detail.open(item); } });
             heroNav.setTiles([play, more], heroKeep);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
-            if (visible && showsHero()) heroBackground(item);
+            if (visible && showsHero()) heroBackground(item, cachedHero);
             if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
                 TV.mdblist.ensureRating(item, cachedHero).then(function (r) {
                     if (r && featured[heroIndex] === item) metaEl.innerHTML = metaHtml(item, (TV.meta && TV.meta.known ? TV.meta.known(item) : null) || cachedHero);
@@ -480,7 +483,7 @@
                 }
                 if (m.logo && title.tagName !== "IMG") { var im = el("img", "hero__logo is-new"); im.onload = function () { seen[m.logo] = 1; if (title.parentNode) title.parentNode.replaceChild(im, title); }; im.src = m.logo; }
                 if (m.overview && !item.plot) desc.textContent = m.overview;
-                if (!item.backdrop && m.backdrop && visible && showsHero()) TV.bg(m.backdrop);
+                if (m.backdrop && visible && showsHero() && (!item.backdrop || !isTmdbImg(item.backdrop))) TV.bg(m.backdrop);
             });
         }
         function rotate() {
