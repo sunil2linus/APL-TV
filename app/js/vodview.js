@@ -266,14 +266,15 @@
             // Defer scrollHeight measurement past the 720ms carousel glide so forced reflow never stutters motion
             box._pTimer = setTimeout(function () { box._pTimer = null; if (still()) cycle(); }, 780);
         }
-        /* box: the name, year, rating, IMDb, genres, quality and plot of it (enriched from TMDB when focused) */
+        /* box: the name, year, IMDb, Rotten Tomatoes, genres, quality and plot of it (enriched from TMDB/MDBList when focused) */
         function metaHtml(it, m) {
             var bits = [], q = badge(it);
             var yr = (m && m.year) || it.year;
             if (yr) bits.push("<span>" + esc(String(yr)) + "</span>");
-            var vote = it.wVote || it.rating || (m && m.rating) || 0;
-            if (vote) bits.push("<span>\u2605 " + esc((+vote).toFixed(1)) + "</span>");
-            if (m && m.imdb && TV.meta && TV.meta.imdbBadge) bits.push(TV.meta.imdbBadge(m.imdb));
+            var imdb = (TV.meta && TV.meta.knownImdb) ? TV.meta.knownImdb(it, m) : ((m && m.imdb) || 0);
+            if (imdb && TV.meta && TV.meta.imdbBadge) bits.push(TV.meta.imdbBadge(imdb));
+            var rt = (TV.meta && TV.meta.knownRt) ? TV.meta.knownRt(it, m) : null;
+            if (rt && rt.score && TV.meta && TV.meta.rtBadge) bits.push(TV.meta.rtBadge(rt.score, rt.kind));
             var gs = (m && m.genres && m.genres.length) ? m.genres : (it._genres || (it.genre ? [it.genre] : []));
             if (gs.length) bits.push("<span>" + esc(gs.slice(0, 3).join(", ")) + "</span>");
             var html = bits.join("<span class='dot'></span>");
@@ -374,6 +375,9 @@
                 if (TV.waveCruising) { box._mTimer = setTimeout(runMeta, 120); return; }
                 if (box === info) warmNeighbors(it, still);
                 var tid = (it._ref && it._ref.id) || it.tmdb || 0;
+                if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
+                    TV.mdblist.ensureRating(it, lastM).then(function (r) { if (r && still()) paintMeta(); });
+                }
                 // The provider response already used for the quality badge also carries Detail's plot.
                 probeQuality(it, tid, paintMeta, function (text) { if (!initPlot && !(lastM && lastM.overview)) setPlot(text); });
                 function missingPlot() {
@@ -402,6 +406,9 @@
                             }
                             if (m.genres && m.genres.length) it._genres = m.genres;
                             paintMeta();
+                            if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
+                                TV.mdblist.ensureRating(it, m).then(function (r) { if (r && still()) paintMeta(); });
+                            }
                             if (m.overview) {
                                 if (!it.plot || m.overview.length > it.plot.length) it.plot = m.overview;
                                 setPlot(m.overview);
@@ -457,10 +464,20 @@
             heroNav.setTiles([play, more], heroKeep);
             if (zone !== -1 || TV.shell.focusOn() !== "view") heroNav.blur();
             if (visible && showsHero()) heroBackground(item);
+            if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
+                TV.mdblist.ensureRating(item, cachedHero).then(function (r) {
+                    if (r && featured[heroIndex] === item) metaEl.innerHTML = metaHtml(item, (TV.meta && TV.meta.known ? TV.meta.known(item) : null) || cachedHero);
+                });
+            }
             if (!TV.meta.enabled()) return;
             TV.meta.lookup(item, item.tmdb || (item._ref && item._ref.id) || undefined).then(function (m) {
                 if (!m || featured[heroIndex] !== item) return;
                 metaEl.innerHTML = metaHtml(item, m);
+                if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
+                    TV.mdblist.ensureRating(item, m).then(function (r) {
+                        if (r && featured[heroIndex] === item) metaEl.innerHTML = metaHtml(item, m);
+                    });
+                }
                 if (m.logo && title.tagName !== "IMG") { var im = el("img", "hero__logo is-new"); im.onload = function () { seen[m.logo] = 1; if (title.parentNode) title.parentNode.replaceChild(im, title); }; im.src = m.logo; }
                 if (m.overview && !item.plot) desc.textContent = m.overview;
                 if (!item.backdrop && m.backdrop && visible && showsHero()) TV.bg(m.backdrop);
@@ -1049,6 +1066,22 @@
             var need = Math.ceil(g.pillsEl.getBoundingClientRect().bottom + 10 - g.info.getBoundingClientRect().top);
             if (need > 0) g.el.style.setProperty("--wgp", need + "px");
         }
+        function topSortScore(x) {
+            return (TV.meta && TV.meta.combinedScore) ? TV.meta.combinedScore(x) : +(x.wVote || x.rating || 0);
+        }
+        function warmGridRatings(g, resetFocus) {
+            if (!g || !g.f || !g.f.top || !TV.mdblist || !TV.mdblist.configured || !TV.mdblist.configured() || !TV.mdblist.fetchBatch) return;
+            TV.mdblist.fetchBatch(g.src).then(function (changed) {
+                if (!changed || grid !== g || !g.f || !g.f.top) return;
+                if (resetFocus && g.i === 0 && !g.inPills && !TV.touchMoving) {
+                    refill(g, null);
+                    rebindGrid(g);
+                    return;
+                }
+                g.pending = true;
+                applyUpdate(g);
+            });
+        }
         function filtered(g) {
             var f = g.f, out = g.src.filter(function (x) {
                 if (f.kind && (x.kind === "series" ? "series" : "movie") !== f.kind) return false;
@@ -1056,7 +1089,7 @@
                 if (f.k4 && !/4K/.test(badge(x))) return false;
                 return true;
             });
-            if (f.top) out = out.map(function (x, i) { return { x: x, v: +(x.wVote || x.rating || 0), i: i }; }).sort(function (a, b) { return b.v - a.v || a.i - b.i; }).map(function (o) { return o.x; });
+            if (f.top) out = out.map(function (x, i) { return { x: x, v: topSortScore(x), i: i }; }).sort(function (a, b) { return b.v - a.v || a.i - b.i; }).map(function (o) { return o.x; });
             return out;
         }
         /* See All builds its covers by lines, ahead of the focus: 12 lines to start, and when the focus reaches the
@@ -1200,7 +1233,7 @@
         function sameIds(a, b) { if (a.length !== b.length) return false; for (var i = 0; i < a.length; i++) if (a[i].id !== b[i].id) return false; return true; }
         /* Titles found while the grid is browsed: put in once the grid is at rest (not under a moving finger, between
            key presses, or under an open title page), and only if what the grid shows changes */
-        function gridSig(x) { return (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || "") + "~" + (x.wVote || x.rating || ""); }
+        function gridSig(x) { return (x.name || x.title || "") + "~" + (x.year || "") + "~" + (x.poster || "") + "~" + topSortScore(x); }
         /* the first series in a list of movies (or the reverse): the Movies / Series filters come, the pill in use stays
            the same pill (1.5.0.12 audit U2). Only at rest, with the list, in one layout pass: 1.5.0.15 put them in as the
            titles arrived and the grid moved 36 px under a finger held still (1.5.0.15 audit F4). */
@@ -1332,6 +1365,7 @@
             refill(g);
             TV.pushNav(gridScreen);
             gridUpdate(g);
+            warmGridRatings(g, true);
         }
         /* A rotation (or any change of the layout's size): the line step and the columns are measured again and the
            cover in focus is put back at the top line at once, without a slide (1.5.0.4 kept the old step: the focused
@@ -1473,6 +1507,7 @@
                 if (g.row) g.row.all = g.src.slice();
                 g.pending = true;
                 applyUpdate(g);
+                warmGridRatings(g, false);
             });
         }
         var gridSoon = TV.debounce(function () { if (grid) gridUpdate(grid); }, 1500);
@@ -1514,6 +1549,7 @@
             drawPills(g);
             refill(g, resetTop ? null : (cur && cur.id));
             if (g.cards[g.i]) g.cards[g.i].classList.remove("is-focused");
+            if (p.k === "sort" && g.f.top) warmGridRatings(g, true);
         }
         var gridScreen = {
             key: function (code) {

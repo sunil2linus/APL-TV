@@ -113,16 +113,27 @@
         TV.meta.lookup(item).then(function (m) {
             if (!m || featured[heroIndex] !== item) return;
             if (m.logo) { var im = el("img", "hero__logo"); im.src = m.logo; im.onload = function () { if (title.parentNode) title.parentNode.replaceChild(im, title); }; }
-            var bits = [];
-            if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
-            if (m.year || item.year) bits.push("<span>" + (m.year || item.year) + "</span>");
-            if (m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
-            if (m.runtime && item.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
-            if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
-            meta.innerHTML = bits.join("<span class='dot'></span>");
+            var certHtml = "";
+            function paintHeroMeta() {
+                if (featured[heroIndex] !== item) return;
+                var bits = [];
+                var imdbScore = (TV.meta && TV.meta.knownImdb) ? TV.meta.knownImdb(item, m) : (m.imdb || 0);
+                if (imdbScore) bits.push(TV.meta.imdbBadge(imdbScore));
+                var rtInfo = (TV.meta && TV.meta.knownRt) ? TV.meta.knownRt(item, m) : null;
+                if (rtInfo && rtInfo.score && TV.meta.rtBadge) bits.push(TV.meta.rtBadge(rtInfo.score, rtInfo.kind));
+                if (m.year || item.year) bits.push("<span>" + (m.year || item.year) + "</span>");
+                if (m.genres.length) bits.push("<span>" + esc(m.genres.slice(0, 2).join(", ")) + "</span>");
+                if (m.runtime && item.kind === "movie") bits.push("<span>" + esc(TV.runtime(m.runtime)) + "</span>");
+                if (m.seasons) bits.push("<span>" + esc(m.seasons > 1 ? T("{n} seasons", { n: m.seasons }) : T("1 season")) + "</span>");
+                meta.innerHTML = (certHtml ? [certHtml].concat(bits) : bits).join("<span class='dot'></span>");
+            }
+            paintHeroMeta();
+            if (TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.ensureRating) {
+                TV.mdblist.ensureRating(item, m).then(function (r) { if (r) paintHeroMeta(); });
+            }
             TV.meta.certs(item.kind === "series" ? "tv" : "movie", m.tmdbId).then(function (c) {
                 var age = TV.meta.certBadge(c);
-                if (age && featured[heroIndex] === item) meta.innerHTML = [age].concat(bits).join("<span class='dot'></span>");
+                if (age && featured[heroIndex] === item) { certHtml = age; paintHeroMeta(); }
             });
             if (m.overview) desc.textContent = m.overview;
             if (m.backdrop) heroBg(item, m.backdrop);

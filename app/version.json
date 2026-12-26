@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.125",
+ "version": "1.5.0.126",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Versions menu now strictly sorts highest to lowest quality across all sources and focuses the top row by default on Android TV",
+ "notes": "Replaced secondary star rating with Rotten Tomatoes via MDBList and combined IMDb + Rotten Tomatoes averaging for Top Rated sorting",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

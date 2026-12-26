@@ -2413,6 +2413,8 @@ body.is-mobile .vbadge { font-size: 12px; padding: 2px 7px; }
 .no-gap .tab > .dot { margin-left: calc(14px + 10px); }
 .no-gap .imdb > * + * { margin-left: 8px; }
 .no-gap .imdb > .dot { margin-left: calc(14px + 8px); }
+.no-gap .rt > * + * { margin-left: 8px; }
+.no-gap .rt > .dot { margin-left: calc(14px + 8px); }
 .no-gap .hero__btns > * + * { margin-left: 22px; }
 .no-gap .hero__btns > .dot { margin-left: calc(14px + 22px); }
 .no-gap .hero__dots > * + * { margin-left: 10px; }

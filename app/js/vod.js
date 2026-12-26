@@ -338,12 +338,21 @@
                 var v;
                 if (how === "az") v = S.fold(x.title || x.name);
                 else if (how === "year") v = x.year || (TV.meta.known(x) || {}).year || 0;
-                else if (how === "rating") { var m = TV.meta.known(x); v = (m && parseFloat(m.imdb)) || x.rating || 0; }
+                else if (how === "rating") {
+                    if (TV.meta && TV.meta.combinedScore) v = TV.meta.combinedScore(x);
+                    else { var m = TV.meta.known(x); v = (m && parseFloat(m.imdb)) || x.rating || 0; }
+                }
                 else v = x.added || 0;
                 return { x: x, v: v, i: i };
             });
             rows.sort(how === "az" ? function (a, b) { return a.v < b.v ? -1 : a.v > b.v ? 1 : a.i - b.i; }
                                    : function (a, b) { return (b.v - a.v) || (a.i - b.i); });
+            if (how === "rating" && TV.mdblist && TV.mdblist.configured && TV.mdblist.configured() && TV.mdblist.fetchBatch) {
+                var wantCat = catId;
+                TV.mdblist.fetchBatch(list.slice(0, 200)).then(function (changed) {
+                    if (changed && visible && catId === wantCat && sortNow() === "rating") load(catId, true);
+                });
+            }
             return rows.map(function (r) { return r.x; });
         }
         function chooseSort() {

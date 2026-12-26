@@ -138,6 +138,10 @@ body.is-preview { cursor: default; }
 
 .imdb { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 6px; border-radius: 8px; font-size: 23px; font-weight: 700; color: #fff; }
 .imdb b { display: inline-block; padding: 1px 7px; border-radius: 5px; background: var(--imdb); color: #000; font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
+.rt { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 6px; border-radius: 8px; font-size: 23px; font-weight: 700; color: #fff; }
+.rt b { display: inline-block; padding: 1px 7px; border-radius: 5px; background: #fa320a; color: #fff; font-size: 17px; font-weight: 800; letter-spacing: -0.3px; }
+.rt--rotten b { background: #5a9e2f; color: #fff; }
+.rt--aud b { background: #e87a1e; color: #fff; }
 .badge { display: inline-flex; align-items: center; height: 30px; padding: 0 10px; border-radius: 7px; border: 2px solid rgba(255,255,255,0.5); font-size: 18px; font-weight: 700; color: rgba(255,255,255,0.86); letter-spacing: 0.5px; }
 .badge--live { border: 0; background: var(--live); color: #fff; }
 .dot { display: inline-block; width: 6px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.5); margin: 0 14px; vertical-align: middle; }

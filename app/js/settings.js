@@ -381,6 +381,38 @@
                 });
             } });
         }
+        var mdbKeyVal = (TV.mdblist && TV.mdblist.apiKey) ? TV.mdblist.apiKey() : TV.load("mdblistKey", "");
+        sourceRows.push({ label: "MDBList API Key", value: mdbKeyVal ? "••••••••" : T("Not set"), acc: "chevron",
+            desc: "Rotten Tomatoes ratings alongside IMDb and combined Top Rated sorting in See All. Get a free key (1,000 req/day) at mdblist.com › Preferences.",
+            run: function (row) {
+                var cur = (TV.mdblist && TV.mdblist.apiKey) ? TV.mdblist.apiKey() : TV.load("mdblistKey", "");
+                function saveMdb(v) {
+                    v = String(v || "").replace(/\s+/g, "");
+                    if (!v) {
+                        if (TV.mdblist && TV.mdblist.setKey) TV.mdblist.setKey(""); else TV.save("mdblistKey", "");
+                        TV.toast("MDBList key removed");
+                        redraw();
+                        return;
+                    }
+                    TV.toast("Checking API key…");
+                    var check = (TV.mdblist && TV.mdblist.testKey) ? TV.mdblist.testKey(v) : Promise.resolve(true);
+                    check.then(function (ok) {
+                        if (!ok) { TV.toast("MDBList did not accept this key."); redraw(); return; }
+                        if (TV.mdblist && TV.mdblist.setKey) TV.mdblist.setKey(v); else TV.save("mdblistKey", v);
+                        TV.toast("MDBList key saved");
+                        redraw();
+                    });
+                }
+                if (onTouch()) {
+                    keyPrompt({ title: "MDBList API Key", message: "Paste your free MDBList API key from mdblist.com › Preferences for Rotten Tomatoes ratings.",
+                        placeholder: "MDBList API key", value: cur,
+                        onSave: function (v) { if (v) saveMdb(v); }, onRemove: cur ? function () { saveMdb(""); } : null });
+                    return;
+                }
+                var items = [{ label: T("With the Remote"), icon: "keyboard", run: function () { edit(row, { value: cur, onCancel: function () { redraw(); }, onDone: saveMdb }); } }];
+                if (cur) items.push({ label: "Remove Key", danger: true, run: function () { saveMdb(""); } });
+                TV.menu("MDBList API Key", items);
+            } });
         var subdlKey = TV.load("subdlKey", "");
         sourceRows.push({ label: "SubDL API Key", value: subdlKey ? "••••••••" : T("Not set"), acc: "chevron",
             desc: "Online subtitles from SubDL as well as OpenSubtitles, ranked together (made for this file first, then release match). Get a free key at subdl.com › Panel › API.",

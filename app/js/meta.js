@@ -997,6 +997,42 @@
     function fmt(n) { return n ? n.toFixed(1).replace(".", TV.lang === "fr" || TV.lang === "es" || TV.lang === "pl" || TV.lang === "it" ? "," : ".") : ""; }
     function known(item) { return memo[cacheKey(item)] || null; }      // what is already known, without asking TMDB
     function imdbBadge(n) { return n ? '<span class="imdb"><b>IMDb</b><span>' + fmt(n) + "</span></span>" : ""; }
+    function rtBadge(n, kind) {
+        var v = Math.round(Number(n) || 0);
+        if (!(v > 0)) return "";
+        var cls = kind === "audience" ? "rt rt--aud" : (v >= 60 ? "rt rt--fresh" : "rt rt--rotten");
+        return '<span class="' + cls + '"><b>RT</b><span>' + v + "%</span></span>";
+    }
+    function knownImdb(item, m) {
+        var n = m && parseFloat(m.imdb);
+        if (n > 0) return n;
+        var km = item ? known(item) : null;
+        if (km && parseFloat(km.imdb) > 0) return parseFloat(km.imdb);
+        if (item && rates) {
+            var e = rates[rateKey(item).k];
+            if (e && parseFloat(e[1]) > 0) return parseFloat(e[1]);
+        }
+        var mdb = TV.mdblist && TV.mdblist.knownRating ? TV.mdblist.knownRating(item, m || km) : null;
+        if (mdb && parseFloat(mdb.imdb) > 0) return parseFloat(mdb.imdb);
+        return 0;
+    }
+    function knownRt(item, m) {
+        var km = m || (item ? known(item) : null);
+        var mdb = TV.mdblist && TV.mdblist.knownRating ? TV.mdblist.knownRating(item, km) : null;
+        return (mdb && mdb.rt > 0) ? { score: mdb.rt, kind: mdb.rtKind || "critic" } : null;
+    }
+    /* Combined rating (0-10) for Top Rated sorting: average of IMDb and Rotten Tomatoes (normalized /10) when both
+       are available, falling back to whichever is available, then TMDB/provider vote as last resort. */
+    function combinedScore(item, m) {
+        var imdb = knownImdb(item, m);
+        var rt = knownRt(item, m);
+        var rt10 = rt && rt.score > 0 ? rt.score / 10 : 0;
+        if (imdb > 0 && rt10 > 0) return (imdb + rt10) / 2;
+        if (imdb > 0) return imdb;
+        if (rt10 > 0) return rt10;
+        var km = m || (item ? known(item) : null);
+        return (item && +(item.wVote || item.rating)) || (km && +km.tmdb) || 0;
+    }
 
     function setKey(k) {
         KEY = String(k || "").trim() || (global.TV_KEYS && global.TV_KEYS.tmdb) || "";
@@ -1008,5 +1044,5 @@
         if (!k) return Promise.resolve(false);
         return tmdbReq(API + "/configuration", k, 12000).then(function (j) { return !!(j && j.images); }, function () { return false; });
     }
-    TV.meta = { onRating: function (f) { ratingFns.push(f); }, key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, rating: rating, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, known: known, enabled: function () { return !!KEY; } };
+    TV.meta = { onRating: function (f) { ratingFns.push(f); }, key: function () { return KEY; }, setKey: setKey, testKey: testKey, tmdbReq: tmdbReq, keySource: function () { return global.TV_KEYS && global.TV_KEYS.tmdb ? "setup" : (TV.load("tmdbKey", "") ? "settings" : ""); }, certs: certs, certBadge: certBadge, ageCountries: COUNTRIES, ageCountry: ageCountry, themeWords: themeWords, themes: themes, themeMatch: themeMatch, themeTitles: themeTitles, bannerSafe: bannerSafe, bannerKnown: bannerKnown, allAges: allAges, similar: similar, byPerson: byPerson, collection: collection, genres: genres, genreTitles: genreTitles, topRated: topRated, trending: trending, person: person, lookup: lookup, imdbIdOf: imdbIdOf, searchTitles: searchTitles, want: want, rating: rating, clearQueue: clearQueue, season: season, img: img, fmt: fmt, imdbBadge: imdbBadge, rtBadge: rtBadge, knownImdb: knownImdb, knownRt: knownRt, combinedScore: combinedScore, known: known, enabled: function () { return !!KEY; } };
 })(window);

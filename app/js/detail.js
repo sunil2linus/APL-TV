@@ -90,6 +90,11 @@
             if (cachedMeta.backdrop && !it.backdrop) laterBg(cachedMeta.backdrop);
             loadExtras(my);
         }
+        function fetchMdbRating(m) {
+            if (!TV.mdblist || !TV.mdblist.configured || !TV.mdblist.configured() || !TV.mdblist.ensureRating) return;
+            TV.mdblist.ensureRating(it, m).then(function (r) { if (r && my === token && isOpen) drawSoon(); });
+        }
+        if (cachedMeta || it.tmdb || (it._ref && it._ref.id) || it.imdb) fetchMdbRating(cachedMeta);
         if (!cachedMeta && (it.tmdb || (it._ref && it._ref.id)) && TV.stremio && TV.stremio.imdbOf && TV.stremio.account && TV.stremio.account()) {
             var earlyTid = (it._ref && it._ref.id) || it.tmdb;
             TV.stremio.imdbOf(it.kind === "series" ? "series" : "movie", earlyTid).then(function (imdb) {
@@ -120,12 +125,13 @@
             if (my !== token) return;
             if (!m) { fallbackCinemeta(); return; }
             if (meta) {
-                if (!meta.imdbId && m.imdbId) { meta = m; stremioFor(it, m, my); }
+                if (!meta.imdbId && m.imdbId) { meta = m; stremioFor(it, m, my); fetchMdbRating(m); }
                 else if (!meta.imdbId) fallbackCinemeta();
                 return;
             }
             meta = m;
             stremioFor(it, m, my);
+            fetchMdbRating(m);
             if (!m.imdbId) fallbackCinemeta();
             if (it.kind === "series") tmdbTv = m.tmdbId;
             if (m.backdrop) laterBg(m.backdrop);
@@ -384,8 +390,10 @@
         var age = TV.meta.certBadge(certInfo);
         var touch = TV.touchOn && TV.touchOn();
         if (age && touch) bits.push(age);
-        if (m.imdb) bits.push(TV.meta.imdbBadge(m.imdb));
-        else if (it.rating) bits.push("<span>★ " + TV.meta.fmt(it.rating) + "</span>");
+        var imdbScore = (TV.meta && TV.meta.knownImdb) ? TV.meta.knownImdb(it, m) : (m.imdb || 0);
+        if (imdbScore) bits.push(TV.meta.imdbBadge(imdbScore));
+        var rtInfo = (TV.meta && TV.meta.knownRt) ? TV.meta.knownRt(it, m) : null;
+        if (rtInfo && rtInfo.score && TV.meta.rtBadge) bits.push(TV.meta.rtBadge(rtInfo.score, rtInfo.kind));
         if (m.year || it.year) bits.push("<span>" + (m.year || it.year) + "</span>");
         if (m.genres && m.genres.length) bits.push("<span>" + esc(m.genres.join(", ")) + "</span>");
         else if (it.genre) bits.push("<span>" + esc(it.genre) + "</span>");
