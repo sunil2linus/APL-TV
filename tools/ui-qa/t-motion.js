@@ -80,7 +80,7 @@ async function run(light) {
         const base='https://image.tmdb.org/t/p/original/example.jpg';
         return [source(3072,false,base),source(2048,false,base),source(3072,true,base),source(4096,false,'/icon.png')];
     });
-    assert.match(posters[0],/\/w342\//);
+    assert.match(posters[0],/\/w500\//);
     assert.match(posters[1],/\/w185\//);
     assert.match(posters[2],/\/w185\//);
     assert.equal(posters[3],'/icon.png');

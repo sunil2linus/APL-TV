@@ -15,7 +15,7 @@
     /* ---------- backdrop ---------- */
     var bgFlip = false, bgUrl = "", bgTimer = null, bgPoster = false;
     TV.bg = function (url, mode) {
-        url = TV.sized(url, mode === "poster" ? "w342" : "w1280");
+        url = TV.bgUrl ? TV.bgUrl(url, mode === "poster") : TV.sized(url, mode === "poster" ? "w780" : "original");
         var b = TV.$("bg");
         b.classList.toggle("is-dark", mode === "dark");
         var poster = mode === "poster";
@@ -954,10 +954,10 @@
         if (want.started) { gate.stats.cancel++; try { im.src = ""; } catch (e) {} }
         want.free();
     }
-    // A focused 230px poster grows to 253px. Pick one source per device, never a second fetch on focus.
+    // Pick one poster size per device (w500 on standard devices, w185 on low-RAM Android), never a second fetch on focus.
     function posterUrl(url) {
         var compact = TV.ANDROID && (TV.LOW_RAM || !TV.RAM_MB || TV.RAM_MB < 2304);
-        return TV.sized(url, compact ? "w185" : "w342", true);
+        return TV.sized(url, compact ? "w185" : "w500", true);
     }
     function artLoader(node, url, size, onFail, live, onShown) {
         url = size ? TV.sized(url, size) : posterUrl(url);

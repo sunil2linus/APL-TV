@@ -31,7 +31,7 @@
        picture under a page already on screen flashed the whole page */
     function laterBg(url) { if (!bgEl.style.backgroundImage) setBg(url); }
     function setBg(url) {
-        url = TV.sized(url, "w1280");
+        url = TV.bgUrl ? TV.bgUrl(url, false) : TV.sized(url, "original");
         if (!url) return;
         var myBg = ++bgToken, myTok = token;
         var im = new Image();

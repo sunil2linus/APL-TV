@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.126",
+ "version": "1.5.0.127",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Replaced secondary star rating with Rotten Tomatoes via MDBList and combined IMDb + Rotten Tomatoes averaging for Top Rated sorting",
+ "notes": "Upgraded poster tile thumbnails to w500 and full-screen backgrounds to original TMDB quality (with low-RAM fallbacks)",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

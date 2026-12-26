@@ -127,7 +127,7 @@
     }
     function nextPicture() {
         if (!shown || !pics.length) return;
-        var pic = pics[picIndex++ % pics.length], url = TV.sized(pic.url, "w1280");
+        var pic = pics[picIndex++ % pics.length], url = TV.bgUrl ? TV.bgUrl(pic.url, false) : TV.sized(pic.url, "original");
         var front = layers[picIndex % 2], back = layers[(picIndex + 1) % 2], title = clock.children[2];
         var img = new Image();
         img.onload = function () {
