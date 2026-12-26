@@ -23,6 +23,9 @@
     var avail = null;           // { kind: "apk"|"ota", version, notes, apkUrl, manifest, baseUrl, loader }
     var modal = null;           // active Update/Skip dialog state
     var promptTimer = null;
+    var lastCheckAt = 0;
+    var pendingPkgTimer = null;
+    var pendingPkgTries = 0;
     var apkStatus = null;       // persists while the progress dialog is hidden
     var REPO = !U.REPO || U.REPO === "sunil2linus/APL-TV" ? "sunil2linus/Aura-TV" : U.REPO;
     var RELEASE_TAG = TV.IOS ? "aura-tv-ios-latest" : "aura-tv-latest";
@@ -81,6 +84,8 @@
         if (TV.PREVIEW) { if (manual) TV.toast(T("Updates happen on the screen.")); return Promise.resolve(); }
         if (!manual && TV.isWifi && !TV.isWifi()) return Promise.resolve();
         busy = true;
+        lastCheckAt = Date.now();
+        clearTimeout(pendingPkgTimer); pendingPkgTimer = null;
         if (manual) TV.toast(T("Checking for an update…"));
         var baseUrl = raw();
         return resolveBase(manual).then(function (b) {
@@ -99,6 +104,7 @@
 
             // 1. Verified Android APK update takes top priority (bundles latest native + web code together)
             if (pkgNeed) {
+                pendingPkgTries = 0;
                 avail = { kind: "apk", version: pkgNeed, notes: notes, apkUrl: apkUrl, manifest: v, baseUrl: baseUrl };
                 notifyUi();
                 if (TV.pref("packageToldV2") !== pkgNeed) {
@@ -118,13 +124,24 @@
                 notifyUi();
                 if (pkgNeed === null) {
                     if (manual) TV.toast(TV.IOS ? T("The iOS download is not confirmed yet. Check again later.") : T("The Android download is not confirmed yet. Check again later."));
-                } else if (manual && pkgUnknown) {
-                    TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
-                } else if (manual) {
-                    TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
+                    else if (TV.pref("autoUpdate") && pendingPkgTries < 5) {
+                        pendingPkgTries++;
+                        pendingPkgTimer = setTimeout(function () {
+                            pendingPkgTimer = null;
+                            if (!avail && TV.pref("autoUpdate")) check(false);
+                        }, 2 * 60 * 1000);
+                    }
+                } else {
+                    pendingPkgTries = 0;
+                    if (manual && pkgUnknown) {
+                        TV.toast(T("Version {v} is up to date, but the app package's version could not be read.", { v: U.running }));
+                    } else if (manual) {
+                        TV.toast(T("APL TV is up to date (version {v})", { v: U.running }));
+                    }
                 }
                 return;
             }
+            pendingPkgTries = 0;
             if (mine.off) {
                 TV.log("update " + v.version + " is not out for " + TV.PLATFORM + " yet");
                 avail = null;
@@ -169,10 +186,11 @@
 
     function schedulePrompt(manual) {
         if (!TV.$ || !TV.$("alert")) return;
-        clearTimeout(promptTimer);
+        clearTimeout(promptTimer); promptTimer = null;
         if (manual) { promptUpdate(true); return; }
         var tries = 0;
         function wait() {
+            promptTimer = null;
             if (!avail || modal) return;
             var playing = !!(TV.osd && TV.osd.isOpen && TV.osd.isOpen());
             var alertOpen = !!(TV.$("alert") && TV.$("alert").classList.contains("is-open"));
@@ -574,6 +592,23 @@
     })();
 
     function auto() { if (TV.pref("autoUpdate")) check(false); }
+    function onForeground() {
+        if (global.document && global.document.hidden) return;
+        if (!TV.pref("autoUpdate") || busy || modal) return;
+        if (TV.osd && TV.osd.isOpen && TV.osd.isOpen()) return;
+        if (avail) {
+            if (!promptTimer && TV.pref("skippedUpdateVer") !== skipKey(avail)) schedulePrompt(false);
+            return;
+        }
+        if (!lastCheckAt || Date.now() - lastCheckAt < 60 * 1000) return;
+        check(false);
+    }
+    if (global.document && global.document.addEventListener) {
+        global.document.addEventListener("visibilitychange", onForeground);
+    }
+    if (global.addEventListener) {
+        global.addEventListener("focus", onForeground);
+    }
     setTimeout(auto, typeof document !== "undefined" ? 6000 : 30000);
     setInterval(auto, 6 * 3600 * 1000);
 

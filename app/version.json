@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.119",
+ "version": "1.5.0.120",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.119 adds a press-and-hold player menu on mobile for experimental SDR controls and Stream Info, and keeps player brightness separate from the Android Home screen in Picture-in-Picture.",
+ "notes": "Aura TV 1.5.0.120 checks for updates when returning to the app from the background and retries pending APK releases automatically.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -13,8 +13,7 @@
   "android": {
    "reinstall": "1.0.3",
    "package": "1.5.0.119",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
-   "off": true
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",
