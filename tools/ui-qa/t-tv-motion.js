@@ -27,36 +27,55 @@ const L = require('./lib');
         qa.y = () => new DOMMatrixReadOnly(getComputedStyle(qa.home).transform).m42;
     });
     const idx = () => page.evaluate(() => qa.idx());
-    await L.key(page, 'DOWN', 1, 500);
+    await L.key(page, 'DOWN', 1, 800);
     const first = await idx();
-    await L.key(page, 'DOWN', 1, 500);
+    await L.key(page, 'DOWN', 1, 800);
     assert.equal(await idx(), first + 1, 'tap moves only one row');
     // Real remote taps usually last several frames. Release well before
     // the old 220ms handoff, even when the remote has sent repeats.
     for (const direction of ['DOWN', 'UP']) {
         const start = await idx();
-        await page.evaluate(async name => {
+        const tap = await page.evaluate(async name => {
             const key = TV.KEY[name];
+            const info = document.querySelector('#v-home .wfocus');
+            const previous = info.querySelector('.is-cur');
             __aplKey('keydown', key, false);
             await new Promise(done => setTimeout(done, 80));
+            const kept = info.offsetHeight > 0 && previous.classList.contains('is-cur');
             __aplKey('keydown', key, true);
             await new Promise(done => setTimeout(done, 70));
             __aplKey('keyup', key, false);
+            const current = info.querySelector('.is-cur');
+            const duration = getComputedStyle(qa.home).transitionDuration;
+            const opacity = el => Number(getComputedStyle(el).opacity);
+            let mixed = false;
+            await new Promise(done => {
+                const t = performance.now();
+                requestAnimationFrame(function sample(now) {
+                    if (info.offsetHeight && opacity(previous) > 0 && opacity(current) > 0) mixed = true;
+                    if (now - t >= 330) return done();
+                    requestAnimationFrame(sample);
+                });
+            });
+            return {kept, duration, mixed: mixed && previous !== current, final: [opacity(previous), opacity(current)]};
         }, direction);
-        await page.waitForTimeout(450);
+        assert.deepEqual(tap, {kept: true, duration: '0.756s', mixed: true, final: [0, 1]},
+            'a real tap keeps the shelf easing and crossfades the two titles without blanking');
+        await page.waitForTimeout(360);
         assert.equal(await idx(), start + (direction === 'DOWN' ? 1 : -1), 'short press lands one row away');
     }
     async function hold(direction, duration) {
         return page.evaluate(async ({direction, duration}) => {
             const key = TV.KEY[direction], start = qa.idx();
             const info = document.querySelector('#v-home .wfocus');
+            const original = info.querySelector('.is-cur');
             __aplKey('keydown', key, false);
             const repeat = setInterval(() => __aplKey('keydown', key, true), 72);
             const samples = [];
             await new Promise(done => {
                 const t = performance.now();
                 requestAnimationFrame(function sample(now) {
-                    samples.push([qa.idx(), qa.y(), now - t, info.offsetHeight]);
+                    samples.push([qa.idx(), qa.y(), now - t, info.offsetHeight, original.classList.contains('is-cur')]);
                     if (now - t >= duration) return done();
                     requestAnimationFrame(sample);
                 });
@@ -64,9 +83,10 @@ const L = require('./lib');
             clearInterval(repeat);
             __aplKey('keyup', key, false);
             const stop = qa.idx();
+            const fade = getComputedStyle(info.querySelector('.wfocus__stage')).animationName;
             await new Promise(done => setTimeout(done, 450));
             const row = qa.home.querySelector('.row.is-active');
-            return {start, stop, end: qa.idx(), samples,
+            return {start, stop, end: qa.idx(), samples, fade,
                 aligned: row && Math.round(row.getBoundingClientRect().top + parseFloat(getComputedStyle(row).paddingTop)),
                 focus: qa.home.querySelectorAll('.is-active .card.is-focused').length};
         }, {direction, duration});
@@ -74,14 +94,18 @@ const L = require('./lib');
     for (const direction of ['DOWN', 'UP']) {
         const d = direction === 'DOWN' ? 1 : -1;
         const r = await hold(direction, d === 1 ? 1650 : 920);
-        const delta = r.samples.slice(1).map((p, i) => d * (r.samples[i][1] - p[1]));
+        // The first CSS frame can precede the start of the transition.
+        const moving = r.samples.filter(p => p[2] > 40);
+        const delta = moving.slice(1).map((p, i) => d * (moving[i][1] - p[1]));
         console.log(direction, r.start, r.stop, r.end, 'frames', delta.length, 'aligned', r.aligned);
         assert.ok((r.stop - r.start) * d >= 2);
         assert.equal(r.end, r.stop, 'release stops on the focused row');
         assert.equal(r.focus, 1);
         const early = r.samples.filter(p => p[2] < 400);
-        assert.ok(early.length >= 3 && early.every(p => p[0] === -1 && !p[3]),
-            'no first-row focus or synopsis while held');
+        assert.ok(early.length >= 3 && early.every(p => p[0] === -1 && p[4]),
+            'no intermediate row focus or new synopsis on the first step of a hold');
+        assert.ok(r.samples.every(p => p[2] < 250 || !p[3]), 'synopsis hidden during continuous motion');
+        assert.equal(r.fade, 'fadeIn', 'synopsis fades back in on release');
         const synopsis = await page.evaluate(() => {
             const box = document.querySelector('#v-home .wfocus');
             const card = qa.home.querySelector('.is-active .card.is-focused');

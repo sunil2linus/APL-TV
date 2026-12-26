@@ -823,10 +823,9 @@
             if (!glide) return;
             global.cancelAnimationFrame(glide.frame);
             page.classList.remove("is-gliding");
-            // A press released before the first frame is an ordinary tap.
-            // Otherwise match the landing to the distance left in this row.
-            if (glide.time === glide.start) page.style.transition = "";
-            else {
+            // A tap is already travelling to the right row with the normal
+            // shelf easing. Only a continuous hold needs a short landing.
+            if (!glide.tap) {
                 var remaining = (glide.y - glide.anchor) * glide.dir;
                 var duration = Math.max(145, Math.min(360, Math.round(remaining * 0.65)));
                 page.style.transition = "transform " + duration + "ms " + (duration === 145 ? "ease-out" : "cubic-bezier(.25,.2,.4,1)");
@@ -844,6 +843,19 @@
             if (!glide) return;
             if (!visible || document.hidden || TV.topNav() !== TV.shell.screen || TV.shell.focusOn() !== "view") { finishGlide(); return; }
             lastKey = TV.keyAt = Date.now();
+            if (g.tap) {
+                if (now - g.start < 220) {
+                    g.frame = global.requestAnimationFrame(glideFrame);
+                    return;
+                }
+                // Take over at this frame's displayed position. Keep the
+                // original clock so the glide doesn't accelerate from rest.
+                g.tap = false;
+                g.y = displayedY(g.y);
+                g.time = now;
+                page.style.transition = "none";
+                if (info) info.style.display = "none";
+            }
             // Integrate distance with a gentle ramp-in so row titles stay readable while gliding.
             // Cap long frames so a stall never sends focus flying past the user.
             var dt = Math.max(0, Math.min(50, now - g.time));
@@ -868,6 +880,12 @@
             page.style.transform = "translate3d(0, " + g.y.toFixed(2) + "px, 0)";
             g.frame = global.requestAnimationFrame(glideFrame);
         }
+        function displayedY(fallback) {
+            var matrix = global.getComputedStyle(page).transform;
+            var values = matrix.slice(matrix.indexOf("(") + 1, -1).split(",");
+            var y = parseFloat(values[values.length === 16 ? 13 : 5]);
+            return isFinite(y) ? y : fallback;
+        }
         function holdVert(dir, firstStep) {
             if (!dir) { finishGlide(); return true; }
             var first = firstStep ? zone + dir : zone, next = first + dir;
@@ -877,30 +895,30 @@
             // Read the displayed position before changing classes. A previous
             // tap can still be settling when the next press arrives.
             var anchor = rowY(first);
-            var matrix = global.getComputedStyle(page).transform;
-            var values = matrix.slice(matrix.indexOf("(") + 1, -1).split(",");
-            var y = parseFloat(values[values.length === 16 ? 13 : 5]);
-            if (!isFinite(y)) y = rowY(zone);
+            var y = displayedY(rowY(zone));
             // A stationary hero-to-Continue Watching step or a reversal near
             // its target still needs ordinary focus navigation.
             if (firstStep && (y - anchor) * dir < 220) return false;
             var target = rowY(next);
             endLanding();
-            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; info.style.display = "none"; }
+            if (info) { clearTimeout(info._mTimer); stopPlotScroll(info); infoOf = null; }
             if (zone >= 0 && strips[zone]) strips[zone].setActive(false);
             if (heroNav && zone === -1) heroNav.blur();
             var tNow = global.performance.now();
-            glide = { dir: dir, y: y, anchor: anchor, target: target, time: tNow, start: tNow };
+            glide = { dir: dir, y: y, anchor: anchor, target: target, time: tNow, start: tNow, tap: !!firstStep };
             if (firstStep) {
                 // Reserve exactly one row for a tap. Don't focus it or start
                 // synopsis work while the same motion can carry on past it.
                 zone = first;
                 TV.sound.tick();
                 scrollTo();
+                page.style.transform = "translate3d(0, " + anchor + "px, 0)";
+            } else {
+                if (info) info.style.display = "none";
+                page.style.transition = "none";
+                page.style.transform = "translate3d(0, " + y + "px, 0)";
             }
             page.classList.add("is-gliding");        // css/tv2.css sec 12b: no lean on every row passed
-            page.style.transition = "none";
-            page.style.transform = "translate3d(0, " + y + "px, 0)";
             glide.frame = global.requestAnimationFrame(glideFrame);
             return true;
         }
@@ -919,10 +937,7 @@
                 var offset = resume && zone > 0 ? rowTop(strips[zone]) - rowTop(strips[0]) : 0;
                 heroEl.style.transform = offset ? "translateY(" + offset + "px)" : "";
                 if (strips[0]) strips[0].root.style.visibility = offset ? "hidden" : "";
-                if (glide) {
-                    if (info) info.style.display = "none";
-                    return;
-                }
+                if (glide) return;
                 if (resume) {
                     if (info) info.style.display = "none";
                     page.style.transform = "translate3d(0, " + (700 - rowTop(strips[zone])) + "px, 0)";
