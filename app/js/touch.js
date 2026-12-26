@@ -1393,7 +1393,7 @@
         }
     }
 
-    function applyViewport(sw, sh, mobile, insets) {
+    function applyViewport(sw, sh, mobile, insets, logicalWidth) {
         clearSeekRect();
         var html = document.documentElement, body = document.body;
         if (!html || !body) return;
@@ -1429,8 +1429,14 @@
             html.style.setProperty("--sal", ins ? Math.round((+ins.l || 0) * scale) + "px" : "0px");
             html.style.setProperty("--sar", ins ? Math.round((+ins.r || 0) * scale) + "px" : "0px");
             if (isPort && sw > 0) {
-                var pTxt = Math.max(23, Math.ceil(13 * 720 / sw));
-                var pTap = Math.max(80, Math.ceil((TV.IOS ? 44 : 48) * 720 / sw));
+                var lw = (logicalWidth && logicalWidth > 0) ? logicalWidth : sw;
+                // Android MainActivity may pass physical stage pixels (e.g. 1080x2400 on a 3x 360dp phone).
+                if (!(logicalWidth && logicalWidth > 0) && lw >= 720) {
+                    var dpr = (global.devicePixelRatio && global.devicePixelRatio > 1) ? global.devicePixelRatio : Math.max(1, Math.round(lw / 360));
+                    lw = Math.round(lw / dpr);
+                }
+                var pTxt = Math.max(23, Math.ceil(13 * 720 / lw));
+                var pTap = Math.max(80, Math.ceil((TV.IOS ? 44 : 48) * 720 / lw));
                 html.style.setProperty("--p-txt", pTxt + "px");
                 html.style.setProperty("--p-tap", pTap + "px");
             } else if (html.style.removeProperty) {

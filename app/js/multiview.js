@@ -46,7 +46,8 @@
     Extra.prototype.play = function (url, r, onErr) {
         this.stop();
         var self = this;
-        if (TV.ANDROID && global.APLAndroid && global.APLAndroid.supportsNativeMultiview && global.APLAndroid.supportsNativeMultiview() && global.APLAndroid.mvPlay) {
+        var isMobile = !!(document.body && document.body.classList.contains("is-mobile"));
+        if (!isMobile && TV.ANDROID && global.APLAndroid && global.APLAndroid.supportsNativeMultiview && global.APLAndroid.supportsNativeMultiview() && global.APLAndroid.mvPlay) {
             try {
                 if (global.APLAndroid.mvPlay(this.i, url, Math.round(r[0]), Math.round(r[1]), Math.round(r[2]), Math.round(r[3]))) {
                     this.kind = "android-exo";

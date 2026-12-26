@@ -163,29 +163,52 @@
     }
 
     function applyImport(snap) {
-        if (!snap || snap.format !== FORMAT) return { ok: false, error: "Invalid snapshot" };
-        // Capture reversible rollback backup before touching local state
+        if (!snap || snap.format !== FORMAT || !Array.isArray(snap.sources) || !Array.isArray(snap.profiles)) {
+            return { ok: false, error: "Invalid snapshot" };
+        }
+        // Capture reversible rollback backup across ALL modified stores before writing
+        var prevProfiles = (TV.profiles && TV.profiles.list ? TV.profiles.list() : (TV.load ? TV.load("profiles", []) : [])) || [];
         lastBackup = {
             sources: TV.load ? TV.load("sources", []) : [],
+            profiles: JSON.parse(JSON.stringify(prevProfiles)),
             home: TV.homeConfig && TV.homeConfig.get ? TV.homeConfig.get() : null
         };
-        var cur = (TV.load ? TV.load("sources", []) : []) || [];
-        var byId = Object.create(null);
-        cur.forEach(function (s) { byId[s.id] = s; });
-        snap.sources.forEach(function (inc) {
-            if (!inc || !inc.id) return;
-            if (!byId[inc.id]) cur.push(inc);
-        });
-        if (TV.save) TV.save("sources", cur);
-        if (snap.homeConfig && snap.homeConfig.active && TV.homeConfig && TV.homeConfig.save) {
-            TV.homeConfig.save(snap.homeConfig.active);
+        try {
+            var cur = (TV.load ? TV.load("sources", []) : []) || [];
+            var byId = Object.create(null);
+            cur.forEach(function (s) { byId[s.id] = s; });
+            snap.sources.forEach(function (inc) {
+                if (!inc || !inc.id) return;
+                if (!byId[inc.id]) cur.push(inc);
+            });
+            if (TV.save) TV.save("sources", cur);
+            if (TV.profiles && TV.profiles.restoreProfiles) {
+                TV.profiles.restoreProfiles(snap.profiles);
+            } else if (TV.save) {
+                var pCur = prevProfiles.slice(), pIds = Object.create(null);
+                pCur.forEach(function (p) { pIds[p.id] = 1; });
+                snap.profiles.forEach(function (p) {
+                    if (p && p.id && !pIds[p.id]) { pIds[p.id] = 1; pCur.push({ id: String(p.id), name: String(p.name || "Profile"), color: String(p.color || ""), kids: !!p.kids }); }
+                });
+                TV.save("profiles", pCur);
+            }
+            if (snap.homeConfig && snap.homeConfig.active && TV.homeConfig && TV.homeConfig.save) {
+                TV.homeConfig.save(snap.homeConfig.active);
+            }
+            return { ok: true, reversible: true };
+        } catch (e) {
+            rollbackLastImport();
+            return { ok: false, error: (e && e.message) || "Import failed" };
         }
-        return { ok: true, reversible: true };
     }
 
     function rollbackLastImport() {
         if (!lastBackup) return false;
         if (TV.save) TV.save("sources", lastBackup.sources);
+        if (lastBackup.profiles) {
+            if (TV.profiles && TV.profiles.replaceProfiles) TV.profiles.replaceProfiles(lastBackup.profiles);
+            else if (TV.save) TV.save("profiles", lastBackup.profiles);
+        }
         if (lastBackup.home && TV.homeConfig && TV.homeConfig.save) TV.homeConfig.save(lastBackup.home);
         lastBackup = null;
         return true;

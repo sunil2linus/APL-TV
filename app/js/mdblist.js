@@ -139,32 +139,40 @@
         });
     }
 
+    function applyPolicy(items, rowCfg) {
+        var list = Array.isArray(items) ? items : [];
+        if (rowCfg && rowCfg.availableOnly !== false) {
+            return list.filter(function (x) { return x && !x._unmatched; });
+        }
+        return list.slice();
+    }
+
     function rowData(rowCfg, readOnly) {
         if (!rowCfg || !rowCfg.listId || isKids()) return Promise.resolve(null);
         var rid = rowCfg.rowId || ("mdblist_" + rowCfg.listId);
         var st = rowState[rid];
-        if (readOnly && st && st.items && st.items.length) {
-            return Promise.resolve({ items: st.items, all: st.items, sub: rowCfg.creator ? ("MDBList \u00b7 by " + rowCfg.creator) : "MDBList" });
+        if (readOnly && st && Array.isArray(st.items)) {
+            var filteredMem = applyPolicy(st.items, rowCfg);
+            return Promise.resolve({ items: filteredMem, all: filteredMem, sub: rowCfg.creator ? ("MDBList \u00b7 by " + rowCfg.creator) : "MDBList" });
         }
         var ck = cacheKey(rid);
-        return listItems(rowCfg.listId, rowCfg.media || "both").then(function (items) {
-            if (rowCfg.availableOnly !== false) {
-                var playable = items.filter(function (x) { return !x._unmatched; });
-                if (playable.length) items = playable;
-            }
-            rowState[rid] = { items: items, at: Date.now() };
-            if (TV.idb && TV.idb.set) TV.idb.set(ck, { items: items, at: Date.now() });
+        return listItems(rowCfg.listId, rowCfg.media || "both").then(function (rawItems) {
+            rowState[rid] = { items: rawItems, at: Date.now() };
+            if (TV.idb && TV.idb.set) TV.idb.set(ck, { items: rawItems, at: Date.now() });
+            var items = applyPolicy(rawItems, rowCfg);
             return { items: items, all: items, sub: rowCfg.creator ? ("MDBList \u00b7 by " + rowCfg.creator) : "MDBList" };
         }, function () {
-            // Retain last-good offline cache; never block Home or disturb Trakt rows.
-            if (st && st.items && st.items.length) {
-                return { items: st.items, all: st.items, sub: "MDBList \u00b7 Offline" };
+            // Retain last-good offline cache; re-apply policy so availableOnly never leaks unmatched titles.
+            if (st && Array.isArray(st.items)) {
+                var offMem = applyPolicy(st.items, rowCfg);
+                return { items: offMem, all: offMem, sub: "MDBList \u00b7 Offline" };
             }
             if (TV.idb && TV.idb.get) {
                 return TV.idb.get(ck).then(function (cached) {
-                    if (cached && Array.isArray(cached.items) && cached.items.length) {
+                    if (cached && Array.isArray(cached.items)) {
                         rowState[rid] = { items: cached.items, at: cached.at || 0 };
-                        return { items: cached.items, all: cached.items, sub: "MDBList \u00b7 Offline" };
+                        var offIdb = applyPolicy(cached.items, rowCfg);
+                        return { items: offIdb, all: offIdb, sub: "MDBList \u00b7 Offline" };
                     }
                     return null;
                 }, function () { return null; });

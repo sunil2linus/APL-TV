@@ -41,16 +41,19 @@ const simklSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "simkl.
     // Wrong passphrase rejected cleanly
     await assert.rejects(() => win.TV.configSync.decryptImport(enc, "wrong-password"), /Wrong passphrase/);
 
-    // Decrypt + preview + apply + rollback
+    // Decrypt + preview + apply + rollback (including child profile restore & rollback!)
     const dec = await win.TV.configSync.decryptImport(enc, "correct-horse-battery");
     dec.sources.push({ id: "s2", type: "m3u", name: "Imported", url: "https://example.com/a.m3u", needsCredentials: false });
+    dec.profiles.push({ id: "p3-kid", name: "Restored Kid", kids: true });
     const pv = win.TV.configSync.previewImport(dec);
     assert.equal(pv.sourcesAdded, 1);
-    assert.equal(pv.kidsPreserved, 1);
+    assert.equal(pv.kidsPreserved, 2);
     win.TV.configSync.applyImport(dec);
     assert.equal(store.sources.length, 2, "import adds new source");
+    assert.ok(store.profiles.some((p) => p.id === "p3-kid" && p.kids === true), "import restores child profile to storage");
     assert.equal(win.TV.configSync.rollbackLastImport(), true, "rollback succeeds");
     assert.equal(store.sources.length, 1, "rollback restores original sources");
+    assert.ok(!store.profiles.some((p) => p.id === "p3-kid"), "rollback removes restored child profile");
 
     // WebDAV rejects non-HTTPS
     await assert.rejects(() => win.TV.configSync.webdavPush("http://insecure.example/aura.json", "", "correct-horse-battery"), /HTTPS/);

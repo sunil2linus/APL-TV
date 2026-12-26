@@ -59,6 +59,13 @@ const homeSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "homevod
     assert.equal(row.items.length, 1, "matched playable Matrix kept and duplicate removed");
     assert.equal(row.items[0].id, "src1|m1", "matched to local catalog item");
 
+    // 0-match availableOnly strictly returns empty array (never leaks unmatched titles)
+    const origHttp = TV.http;
+    TV.http = () => Promise.resolve({ status: 200, text: JSON.stringify([{ id: 99999, imdb_id: "tt0000000", title: "Unmatched Only" }]) });
+    const zeroRow = await win.TV.mdblist.rowData({ rowId: "mdblist_zero", listId: "99", availableOnly: true }, false);
+    assert.equal(zeroRow.items.length, 0, "availableOnly returns 0 items when zero titles match");
+    TV.http = origHttp;
+
     // Offline fallback retains last-good IDB cache
     failNet = true;
     const offRow = await win.TV.mdblist.rowData({ rowId: "mdblist_42", listId: "42", availableOnly: true }, false);

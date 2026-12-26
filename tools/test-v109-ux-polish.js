@@ -114,8 +114,8 @@ console.log("OK   All 16 Phone Helper & Editor pages verified (zero native dialo
 // 3. Portrait phone scaling formula check (320 / 360 / 390 / 412 widths)
 {
     const touchSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "touch.js"), "utf8");
-    assert.ok(touchSrc.includes("Math.ceil(13 * 720 / sw)"), "portrait min text derived from 13dp at effective logical width");
-    assert.ok(touchSrc.includes("Math.ceil((TV.IOS ? 44 : 48) * 720 / sw)"), "portrait min tap derived from 48dp Android / 44pt iOS");
+    assert.ok(touchSrc.includes("Math.ceil(13 * 720 / lw)"), "portrait min text derived from 13dp at effective logical width");
+    assert.ok(touchSrc.includes("Math.ceil((TV.IOS ? 44 : 48) * 720 / lw)"), "portrait min tap derived from 48dp Android / 44pt iOS");
     const expected = [
         [320, false, 30, 108],
         [360, false, 26, 96],

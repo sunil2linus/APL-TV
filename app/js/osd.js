@@ -1507,14 +1507,16 @@
     }
     function enterPiP() {
         if (!pipSupported() || !open) return false;
-        hideBar();
+        hideCast();
         var s = TV.player && TV.player.stats ? (TV.player.stats() || {}) : {};
         var w = s.w || 16, h = s.h || 9;
+        var ok = false;
         try {
-            if (global.APLAndroid && global.APLAndroid.enterPiP) return !!global.APLAndroid.enterPiP(w, h);
-            if (global.APLIos && global.APLIos.enterPiP) return !!global.APLIos.enterPiP(w, h);
-        } catch (e) {}
-        return false;
+            if (global.APLAndroid && global.APLAndroid.enterPiP) ok = !!global.APLAndroid.enterPiP(w, h);
+            else if (global.APLIos && global.APLIos.enterPiP) ok = !!global.APLIos.enterPiP(w, h);
+        } catch (e) { ok = false; }
+        if (ok) hideBar();
+        return ok;
     }
     TV.pip = {
         supported: pipSupported,
@@ -1524,7 +1526,7 @@
             var was = pipActive;
             pipActive = !!on;
             if (document && document.body) document.body.classList.toggle("is-pip", pipActive);
-            if (pipActive) { hideBar(); hideSkipPill(); }
+            if (pipActive) { hideBar(); hideSkipPill(); hideCast(); }
             else if (was) { pipReturnedAt = Date.now(); }
         }
     };
@@ -2327,6 +2329,8 @@
     }
     function loadTrickFrame(sec) {
         if (!vb || !vb.trick) return;
+        // Always bump trickGen so any earlier in-flight frame load is invalidated even on cache hit or missing frame.
+        var myGen = ++trickGen, myVod = vod;
         var tp = vod && vod.trickplay;
         if (!tp || typeof tp.urlFor !== "function") { vb.trick.style.display = "none"; return; }
         var step = Math.max(1, tp.interval || 10);
@@ -2338,10 +2342,9 @@
             vb.trick.style.display = "block";
             return;
         }
-        var myGen = ++trickGen, myVod = vod;
         var img = new Image();
         img.onload = function () {
-            if (myGen !== trickGen || vod !== myVod || !scrub || !vb || !vb.trick) return;
+            if (myGen !== trickGen || vod !== myVod || (!scrub && !touchSeek) || !vb || !vb.trick) return;
             trickCache[url] = 1;
             trickOrder.push(url);
             while (trickOrder.length > TRICK_MAX) delete trickCache[trickOrder.shift()];
@@ -2378,17 +2381,21 @@
         put("dot", pct.toFixed(2), function (w) { vb.dot.style.left = w + "%"; });
         put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
         renderChapterMarks(dur);
-        if (scrub) {
-            var d = Math.round(scrub.target - now);
-            vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
-            vb.bubble.style.left = pct + "%";
-            vb.bt.textContent = TV.duration(scrub.target);
-            vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
-            var chap = chapterAt(vod && vod.chapters, scrub.target);
+        var previewPos = scrub ? scrub.target : (touchSeek ? touchSeek.target : null);
+        if (previewPos !== null) {
+            if (scrub) {
+                var d = Math.round(scrub.target - now);
+                vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
+                vb.bubble.style.left = pct + "%";
+                vb.bt.textContent = TV.duration(scrub.target);
+                vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
+            }
+            var chap = chapterAt(vod && vod.chapters, previewPos);
             if (vb.bchap) vb.bchap.textContent = chap && chap.title ? chap.title : "";
-            loadTrickFrame(scrub.target);
-        } else if (vb.trick) {
-            vb.trick.style.display = "none";
+            loadTrickFrame(previewPos);
+        } else {
+            if (vb.bchap) vb.bchap.textContent = "";
+            if (vb.trick) vb.trick.style.display = "none";
         }
     }
     function previewTouchSeek(ratio) {
@@ -2865,8 +2872,14 @@
             }
             if (scrub) { commitSeek(); return; }
             TV.player.toggle();
-            if (TV.player.state() === "PAUSED") { save(false); if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration()); }
-            else if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+            if (TV.player.state() === "PAUSED") {
+                save(false);
+                scheduleCastOnPause();
+                if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onPause(vod._traktSession, TV.player.position(), TV.player.duration());
+            } else {
+                hideCast();
+                if (TV.traktSync && vod && vod._traktSession) TV.traktSync.onConfirmedStart(vod._traktSession, TV.player.position(), TV.player.duration());
+            }
             drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 1500);
         },
         canHold: function () { return !root.classList.contains("has-list") && !scrub && !pop && (zone === "track" || zone === "live"); },
@@ -2887,7 +2900,10 @@
             if (!open) return false;
             var st = TV.player.state();
             if ((want && st === "PAUSED") || (!want && st === "PLAYING")) TV.player.toggle();
-            if (mode === "vod") { drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 3000); }
+            if (mode === "vod") {
+                if (TV.player.state() === "PAUSED") scheduleCastOnPause(); else hideCast();
+                drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 3000);
+            }
             return true;
         },
         seekBy: function (sec) { return voiceSeek(TV.player.position() + sec); },

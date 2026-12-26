@@ -334,6 +334,33 @@
         } });
     }
 
+    function restoreProfiles(incoming) {
+        if (!Array.isArray(incoming)) return false;
+        var changed = false;
+        incoming.forEach(function (inc) {
+            if (!inc || typeof inc !== "object" || !inc.id) return;
+            var id = String(inc.id).trim();
+            if (!id || byId(id)) return;
+            list.push({
+                id: id,
+                name: String(inc.name || "Profile").trim().slice(0, 20) || "Profile",
+                color: String(inc.color || COLORS[list.length % COLORS.length]),
+                kids: !!inc.kids
+            });
+            changed = true;
+        });
+        if (changed) saveList();
+        return changed;
+    }
+    function replaceProfiles(snap) {
+        if (!Array.isArray(snap) || !snap.length) return false;
+        list = snap.map(function (p) { return Object.assign({}, p); });
+        if (!byId(activeId)) activeId = list[0].id;
+        saveList();
+        markHtml();
+        return true;
+    }
+
     markHtml();
 
     TV.profiles = {
@@ -345,6 +372,7 @@
         isDefault: function () { return activeId === "default"; },
         isKids: isKids,
         create: create, update: update, remove: remove,
+        restoreProfiles: restoreProfiles, replaceProfiles: replaceProfiles,
         switchTo: switchTo,
         onChange: function (fn) { if (typeof fn === "function") listeners.push(fn); },
         // kids filters
