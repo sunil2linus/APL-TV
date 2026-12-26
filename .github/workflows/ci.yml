@@ -18,15 +18,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: APL TV checks
-        run: python3 tools/check.py
-      - name: VOD checks (fork)
-        run: node tools/test-vod.js && node tools/test-api-reads.js && node tools/test-m3u-parse.js && node tools/test-trakt-public.js && node tools/test-trakt-account.js && node tools/test-trakt-sync.js && node tools/test-m5-versions.js && node tools/test-series-versions.js && node tools/test-p2-catalog.js && node tools/test-p6-timers-touch.js && node tools/test-p1-p5-boot-cache.js && node tools/test-v109-ux-polish.js && node tools/test-v110-pip.js && node tools/test-v111-discovery-cast.js && node tools/test-v112-multiview-sports.js && node tools/test-v113-chapters-trickplay.js && node tools/test-v114-config-simkl.js && node tools/test-taste.js && node tools/test-iptv-home.js && node tools/test-netspeed.js && node tools/test-review80.js && node tools/test-catalog-refresh.js && node tools/test-new-seasons.js && node tools/test-later-seasons.js
-      - name: ExoPlayer SDR routing and recovery
-        run: node tools/test-exo-sdr.js && node tools/test-provider-denial.js && node tools/test-ui-recovery.js && python3 tools/test-tone.py
-      - name: iOS bridge and staging check
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Shared Aura TV checks
+        run: python3 tools/qa/run.py unit
+      - name: iOS staging and pairing checks
         run: |
-          node tools/test-ios-bridge.js
           python3 -m pip install --quiet pillow
           npm ci --prefix tools/ios-pairing --ignore-scripts --no-audit --no-fund
           python3 tools/make-ios.py --release

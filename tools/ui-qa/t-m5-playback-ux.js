@@ -22,11 +22,12 @@ function startServer() {
 
 (async () => {
     const { srv, url } = await startServer();
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, channel: process.env.QA_BROWSER || undefined });
     const errors = [];
 
     // 1. TV (1920x1080) tests: E1 badges in TV.menu, E4 password reveal + Finish Setup Later, E5 Recent Searches, M2/M3 shots
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    await page.route("**/*", r => r.request().url().startsWith("http://127.0.0.1:") ? r.continue() : r.abort());
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.addInitScript(() => {
         localStorage.setItem("apltv.auraFirstRunV2", "1");
@@ -127,6 +128,7 @@ function startServer() {
 
     // 2. Mobile portrait (720x1600) test: E5 Recent Searches & Clear Recent + mobile screenshot
     const mob = await browser.newPage({ viewport: { width: 720, height: 1600 }, hasTouch: true });
+    await mob.route("**/*", r => r.request().url().startsWith("http://127.0.0.1:") ? r.continue() : r.abort());
     mob.on("pageerror", (e) => errors.push(String(e)));
     await mob.addInitScript(() => {
         localStorage.setItem("apltv.auraFirstRunV2", "1");

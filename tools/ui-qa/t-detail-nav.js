@@ -29,7 +29,7 @@ for(const dev of ['tv','port']){const {page,ctx}=await L.open(dev);
  const bf=await page.evaluate(()=>document.querySelector('.detail__btns .btn.is-focused').textContent);
  ck(dev+' a reopened title starts on Play',/Play/.test(bf),bf);
  ck(dev+' open a recommendation, Back returns to the series',/series 1$/.test(t3.t||'')&&t3.open&&t2!==t3.t,[t2,t3]);
- await page.screenshot({path:'/tmp/detail-nav-'+dev+'.png'});
+ if(process.env.QA_SHOTS) await page.screenshot({path:process.env.QA_SHOTS+'/detail-nav-'+dev+'.png'});
  const errs=await page.evaluate(()=>qa.errors);ck(dev+' no script errors',!errs.length,errs);
  await ctx.close();}
 await L.close();process.exit(fails?1:0)})();

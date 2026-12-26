@@ -80,8 +80,8 @@ def stage_web_app(release, dev):
         open(os.path.join(staged_app, "js", "dev.local.js"), "w", encoding="utf-8", newline="\n").write("/* release build */\n")
 
 
-def stage_helper_pages():
-    helper_dir = os.path.join(WEB_ASSETS, "helper")
+def stage_helper_pages(output=WEB_ASSETS):
+    helper_dir = os.path.join(output, "helper")
     os.makedirs(helper_dir, exist_ok=True)
     js = (
         "global.APLTV_NO_START = true; var s = require(process.argv[1]); var fs = require('fs'), path = require('path'), out = process.argv[2];"
@@ -115,7 +115,7 @@ def stage_helper_pages():
                                 "catch(e){$('go').disabled=false;$('msg').textContent='Scan the QR code again or enter details on the device.'}")
             with open(os.path.join(helper_dir, name), "w", encoding="utf-8", newline="\n") as out:
                 out.write(text)
-    subprocess.check_call(["node", os.path.join(pairing, "test.cjs")])
+    subprocess.check_call(["node", os.path.join(pairing, "test.cjs"), helper_dir])
 
 
 def generate_app_icon():

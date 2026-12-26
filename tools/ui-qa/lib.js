@@ -8,7 +8,7 @@ const FIX=fs.readFileSync(__dirname+'/fixture.js','utf8'), BR=fs.readFileSync(__
 const sizes={tv:[1920,1080],port:[720,1600],land:[1733,780],tablet:[1536,2048]};
 let browser;
 async function open(dev,{fresh=false,ios=false}={}){
-  serve();browser=browser||await chromium.launch();
+  serve();browser=browser||await chromium.launch({channel:process.env.QA_BROWSER || undefined});
   const [w,h]=sizes[dev];
   const ctx=await browser.newContext({viewport:{width:w,height:h},isMobile:dev!=='tv',hasTouch:dev!=='tv'});
   const page=await ctx.newPage();

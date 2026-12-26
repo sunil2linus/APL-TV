@@ -34,3 +34,7 @@ ios/AuraTV.xcodeproj/
 ios/build/
 ios/AuraTV/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png
 *.ipa
+
+tools/ui-qa/node_modules/
+tools/qa/results/
+tools/qa/archive/

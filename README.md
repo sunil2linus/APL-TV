@@ -195,7 +195,7 @@ python tools/make-webos.py      # LG: dist/com.knikt.apltv_X.Y.Z_all.ipk (LG's w
 python tools/make-android.py    # Android: dist/apl-tv-vX.Y.Z-personal.apk (JDK 17+, Android SDK 35, Gradle 8.10)
 ```
 
-`tools/check.py` runs the same checks as GitHub Actions. `--dev` (and `-Dev` for Samsung) adds a development log served by the helper on port 8765, never for daily use.
+Run `python tools/qa/run.py all` for the [shared QA suite](tools/qa/README.md). GitHub Actions runs the unit group, stages iOS and compiles Android. `--dev` (and `-Dev` for Samsung) adds a development log served by the helper on port 8765, never for daily use.
 
 Layout: `app/` is the app itself, the same on every TV (ES5 web app); `app/js/core.js` tells the TVs apart. `app/service/service.js` is its helper (the phone page, compressed TV guides, IMDb ratings, providers without CORS): a Tizen web service on Samsung, a webOS JS service on LG (`webos/`), and `Helper.java` in the Android app (`android/`), where ExoPlayer plays under the page (`app/js/android.js`). Personal files are never in the repository: `app/js/keys.local.js`, the SF Pro fonts, the interface sounds and the signing keys.
 

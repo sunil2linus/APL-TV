@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 for (const lang of ['en', 'fr', 'it', 'pl']) {
-    const file = path.resolve(__dirname, '../../ios/AuraTV/WebAssets/helper/phone-' + lang + '.html');
+    const file = path.resolve(process.argv[2] || path.join(__dirname, '../../ios/AuraTV/WebAssets/helper'), 'phone-' + lang + '.html');
     const html = fs.readFileSync(file, 'utf8');
     assert(html.includes('x.send(window.sealSubmission(b))'));
     assert(!html.includes('x.send(JSON.stringify(b))'));

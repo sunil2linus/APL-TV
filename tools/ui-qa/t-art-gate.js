@@ -15,7 +15,8 @@ for(const dev of ['tv','light','port']){
  const st=await page.evaluate(()=>({gate:TV.artGate?TV.artGate.stats():null,img:qaImg,cards:document.querySelectorAll('.wgrid .card--poster').length}));
  console.log('  ',dev,JSON.stringify({firstPosterMs:t,...st}));
  if(st.gate){
-  const max=dev==='light'?5:7;
+  // Fixture reports 4 GiB. Four or eight slots plus one focused request.
+  const max=dev==='light'?5:9;
   ck(dev+': at most '+max+' covers loading at once',st.gate.peak<=max&&st.img.peak<=max+2,{gate:st.gate.peak,img:st.img.peak});
   ck(dev+': few loads finish for cards already passed',st.gate.late<=st.gate.start*0.15,st.gate);
  }

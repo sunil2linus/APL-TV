@@ -21,9 +21,10 @@ function startServer() {
 
 (async () => {
     const { srv, url } = await startServer();
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch({ headless: true, channel: process.env.QA_BROWSER || undefined });
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
     const errors = [];
+    await page.route("**/*", r => r.request().url().startsWith("http://127.0.0.1:") ? r.continue() : r.abort());
     page.on("pageerror", (e) => errors.push(String(e)));
 
     await page.addInitScript(() => {
