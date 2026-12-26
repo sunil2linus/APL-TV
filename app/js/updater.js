@@ -40,19 +40,7 @@
             .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.text(); });
     }
     function save(bundle) {
-        var text = JSON.stringify(bundle);
-        try { global.localStorage.setItem(U.KEY, text); return; } catch (e) {}
-        // Never delete the working previous bundle before evicting rebuildable caches first
-        try {
-            var ks = [];
-            for (var i = 0; i < global.localStorage.length; i++) {
-                var k = global.localStorage.key(i);
-                if (k && (/^(world|telugu|aura)_cache_/.test(k) || k === "telugu_olang_v2" || k === "apltv.themeHits" || k === "apltv.stremioHas")) ks.push(k);
-            }
-            ks.forEach(function (k) { try { global.localStorage.removeItem(k); } catch (e0) {} });
-            global.localStorage.setItem(U.KEY, text);
-            return;
-        } catch (e2) {}
+        if (TV.writeLocal(U.KEY, JSON.stringify(bundle))) return;
         throw new Error(T("not enough space on the screen"));
     }
 

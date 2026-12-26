@@ -126,38 +126,35 @@
         try { var v = global.localStorage.getItem(PFX + key); memo[key] = v === null ? null : JSON.parse(v); } catch (e) { memo[key] = null; }
         return memo[key] === null ? fallback : memo[key];
     };
+    // Only discard regenerable lists. The discovery snapshot can be the only copy
+    // on devices without durable IndexedDB. Never remove the previous value first.
+    TV.writeLocal = function (key, raw) {
+        try {
+            var ls = global.localStorage;
+            try { ls.setItem(key, raw); return true; } catch (e) {
+                if (e.name !== "QuotaExceededError" && e.name !== "NS_ERROR_DOM_QUOTA_REACHED" &&
+                    e.code !== 22 && e.code !== 1014 && !/quota/i.test(e.message)) return false;
+            }
+            var drop = [], i, k;
+            for (i = 0; i < ls.length; i++) {
+                k = ls.key(i);
+                if (k && k !== key && (/^(world|telugu|aura)_cache_/.test(k) || k === "telugu_olang_v2" || k === PFX + "themeHits")) drop.push(k);
+            }
+            for (i = 0; i < drop.length; i++) {
+                ls.removeItem(drop[i]);
+                if (drop[i].indexOf(PFX) === 0) delete memo[drop[i].slice(PFX.length)];
+                try { ls.setItem(key, raw); return true; } catch (full) {}
+            }
+        } catch (unavailable) {}
+        return false;
+    };
     TV.save = function (key, value) {
         key = TV.storeKey(key);
         var raw;
         try { raw = JSON.stringify(value); } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
-        try {
-            global.localStorage.setItem(PFX + key, raw);
-            memo[key] = value;
-            return true;
-        } catch (e) {
-            // QuotaExceededError: evict rebuildable caches and retry once so user settings/resume/favorites survive
-            try {
-                var ls = global.localStorage, drop = [], i, k;
-                for (i = 0; i < ls.length; i++) {
-                    k = ls.key(i);
-                    if (!k || k === PFX + key) continue;
-                    if (k.indexOf("aura_cache_v1_") === 0 || k === "telugu_olang_v2" || k === PFX + "themeHits" || k === PFX + "stremioHas" || k === PFX + "stremioImdbs") {
-                        drop.push(k);
-                    }
-                }
-                for (i = 0; i < drop.length; i++) {
-                    try { ls.removeItem(drop[i]); } catch (e2) {}
-                }
-                if (drop.length) {
-                    ls.setItem(PFX + key, raw);
-                    memo[key] = value;
-                    TV.log("save recovered " + key + " (evicted " + drop.length + " cache entries)");
-                    return true;
-                }
-            } catch (e3) {}
-            TV.log("save failed " + key + ": " + e.message);
-            return false;
-        }
+        if (!TV.writeLocal(PFX + key, raw)) { TV.log("save failed " + key); return false; }
+        memo[key] = value;
+        return true;
     };
     TV.drop = function (key) { key = TV.storeKey(key); delete memo[key]; try { global.localStorage.removeItem(PFX + key); } catch (e) {} };
 
