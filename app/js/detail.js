@@ -822,72 +822,41 @@
     }
     function epVersions(ep, sUrl, st, others, plVers) {
         others = others || [];
-        var it = item, fromPl = !ep.fromStremio && !isStremio(ep), pref = !fromPl || seriesPrefers(it), items = [];
+        var it = item, fromPl = !ep.fromStremio && !isStremio(ep), pref = !fromPl || seriesPrefers(it);
         var pl = fromPl ? (plVers && plVers.length ? plVers : playlistVersions(it)) : [];
-        if (pl.length) {
-            var groups = {}, order = [];
-            pl.forEach(function (v) { var n = srcName(v); if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(v); });
-            order.forEach(function (n) {
-                items.push({ header: n });
-                groups[n].forEach(function (v) {
-                    var c = D.catOf(v), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO|HDR)\b/gi) || []).join(" ");
-                    var lbl = pl.length > 1
-                        ? ([c.tag, q, c.name].filter(Boolean).join(" · ") || v.name)
-                        : (T("S{s} E{e}", { s: ep.season, e: ep.episode }) + (ep._name || ep.title ? " · " + (ep._name || ep.title) : ""));
-                    var isCur = v === it && !pref;
-                    items.push({ label: lbl, check: isCur, focus: isCur, run: function () {
-                        setSeriesPrefers(it, "iptv");
-                        if (sUrl && TV.stremio && TV.stremio.forget) TV.stremio.forget(sUrl);
-                        if (v !== it) {
-                            var vs = it.versions; v.versions = vs;
-                            D.preferVersion(v);
-                            open(v, { back: true, playEp: { season: ep.season, episode: ep.episode, pos: 0 } });
-                            return;
-                        }
-                        draw();
-                        playEp(ep, 0, D.vodUrl(it, ep));
-                    } });
-                });
-            });
-        }
         if (!st.length && !others.length && !pl.length) { TV.toast(T("Your Stremio addons found nothing that plays on a TV for this title.")); return; }
         var cur = sUrl && TV.stremio ? TV.stremio.chosen(sUrl) : "";
-        var nativeSt = st.filter(isNativeStream), addonSt = st.filter(function (x) { return !isNativeStream(x); });
-        var hasNative = !!(sUrl && TV.stremio && TV.stremio.hasNativeDebrid && TV.stremio.hasNativeDebrid());
-        var hasStremio = !!(sUrl && TV.stremio && TV.stremio.hasStremioAccount && TV.stremio.hasStremioAccount());
-        if (nativeSt.length || hasNative) {
-            items.push({ header: "On-Device Scrapers (" + nativeSt.length + ")" });
-            if (nativeSt.length) {
-                byQuality(nativeSt).forEach(function (x) {
-                    var on = pref && (TV.stremio.isPick ? TV.stremio.isPick(sUrl, x) : (cur ? x.link === cur : x === st[0]));
-                    items.push({ label: x.label, check: on, focus: on, run: function () {
-                        TV.stremio.choose(sUrl, x);
-                        if (fromPl) setSeriesPrefers(it, true);
-                        draw();
-                        playEp(ep, 0, sUrl);
-                    } });
-                });
-            } else {
-                items.push({ label: "No matches from on-device scrapers", run: function () {} });
-            }
-        }
-        if (addonSt.length || others.length || hasStremio) {
-            items.push({ header: "Stremio (" + (addonSt.length + others.length) + ")" });
-            if (addonSt.length) {
-                byQuality(addonSt).forEach(function (x) {
-                    var on = pref && (TV.stremio.isPick ? TV.stremio.isPick(sUrl, x) : (cur ? x.link === cur : x === st[0]));
-                    items.push({ label: x.label, check: on, focus: on, run: function () {
-                        TV.stremio.choose(sUrl, x);
-                        if (fromPl) setSeriesPrefers(it, true);
-                        draw();
-                        playEp(ep, 0, sUrl);
-                    } });
-                });
-            } else if (!others.length) {
-                items.push({ label: "No matches from Stremio addons", run: function () {} });
-            }
-        }
-        items = items.concat(othersItems(byQuality(others)));
+        var entries = [];
+        pl.forEach(function (v) {
+            var c = D.catOf(v);
+            var lbl = pl.length > 1
+                ? ([c.tag, c.name].filter(Boolean).join(" · ") || v.name)
+                : (srcName(v) + (c.name ? " · " + c.name : ""));
+            var isCur = v === it && !pref;
+            entries.push(playlistVersionEntry(v, lbl, isCur, function () {
+                setSeriesPrefers(it, "iptv");
+                if (sUrl && TV.stremio && TV.stremio.forget) TV.stremio.forget(sUrl);
+                if (v !== it) {
+                    var vs = it.versions; v.versions = vs;
+                    D.preferVersion(v);
+                    open(v, { back: true, playEp: { season: ep.season, episode: ep.episode, pos: 0 } });
+                    return;
+                }
+                draw();
+                playEp(ep, 0, D.vodUrl(it, ep));
+            }));
+        });
+        st.forEach(function (x) {
+            var on = pref && (TV.stremio.isPick ? TV.stremio.isPick(sUrl, x) : (cur ? x.link === cur : x === st[0]));
+            entries.push(streamVersionEntry(x, on, function () {
+                TV.stremio.choose(sUrl, x);
+                if (fromPl) setSeriesPrefers(it, true);
+                draw();
+                playEp(ep, 0, sUrl);
+            }));
+        });
+        entries.sort(compareVersionEntries);
+        var items = entries.map(function (e) { return e.item; }).concat(othersItems(byQuality(others)));
         TV.menu(T("Versions"), items);
     }
     function hide(it) {
@@ -961,93 +930,144 @@
     /* A stream this TV cannot play: a torrent without Stremio's app on the TV (install it), a link needing headers */
     function othersItems(list) {
         return list.map(function (x) {
-            return { label: x.label + " · " + (x.why === "torrent" ? T("Install Stremio") : T("Needs a Streaming Server")), run: function () {
-                TV.alert({ title: x.why === "torrent" ? T("A Torrent") : T("A Protected Link"),
-                           message: T("To play torrents, install the Stremio app on this TV (APL TV then uses its torrent engine), or set a debrid service in this addon's settings.") });
-            } };
+            return {
+                label: x.label + " · " + (x.why === "torrent" ? T("Install Stremio") : T("Needs a Streaming Server")),
+                badges: [{ text: "IO", kind: "src-io" }],
+                run: function () {
+                    TV.alert({ title: x.why === "torrent" ? T("A Torrent") : T("A Protected Link"),
+                               message: T("To play torrents, install the Stremio app on this TV (APL TV then uses its torrent engine), or set a debrid service in this addon's settings.") });
+                }
+            };
         });
+    }
+    var RES_RANK = { "4K": 2160, "2160p": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "576p": 576, "480p": 480, "360p": 360 };
+    function resOfText(t) {
+        t = String(t || "");
+        if (/\b(2160p?|4k|uhd)\b/i.test(t)) return { label: "4K", rank: 2160 };
+        if (/\b(1440p?|2k)\b/i.test(t)) return { label: "1440p", rank: 1440 };
+        if (/\b(1080p?|fhd)\b/i.test(t)) return { label: "1080p", rank: 1080 };
+        if (/\b(720p?|hd)\b/i.test(t)) return { label: "720p", rank: 720 };
+        if (/\b576p?\b/i.test(t)) return { label: "576p", rank: 576 };
+        if (/\b(480p?|sd)\b/i.test(t)) return { label: "480p", rank: 480 };
+        if (/\b360p?\b/i.test(t)) return { label: "360p", rank: 360 };
+        return { label: "", rank: 0 };
+    }
+    function hdrOfText(t) {
+        t = String(t || "");
+        if (/\b(dolby ?vision|dovi|dv)\b/i.test(t)) return { label: "DV", rank: 2 };
+        if (/\bhdr10\+/i.test(t)) return { label: "HDR10+", rank: 1 };
+        if (/\bhdr(10)?\b/i.test(t)) return { label: "HDR", rank: 1 };
+        return { label: "", rank: 0 };
+    }
+    function gigsOfText(t) {
+        var m = String(t || "").match(/(\d+(?:\.\d+)?)\s*(GB|MB)\b/i);
+        return m ? (m[2].toUpperCase() === "MB" ? +m[1] / 1024 : +m[1]) : 0;
     }
     /* fork: the Versions list, best quality first, then the biggest file (Play still takes the best-scored one) */
     function byQuality(list) {
-        var Q = { "4K": 2160, "1440p": 1440, "1080p": 1080, "720p": 720, "576p": 576, "480p": 480, "360p": 360 };
-        function q(x) { var m = String(x.label || "").match(/^(4K|\d{3,4}p)\b/); return m ? Q[m[1]] || 0 : 0; }
-        function g(x) { var m = String(x.label || "").match(/(\d+(?:\.\d+)?) (GB|MB)\b/); return m ? (m[2] === "MB" ? +m[1] / 1024 : +m[1]) : 0; }
-        return list.slice().sort(function (a, b) { return (b.te || 0) - (a.te || 0) || q(b) - q(a) ||   // fork: a Telugu title's Telugu streams first
-            g(b) - g(a) || (b.score || 0) - (a.score || 0); });
+        return list.slice().sort(function (a, b) {
+            return (b.te || 0) - (a.te || 0) || resOfText(b.label).rank - resOfText(a.label).rank ||
+                hdrOfText(b.label).rank - hdrOfText(a.label).rank ||
+                gigsOfText(b.label) - gigsOfText(a.label) || (b.score || 0) - (a.score || 0);
+        });
     }
     function isNativeStream(x) {
         return !!(x && (/^debrid:\/\//i.test(String(x.link || "")) || /^Aura\b/i.test(String(x.addon || ""))));
     }
-    function streamBadgeItem(x, on, runFn) {
+    function playlistSourceBadge(v) {
+        var s = D.sourceOf(v);
+        if (s && s.type === "plex") return { text: "PLEX", kind: "src-iptv" };
+        if (s && s.type === "jellyfin") return { text: "JF", kind: "src-iptv" };
+        return { text: "IPTV", kind: "src-iptv" };
+    }
+    function streamDisplayName(x) {
+        var rawName = String((x && x.s && x.s.name) || "").replace(/\s*\n\s*/g, " ").trim();
+        var addon = String((x && x.addon) || "").replace(/\s*\n\s*/g, " ").trim();
+        var use = (!addon || /^(Aura Scrapers|AIOStreams\b)/i.test(addon)) && rawName ? rawName : (addon || rawName);
+        use = use.replace(/\|\s*ElfHosted/ig, "")
+                 .replace(/\b(2160p|4k|uhd|1440p|2k|1080p|fhd|720p|576p|480p|360p)\b/ig, "")
+                 .replace(/[\u26A1\u23F3]/g, "")
+                 .replace(/\s{2,}/g, " ").trim();
+        return use || addon || rawName || String((x && x.label) || "");
+    }
+    function compareVersionEntries(a, b) {
+        return (b.te - a.te)
+            || (b.res - a.res)
+            || (b.hdr - a.hdr)
+            || (b.cached - a.cached)
+            || (b.gigs - a.gigs)
+            || (b.score - a.score);
+    }
+    function playlistVersionEntry(v, lbl, on, runFn) {
+        var c = D.catOf(v);
+        var metaText = [v.name, c.tag, c.name].filter(Boolean).join(" ");
+        var r = resOfText(metaText), h = hdrOfText(metaText);
+        var badges = [playlistSourceBadge(v)];
+        if (r.label) badges.push({ text: r.label, kind: "res" });
+        if (h.label) badges.push({ text: h.label, kind: "hdr" });
+        return {
+            te: 0, res: r.rank, hdr: h.rank, cached: 1, gigs: 0, score: 0,
+            item: { label: lbl, badges: badges, check: on, focus: on, run: runFn }
+        };
+    }
+    function streamVersionEntry(x, on, runFn) {
         var info = TV.stremio && TV.stremio.parseBadges ? TV.stremio.parseBadges(x) : null;
-        var badges = [];
-        if (info) {
-            if (info.res) badges.push({ text: info.res, kind: "res" });
-            if (info.hdr) badges.push({ text: info.hdr, kind: "hdr" });
-            if (info.audio) badges.push({ text: info.audio, kind: "audio" });
-            if (info.cached) badges.push({ text: "\u26A1 Cached", kind: "cached" });
-            if (info.langs && info.langs.length) badges.push({ text: info.langs.slice(0, 2).join("/"), kind: "lang" });
-        }
-        var from = String((x && x.addon) || (x && x.s && x.s.name) || "").replace(/\s*\n\s*/g, " ").trim();
-        var lbl = badges.length ? (from || x.label) : x.label;
-        return { label: lbl, badges: badges.length ? badges : undefined, rightText: (info && info.size) || "", check: on, focus: on, run: runFn };
+        var fallbackRes = resOfText(x && x.label), fallbackHdr = hdrOfText(x && x.label);
+        var resText = (info && info.res) || fallbackRes.label;
+        var resRank = (resText && RES_RANK[resText]) || fallbackRes.rank;
+        var hdrText = (info && info.hdr) || fallbackHdr.label;
+        var hdrRank = hdrText ? (/^DV/i.test(hdrText) ? 2 : 1) : fallbackHdr.rank;
+        var rawTag = String((x && x.s && x.s.name) || "") + " " + String((x && x.label) || "");
+        var isUncached = /\b(download|uncached|not cached)\b|\u23F3/i.test(rawTag);
+        var isCached = info ? !!info.cached : (!isUncached && (/\u26A1|\[RD\+\]|\[TB\s*\u26A1\]|\bcached\b/i.test(rawTag) || isNativeStream(x)));
+        var gigs = (info && info.gigs) || gigsOfText(x && x.label);
+        var sizeStr = (info && info.size) || (String((x && x.label) || "").match(/(\d+(?:\.\d+)?\s*(?:GB|MB))\b/i) || ["", ""])[1];
+        var badges = [isNativeStream(x) ? { text: "OD", kind: "src-od" } : { text: "IO", kind: "src-io" }];
+        if (resText) badges.push({ text: resText, kind: "res" });
+        if (hdrText) badges.push({ text: hdrText, kind: "hdr" });
+        if (info && info.audio) badges.push({ text: info.audio, kind: "audio" });
+        if (isCached) badges.push({ text: "\u26A1 Cached", kind: "cached" });
+        if (info && info.langs && info.langs.length) badges.push({ text: info.langs.slice(0, 2).join("/"), kind: "lang" });
+        var lbl = streamDisplayName(x);
+        return {
+            te: (x && x.te) || 0,
+            res: resRank,
+            hdr: hdrRank,
+            cached: isCached ? 1 : 0,
+            gigs: gigs,
+            score: (x && x.score) || 0,
+            item: { label: lbl, badges: badges, rightText: sizeStr || "", check: on, focus: on, run: runFn }
+        };
     }
     function versionsMenu(it, pl, st, others) {
         others = others || [];
-        var items = [], url = it._sUrl, pref = url && TV.stremio.prefers(url);
-        var groups = {}, order = [];
-        pl.forEach(function (v) { var n = srcName(v); if (!groups[n]) { groups[n] = []; order.push(n); } groups[n].push(v); });
-        order.forEach(function (n) {
-            if (st.length || order.length > 1) items.push({ header: n });
-            groups[n].forEach(function (v) {
-                var c = D.catOf(v), q = (String(v.name).match(/\b(4K|UHD|FHD|HD|MULTI|VOSTFR|VF|VO|HDR)\b/gi) || []).join(" ");
-                items.push({ label: [c.tag, q, c.name].filter(Boolean).join(" · ") || v.name, check: v === item && !pref, focus: v === item && !pref, run: function () {
-                    if (url) TV.stremio.forget(url);
-                    if (v !== item) {
-                        var vs = it.versions; v.versions = vs;
-                        D.preferVersion(v);
-                        item = v;
-                    }
-                    var r = D.resumeOf(v.id);
-                    play(v, r && r.pos >= 10 && !r.done ? r.pos : 0, D.vodUrl(v));
-                } });
-            });
+        var url = it._sUrl, pref = url && TV.stremio.prefers(url);
+        var entries = [];
+        pl.forEach(function (v) {
+            var c = D.catOf(v);
+            var lbl = [c.tag, c.name].filter(Boolean).join(" · ") || v.name;
+            entries.push(playlistVersionEntry(v, lbl, v === item && !pref, function () {
+                if (url) TV.stremio.forget(url);
+                if (v !== item) {
+                    var vs = it.versions; v.versions = vs;
+                    D.preferVersion(v);
+                    item = v;
+                }
+                var r = D.resumeOf(v.id);
+                play(v, r && r.pos >= 10 && !r.done ? r.pos : 0, D.vodUrl(v));
+            }));
         });
-        var nativeSt = st.filter(isNativeStream), addonSt = st.filter(function (x) { return !isNativeStream(x); });
-        var hasNative = !!(url && TV.stremio && TV.stremio.hasNativeDebrid && TV.stremio.hasNativeDebrid());
-        var hasStremio = !!(url && TV.stremio && TV.stremio.hasStremioAccount && TV.stremio.hasStremioAccount());
-        if (nativeSt.length || hasNative) {
-            items.push({ header: "On-Device Scrapers (" + nativeSt.length + ")" });
-            if (nativeSt.length) {
-                byQuality(nativeSt).forEach(function (x) {
-                    var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
-                    items.push(streamBadgeItem(x, on, function () {
-                        TV.stremio.choose(url, x);
-                        var r = D.resumeOf(it.id);
-                        play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
-                    }));
-                });
-            } else {
-                items.push({ label: "No matches from on-device scrapers", run: function () {} });
-            }
-        }
-        if (addonSt.length || others.length || hasStremio) {
-            items.push({ header: "Stremio (" + (addonSt.length + others.length) + ")" });
-            if (addonSt.length) {
-                byQuality(addonSt).forEach(function (x) {
-                    var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
-                    items.push(streamBadgeItem(x, on, function () {
-                        // fork: selecting a version immediately starts playing it (no need to go back and press Play)
-                        TV.stremio.choose(url, x);
-                        var r = D.resumeOf(it.id);
-                        play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
-                    }));
-                });
-            } else if (!others.length) {
-                items.push({ label: "No matches from Stremio addons", run: function () {} });
-            }
-        }
-        items = items.concat(othersItems(byQuality(others)));
+        st.forEach(function (x) {
+            var on = pref ? TV.stremio.isPick(url, x) : !pl.length && x === st[0];
+            entries.push(streamVersionEntry(x, on, function () {
+                // fork: selecting a version immediately starts playing it (no need to go back and press Play)
+                TV.stremio.choose(url, x);
+                var r = D.resumeOf(it.id);
+                play(it, r && r.pos >= 10 && !r.done ? r.pos : 0, url);
+            }));
+        });
+        entries.sort(compareVersionEntries);
+        var items = entries.map(function (e) { return e.item; }).concat(othersItems(byQuality(others)));
         TV.menu(T("Versions"), items);
     }
     /* Quality rank helper: prefer higher-resolution / HDR / DV scraper stream over lower-quality IPTV copy */

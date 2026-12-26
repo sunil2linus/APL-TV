@@ -242,7 +242,7 @@ function createHarness(cfg) {
 }
 
 const native4k = { link: "debrid://tb/hash1?s=1&e=1", addon: "Aura Scrapers", label: "4K \u00b7 DV/HDR \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 7.5 GB \u00b7 [TB\u26A1] Torrentio", score: 130, s: { name: "[TB\u26A1] Torrentio" } };
-const aio4k = { link: "https://aiostreams.example/1", addon: "AIOStreams | ElfHosted", label: "4K \u00b7 DV/HDR \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 7.49 GB \u00b7 [TB\u26A1] Comet", score: 132, s: { name: "[TB\u26A1] Comet" } };
+const aio4k = { link: "https://aiostreams.example/1", addon: "AIOStreams | ElfHosted", label: "4K \u00b7 DV/HDR \u00b7 \uD83C\uDDF0\uD83C\uDDF7 KO \u00b7 EN Sub \u2713 \u00b7 12.4 GB \u00b7 [TB\u26A1] MediaFusion", score: 132, s: { name: "[TB\u26A1] MediaFusion" } };
 
 function makeIptvSeries(multi) {
     const v1 = { id: "iptv1", src: "p1", kind: "series", name: "My Name (2021) FHD", _catName: "EN Netflix" };
@@ -253,10 +253,16 @@ function makeIptvSeries(multi) {
     return v1;
 }
 
+const srcBadges = menu => Array.from(menu.items.map(x => (x.badges && x.badges[0] && x.badges[0].text) || ""));
+const resBadges = menu => Array.from(menu.items.map(x => {
+    const r = (x.badges || []).find(b => b.kind === "res");
+    return r ? r.text : "";
+}));
+
 const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r => setImmediate(r)));
 
 (async () => {
-    // 1. IPTV + Stremio + On-Device Scrapers on Series with 2 IPTV copies (the exact "My Name" regression!)
+    // 1. IPTV + Stremio + On-Device Scrapers on Series with 2 IPTV copies: flat highest-to-lowest quality with OD/IO/IPTV badges
     {
         const h = createHarness({
             sources: [{ id: "p1", type: "xtream", name: "My IPTV" }],
@@ -272,8 +278,12 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.nav.selectByAct("versions");
         await flush();
         assert.equal(h.menus.length, 1);
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["My IPTV", "On-Device Scrapers (1)", "Stremio (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0, "No source group headers");
+        // Sorted purely by quality: 4K DV 12.4 GB (IO MediaFusion) -> 4K DV 7.5 GB (OD Torrentio) -> 1080p (IPTV) -> 720p (IPTV)
+        assert.deepEqual(srcBadges(h.menus[0]), ["IO", "OD", "IPTV", "IPTV"]);
+        assert.deepEqual(resBadges(h.menus[0]), ["4K", "4K", "1080p", "720p"]);
+        assert.equal(h.menus[0].items[0].label, "[TB] MediaFusion");
+        assert.equal(h.menus[0].items[1].label, "[TB] Torrentio");
         // Pressing Play S1 E1 automatically selects the 4K DV Stremio/scraper stream over 1080p IPTV
         h.nav.selectByAct("play");
         assert.equal(h.played.length, 1);
@@ -292,8 +302,9 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         await flush();
         assert.equal(h.versionCalls.length, 0, "IPTV-only never calls Stremio");
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["My IPTV"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["IPTV", "IPTV"]);
+        assert.deepEqual(resBadges(h.menus[0]), ["1080p", "720p"]);
         h.nav.selectByAct("play");
         assert.equal(h.played[0].url, "http://iptv.example/iptv1/ep1");
     }
@@ -310,8 +321,8 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.detail.open({ id: "st1|stt12940504", src: "st1", kind: "series", seriesId: "tt12940504", name: "My Name", url: "stremio:st1:series:tt12940504" });
         await flush();
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["Stremio (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["IO"]);
     }
 
     // 4. On-Device Scrapers ONLY (no IPTV, no Stremio)
@@ -326,8 +337,8 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.detail.open({ id: "aura-debrid|stt12940504", src: "aura-debrid", kind: "series", seriesId: "tt12940504", name: "My Name", url: "stremio:aura-debrid:series:tt12940504" });
         await flush();
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["On-Device Scrapers (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["OD"]);
     }
 
     // 5. IPTV + Stremio ONLY (no On-Device Scrapers)
@@ -341,8 +352,8 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.detail.open(makeIptvSeries(true));
         await flush();
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["My IPTV", "Stremio (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["IO", "IPTV", "IPTV"]);
     }
 
     // 6. IPTV + On-Device Scrapers ONLY (no Stremio)
@@ -356,8 +367,8 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.detail.open(makeIptvSeries(true));
         await flush();
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["My IPTV", "On-Device Scrapers (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["OD", "IPTV", "IPTV"]);
     }
 
     // 7. Stremio + On-Device Scrapers ONLY (no IPTV)
@@ -372,8 +383,8 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         h.detail.open({ id: "st1|stt12940504", src: "st1", kind: "series", seriesId: "tt12940504", name: "My Name", url: "stremio:st1:series:tt12940504" });
         await flush();
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["On-Device Scrapers (1)", "Stremio (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["IO", "OD"]);
     }
 
     // 8. Cinemeta IMDb fallback when TMDB is unavailable (no TMDB key)
@@ -391,11 +402,11 @@ const flush = () => new Promise(r => setImmediate(r)).then(() => new Promise(r =
         await flush();
         assert.equal(h.versionCalls[0], "stremio:st1:series:tt12940504%3A1%3A1", "Cinemeta fallback resolves IMDb id for series");
         h.nav.selectByAct("versions");
-        const headers = Array.from(h.menus[0].items.filter(x => x.header).map(x => x.header));
-        assert.deepEqual(headers, ["My IPTV", "Stremio (1)"]);
+        assert.equal(h.menus[0].items.filter(x => x.header).length, 0);
+        assert.deepEqual(srcBadges(h.menus[0]), ["IO", "IPTV", "IPTV"]);
     }
 
-    console.log("all 8 series versions & 3-way source independence checks passed");
+    console.log("all 8 unified quality-sorted versions & 3-way source badge checks passed");
 })().catch(e => {
     console.error(e);
     process.exit(1);

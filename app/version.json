@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.122",
+ "version": "1.5.0.123",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.122 makes mobile brightness swipe dim native HDR and Dolby Vision video smoothly and stops brightness/volume gestures while scrolling Versions or player menus.",
+ "notes": "Aura TV 1.5.0.123 shows Versions in one unified highest-to-lowest quality list with OD, IO, and IPTV source badges instead of grouping by source.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -13,8 +13,7 @@
   "android": {
    "reinstall": "1.0.3",
    "package": "1.5.0.122",
-   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
-   "off": true
+   "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk"
   },
   "ios": {
    "reinstall": "1.0.3",

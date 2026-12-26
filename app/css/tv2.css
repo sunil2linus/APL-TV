@@ -2315,11 +2315,23 @@ body.is-mobile .tconn__btn { padding: 10px 20px; font-size: 16px; }
     background: rgba(255, 255, 255, 0.14);
     color: #fff;
 }
+.vbadge--src-od { background: rgba(48, 176, 199, 0.28); color: #7ee3f5; }
+.vbadge--src-io { background: rgba(125, 122, 255, 0.30); color: #c4c2ff; }
+.vbadge--src-iptv { background: rgba(255, 149, 0, 0.26); color: #ffc670; }
 .vbadge--res { background: rgba(10, 132, 255, 0.28); color: #8ec5ff; }
 .vbadge--hdr { background: rgba(191, 90, 242, 0.28); color: #e2b8ff; }
 .vbadge--audio { background: rgba(255, 159, 10, 0.26); color: #ffd08a; }
 .vbadge--cached { background: rgba(48, 209, 88, 0.26); color: #8af5a8; }
 .vbadge--lang { background: rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.88); }
+.menu__item.is-focused .menu__right { color: rgba(29, 29, 31, 0.72); }
+.menu__item.is-focused .vbadge--src-od { background: rgba(12, 120, 142, 0.18); color: #0a6b7e; }
+.menu__item.is-focused .vbadge--src-io { background: rgba(88, 86, 214, 0.18); color: #3f3db8; }
+.menu__item.is-focused .vbadge--src-iptv { background: rgba(204, 110, 0, 0.18); color: #a35700; }
+.menu__item.is-focused .vbadge--res { background: rgba(10, 132, 255, 0.16); color: #005ec4; }
+.menu__item.is-focused .vbadge--hdr { background: rgba(175, 82, 222, 0.16); color: #7e28ad; }
+.menu__item.is-focused .vbadge--audio { background: rgba(204, 110, 0, 0.16); color: #9c5200; }
+.menu__item.is-focused .vbadge--cached { background: rgba(40, 167, 69, 0.16); color: #1a7a34; }
+.menu__item.is-focused .vbadge--lang { background: rgba(0, 0, 0, 0.10); color: #333; }
 .osd__errbtns {
     display: flex;
     justify-content: center;
