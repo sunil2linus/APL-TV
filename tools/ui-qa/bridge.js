@@ -10,7 +10,7 @@ if(!window.__fresh) set('sources',[{type:'m3u',id:'fx',name:'Fixture',url:'https
 const qa=window.qa={errors:[],time:0,stream:''};
 addEventListener('error',e=>qa.errors.push(String(e.message).slice(0,200)));
 const noop=()=>{};
-window.APLAndroid=new Proxy({viewportInfo:()=>JSON.stringify({w:innerWidth,h:innerHeight,mobile:phone,tv:!phone}),isTv:()=>!phone,version:()=>'1.5.0.0',
+window.APLAndroid=new Proxy({viewportInfo:()=>JSON.stringify({w:innerWidth,h:innerHeight,mobile:phone,tv:!phone}),isTv:()=>!phone,supportsPiP:()=>phone,setAutoPiPEnabled:on=>{qa.pipEnabled=on},version:()=>'1.5.0.0',
  memory:()=>'{"total":4096}',debridStatus:()=>'{}',canUhd:()=>false,request:()=>'',tracks:()=>'[]',current:()=>'[]',videoTracks:()=>'{}',stats:()=>'{}',
  duration:()=>qa.stream?5400000:0,position:()=>qa.time,open:u=>{qa.stream=u},close:()=>{qa.stream=''},
  prepare:()=>setTimeout(()=>window.__aplEvent&&window.__aplEvent('prepared'),30),play:()=>setTimeout(()=>window.__aplEvent&&window.__aplEvent('time',qa.time||1200),60),

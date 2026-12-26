@@ -2,7 +2,7 @@
  "version": "1.5.0.117",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.117 brings back smooth single-row movement and synopsis fades, keeps hold scrolling continuous, and opens Picture-in-Picture when you go Home during fullscreen Android phone video.",
+ "notes": "Aura TV 1.5.0.117 restores single-row scrolling and synopsis fades. On Android phones and tablets, going Home during video playback opens Picture-in-Picture. You can turn it off in Playback & Video.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

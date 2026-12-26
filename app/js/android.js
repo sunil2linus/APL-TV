@@ -58,7 +58,12 @@
     };
 
     var avplay = {
-        open: function (url) { state = "IDLE"; onPrepared = onPrepareFail = null; B.open(String(url)); },
+        open: function (url) {
+            state = "IDLE"; onPrepared = onPrepareFail = null;
+            // Re-evaluate when switching between a single stream and Multiview.
+            if (global.TV && TV.pip && TV.pip.sync) TV.pip.sync();
+            B.open(String(url));
+        },
         setListener: function (l) { listener = l || {}; },
         prepareAsync: function (ok, fail) { onPrepared = ok || function () {}; onPrepareFail = fail || null; B.prepare(); },
         play: function () { state = "PLAYING"; B.play(); },

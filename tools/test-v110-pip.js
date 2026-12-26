@@ -13,23 +13,25 @@ const coreSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "core.js
 assert.ok(manifest.includes('android:supportsPictureInPicture="true"'), "AndroidManifest declares supportsPictureInPicture");
 assert.ok(manifest.includes('android:resizeableActivity="true"'), "AndroidManifest declares resizeableActivity");
 assert.ok(mainAct.includes("public boolean supportsPiP()"), "MainActivity exposes supportsPiP()");
-assert.ok(mainAct.includes("public boolean enterPiP(int width, int height)"), "MainActivity exposes enterPiP()");
+assert.ok(mainAct.includes("public void setAutoPiPEnabled(boolean enabled)"), "Android accepts saved PiP preference");
 assert.ok(mainAct.includes("onPictureInPictureModeChanged"), "MainActivity handles onPictureInPictureModeChanged");
 assert.ok(mainAct.includes("isInPictureInPictureMode()"), "MainActivity onStop preserves playback while in PiP and suspends when dismissed");
 assert.ok(mainAct.includes("unregisterReceiver(pipReceiver)"), "MainActivity unregisters PiP broadcast receiver in onDestroy");
-assert.ok(coreSrc.includes("pip: '<rect"), "core.js defines pip SVG icon");
+assert.ok(coreSrc.includes("autoPip: true"), "Automatic PiP starts enabled");
 assert.ok(osdSrc.includes("TV.pip = {"), "osd.js exposes TV.pip controller");
-assert.ok(osdSrc.includes('pipSupported() ? ["pip"] : []'), "VOD icons gate PiP behind pipSupported()");
-assert.ok(osdSrc.includes('if (pipSupported()) out.push("pip")'), "Live icons gate PiP behind pipSupported()");
+assert.doesNotMatch(osdSrc, /"pip"|enterPiP\(/, "No manual PiP player action");
+assert.match(osdSrc, /TV\.pref\("autoPip"\) !== false && !multi/);
 assert.ok(osdSrc.includes("pipReturnedAt && Date.now() - pipReturnedAt < 3000"), "Skip Intro suppressed briefly after PiP return");
 assert.ok(mainAct.includes("boolean entered = enterPictureInPictureMode(b.build());"), "MainActivity inspects enterPictureInPictureMode return value");
 assert.ok(mainAct.includes("TV.pip._onChange(false)"), "MainActivity notifies JS on PiP denial or error");
 assert.ok(tv2Css.includes("body.is-pip .osd__bar"), "tv2.css hides Aura controls in PiP mode");
 
-// Native Home gesture entry is independent of the JavaScript PiP button.
+// Automatic entry follows the active video and the saved preference.
 assert.match(mainAct, /new Player\(this, stage, this::updateAutoPip\)/);
-assert.match(mainAct, /void setFullscreen\(boolean on\)[^}]*updateAutoPip\(\)/);
-assert.match(mainAct, /if \(!videoFullscreen \|\| player == null/);
+assert.match(mainAct, /autoPipEnabled = enabled;\s*updateAutoPip\(\)/);
+assert.match(mainAct, /if \(!autoPipEnabled \|\| player == null/);
+assert.match(mainAct, /player\.setPipMode\(inPip\)/);
+assert.match(player, /if \(pipMode \|\| full\)/);
 assert.match(mainAct, /video != null && canUsePip\(\)/);
 assert.match(mainAct, /!isTvDevice\(\)[\s\S]*FEATURE_PICTURE_IN_PICTURE/);
 assert.match(mainAct, /setPictureInPictureParams\(b\.setAutoEnterEnabled\(video != null\)\.build\(\)\)/);

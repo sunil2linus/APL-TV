@@ -3,7 +3,7 @@
 // 2. Rejected profile write fails import, rolls back memory & storage cleanly
 // 3. MDBList allRowItems honors availableOnly: true
 // 4. Touch seek displays visible, clamped chapter + thumbnail bubble, keeps range indicator remote-only, and clears stale text on cancel
-// 5. Queuing PiP alone keeps OSD controls available until _onChange(true)
+// 5. Enabling automatic PiP alone keeps OSD controls available until _onChange(true)
 // 6. Portrait phone 320dp & 360dp meet 13dp/48dp minimums; iPad 768pt bridge agrees with explicit points
 const assert = require("node:assert/strict");
 const L = require("./lib");
@@ -76,8 +76,6 @@ const L = require("./lib");
         const phoneRes = await phone.page.evaluate(async () => {
             const wait = (ms) => new Promise((r) => setTimeout(r, ms));
             qa.time = 30000;
-            APLAndroid.supportsPiP = () => true;
-            APLAndroid.enterPiP = () => true;
             TV.osd.vod({
                 url: "https://test.invalid/movie.mkv", title: "Demo", id: "demo", item: { id: "demo", kind: "movie" },
                 chapters: [{ start: 0, title: "A" }, { start: 120, title: "B" }],
@@ -115,9 +113,11 @@ const L = require("./lib");
 
             TV.osd.touchShow();
             const controls = () => el("#osd").classList.contains("is-shown");
-            const before = controls(), queued = TV.pip.enter();
+            const before = controls();
+            TV.setPref("autoPip", true);
+            TV.pip._onChange(false); // denied or cancelled
             await wait(150);
-            const pip = { before, queued, active: TV.pip.active(), after: controls() };
+            const pip = { before, armed: qa.pipEnabled, active: TV.pip.active(), after: controls() };
 
             const sizes = [];
             for (const [sw, sh, dpr] of [[1080, 2400, 3], [640, 1280, 2], [720, 1440, 1]]) {
@@ -152,8 +152,9 @@ const L = require("./lib");
         assert.equal(phoneRes.afterCancel.chapter, "", "stale chapter cleared on cancel");
         assert.equal(phoneRes.afterCancel.time, "", "stale time cleared on cancel");
         assert.equal(phoneRes.pip.before, true);
+        assert.equal(phoneRes.pip.armed, true);
         assert.equal(phoneRes.pip.active, false);
-        assert.equal(phoneRes.pip.after, true, "queuing PiP keeps controls until native confirmation");
+        assert.equal(phoneRes.pip.after, true, "denied PiP keeps controls visible");
         assert.ok(phoneRes.sizes.some((s) => s.logical === 360 && s.fontDp >= 13 && s.tapDp >= 48), "360dp meets 13/48dp");
         assert.ok(phoneRes.sizes.some((s) => s.logical === 320 && s.fontDp >= 13 && s.tapDp >= 48), "320dp meets 13/48dp");
         console.log("OK   Phone browser regressions (touch seek bubble/clamp/cancel, PiP confirmation, 320dp/360dp)");

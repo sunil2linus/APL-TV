@@ -42,9 +42,6 @@ const L = require('./lib');
   await ctx.close();
   const phone = await L.open('port');
   await phone.page.evaluate(()=>{
-    APLAndroid.supportsPiP=()=>true;
-    qa.entries=0;
-    APLAndroid.enterPiP=()=>{qa.entries++;return true};
     qa.frameCalls=0;
     qa.time=30000;
     TV.osd.vod({url:'https://test.invalid/movie.mkv',title:'Demo',id:'demo',item:{id:'demo',kind:'movie'},
@@ -59,9 +56,8 @@ const L = require('./lib');
     TV.osd.endTouchSeek();
     return r;
   });
-  await L.tapEl(phone.page,'.pv__btn[aria-label="Picture-in-Picture"]');
   out.pip=await phone.page.evaluate(()=>{
-    const r={entryCalls:qa.entries};
+    const r={armed:qa.pipEnabled,manual:!!document.querySelector('.pv__btn[aria-label="Picture-in-Picture"]')};
     TV.pip._onChange(true);
     r.barInPip=getComputedStyle(document.querySelector('.osd__bar')).display;
     TV.pip._onChange(false);
@@ -103,7 +99,7 @@ function verify(p) {
     'OK resume dismisses credits': p.playback[3].state === 'PLAYING' && !p.playback[3].castVisible,
     'Supplied chapter tick renders': p.touchPreview.marks === 1,
     'Touch displays chapter B and requests preview at halfway': p.touchPreview.title==='B' && p.touchPreview.urlForCalls > 0,
-    'PiP tap and simulated mode callbacks': p.pip.entryCalls === 1 && p.pip.barInPip === 'none' && !p.pip.afterReturn,
+    'Automatic PiP and simulated mode callbacks': p.pip.armed && !p.pip.manual && p.pip.barInPip === 'none' && !p.pip.afterReturn,
     'Portrait controls at 360 dp reach 13 and 48 dp': parseFloat(p.phone.bottomFont) >= 26 && p.phone.topBtn >= 96
   };
   for(const [name,pass] of Object.entries(checks)) {

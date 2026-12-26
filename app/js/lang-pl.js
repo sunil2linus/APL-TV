@@ -6,6 +6,8 @@
    so counts are written as "Label: {n}" rather than "{n} things".
    ============================================================ */
 window.TV_LANG_PL = {
+    "Picture-in-Picture": "Obraz w obrazie",
+    "Keep watching in a floating window when you go to your phone or tablet’s Home screen.": "Oglądaj dalej w pływającym oknie po powrocie do ekranu głównego telefonu lub tabletu.",
     "Like": "Lubię to",
     "Liked": "Polubiono",
     "Dislike": "Nie lubię",

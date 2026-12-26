@@ -4,6 +4,8 @@
    {name} placeholders stay as they are.
    ============================================================ */
 window.TV_LANG_IT = {
+    "Picture-in-Picture": "Picture-in-Picture",
+    "Keep watching in a floating window when you go to your phone or tablet’s Home screen.": "Continua a guardare in una finestra mobile quando torni alla schermata Home del telefono o del tablet.",
     "Like": "Mi piace",
     "Liked": "Piaciuto",
     "Dislike": "Non mi piace",

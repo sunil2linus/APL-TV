@@ -5,6 +5,8 @@
    Spanish from Spain, informal "tú", sentence case for labels.
    ============================================================ */
 window.TV_LANG_ES = {
+    "Picture-in-Picture": "Imagen en imagen",
+    "Keep watching in a floating window when you go to your phone or tablet’s Home screen.": "Sigue viendo el vídeo en una ventana flotante al volver a la pantalla de inicio del teléfono o la tableta.",
     "Like": "Me gusta",
     "Liked": "Me gusta",
     "Dislike": "No me gusta",

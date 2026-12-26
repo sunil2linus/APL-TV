@@ -1333,10 +1333,17 @@ final class Player {
         lastRect = new double[]{x, y, w, h};
         ui.post(this::placeView);
     }
+    private boolean pipMode;
+    void setPipMode(boolean on) {
+        pipMode = on;
+        placeView();
+        // Rotation can settle after the PiP callback. Keep lastRect intact.
+        if (!on) root.post(this::placeView);
+    }
     private void placeView() {
         if (view == null) return;
         boolean full = lastRect[0] <= 1 && lastRect[1] <= 1 && lastRect[2] >= 1919 && lastRect[3] >= 1079;
-        if (full) {
+        if (pipMode || full) {
             view.setLayoutParams(new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, android.view.Gravity.CENTER));
             return;

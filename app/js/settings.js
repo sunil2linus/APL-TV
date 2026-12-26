@@ -447,6 +447,10 @@
             run: function () { choose(T("Picture Size"), "pictureMode", [["fit", T("Fit to Screen")], ["fill", T("Fill the Screen")], ["auto", T("Original Shape")]]); } });
         playbackRows.push(toggleRow(T("Autoplay Next Episode"), "autoNext", T("Off: near the end of an episode, the next one is only offered (with the series' picture, never a spoiler).")));
         playbackRows.push(toggleRow(T("Skip Intro"), "skipIntro", T("Show a Skip Intro, Recap or Credits button during series episodes using IntroDB.")));
+        if (TV.pip && TV.pip.supported()) {
+            playbackRows.push(toggleRow(T("Picture-in-Picture"), "autoPip",
+                T("Keep watching in a floating window when you go to your phone or tablet’s Home screen.")));
+        }
         var engine = "media3";
         if (TV.ANDROID && !TV.IOS) {
             var canSdr = !!(global.APLAndroid && global.APLAndroid.supportsExoSdr && global.APLAndroid.supportsExoSdr());

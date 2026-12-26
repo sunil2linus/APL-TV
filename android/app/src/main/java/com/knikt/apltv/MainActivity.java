@@ -641,10 +641,12 @@ public class MainActivity extends Activity {
             return canUsePip();
         }
         @JavascriptInterface public boolean isInPiP() { return inPip; }
-        @JavascriptInterface public boolean enterPiP(int width, int height) {
-            if (!supportsPiP()) return false;
-            runOnUiThread(() -> enterPiPNow(width, height));
-            return true;
+        @JavascriptInterface public void setAutoPiPEnabled(boolean enabled) {
+            runOnUiThread(() -> {
+                if (autoPipEnabled == enabled) return;
+                autoPipEnabled = enabled;
+                updateAutoPip();
+            });
         }
         @JavascriptInterface public boolean supportsNativeMultiview() {
             if (android.os.Build.VERSION.SDK_INT < 26) return false;
@@ -826,7 +828,6 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setFullscreen(boolean on) {
             videoFullscreen = on;
             runOnUiThread(() -> {
-                updateAutoPip();
                 applyFullscreen();
                 if (stage != null) stage.post(MainActivity.this::fitWebView);
             });
@@ -1342,10 +1343,12 @@ public class MainActivity extends Activity {
 
     // On Android 12+ the launcher reads this flag before onPause during a
     // swipe Home. Update it when playback actually changes, not when leaving.
-    private boolean autoPipArmed;
+    // The page supplies the saved setting before opening a stream. Wait for
+    // that value so a disabled preference never briefly arms PiP on startup.
+    private boolean autoPipEnabled, autoPipArmed;
 
     private androidx.media3.common.VideoSize autoPipVideo() {
-        if (!videoFullscreen || player == null || isFinishing() || isDestroyed()) return null;
+        if (!autoPipEnabled || player == null || isFinishing() || isDestroyed()) return null;
         androidx.media3.common.VideoSize video = player.playingVideo();
         return video != null && canUsePip() ? video : null;
     }
@@ -1405,7 +1408,6 @@ public class MainActivity extends Activity {
         if (android.os.Build.VERSION.SDK_INT < 26 || isFinishing() || isDestroyed()) return;
         try {
             android.app.PictureInPictureParams.Builder b = pipParams(width, height);
-            if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(autoPipArmed);
             boolean entered = enterPictureInPictureMode(b.build());
             if (!entered) {
                 inPip = false;
@@ -1427,6 +1429,10 @@ public class MainActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, android.content.res.Configuration newConfig) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPip = isInPictureInPictureMode;
+        // A live channel can be playing in a small preview behind the channel
+        // browser. Only show the video surface while that preview is pinned.
+        if (player != null) player.setPipMode(inPip);
+        if (web != null) web.setAlpha(inPip && !videoFullscreen ? 0f : 1f);
         VodTrace.log("PIP", "mode=" + isInPictureInPictureMode);
         if (web != null) {
             web.evaluateJavascript("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(" + (isInPictureInPictureMode ? "true" : "false") + ")", null);

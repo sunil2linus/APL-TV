@@ -697,7 +697,7 @@ checks.push(
 // OpenSubtitles' fingerprint (osd.js osSum, 16-bit parts for TVs without BigInt) equals the 64-bit sum (Helper.java)
 (function () {
     var src = fs.readFileSync(path.join(root, "osd.js"), "utf8");
-    var m = src.match(/function osSum\(size, head, tail\) \{[\s\S]*?\n    \}\n/);
+    var m = src.match(/function osSum\(size, head, tail\) \{[\s\S]*?\r?\n    \}\r?\n/);
     eq("osSum found in osd.js", !!m, true);
     if (!m) return;
     var osSum = vm.runInNewContext("(" + m[0].replace(/^function osSum/, "function") + ")", { DataView: DataView });

@@ -1337,8 +1337,8 @@
     }
     function itemsFor(kind) { return kind === "subs" ? subsItems() : kind === "picture" ? pictureItems() : kind === "quality" ? qualityItems() : kind === "info" ? infoItems() : audioItems(); }
     var POP_TITLE = { subs: "Subtitles", picture: "Picture Size", quality: "Quality", info: "Stream Info", audio: "Audio" };
-    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", pip: "pip", info: "info" };
-    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", pip: "Picture-in-Picture", info: "Stream Info" };
+    var BTN_ICON = { restart: "restart", subs: "cc", audio: "speaker", versions: "list", quality: "quality", picture: "aspect", info: "info" };
+    var BTN_LABEL = { restart: "Start Over", subs: "Subtitles", audio: "Audio", versions: "Versions", quality: "Quality", picture: "Picture Size", info: "Stream Info" };
     /* Sync to a line: the next words of the subtitles are shown, OK the moment you hear them said, and the delay is
        set from that (a quarter of a second taken off for the time the thumb takes). ◀ ▶ another line. */
     function lineFrom(t) {
@@ -1499,34 +1499,30 @@
 
     var pipActive = false, pipReturnedAt = 0;
     function pipSupported() {
+        var a = global.APLAndroid;
         try {
-            if (global.APLAndroid && typeof global.APLAndroid.supportsPiP === "function") return !!global.APLAndroid.supportsPiP();
-            if (global.APLIos && typeof global.APLIos.supportsPiP === "function") return !!global.APLIos.supportsPiP();
-        } catch (e) {}
-        return false;
+            return !!(TV.ANDROID && !TV.IOS && a && typeof a.setAutoPiPEnabled === "function" &&
+                typeof a.supportsPiP === "function" && a.supportsPiP());
+        } catch (e) { return false; }
     }
-    function enterPiP() {
-        if (!pipSupported() || !open) return false;
-        var s = TV.player && TV.player.stats ? (TV.player.stats() || {}) : {};
-        var w = s.w || 16, h = s.h || 9;
-        var ok = false;
-        try {
-            if (global.APLAndroid && global.APLAndroid.enterPiP) ok = !!global.APLAndroid.enterPiP(w, h);
-            else if (global.APLIos && global.APLIos.enterPiP) ok = !!global.APLIos.enterPiP(w, h);
-        } catch (e) { ok = false; }
-        // Keep OSD controls and cast visible until native confirms entry via TV.pip._onChange(true).
-        return ok;
+    function syncAutoPip() {
+        if (!pipSupported()) return;
+        var multi = TV.multiview && TV.multiview.isOpen && TV.multiview.isOpen();
+        try { global.APLAndroid.setAutoPiPEnabled(TV.pref("autoPip") !== false && !multi); }
+        catch (e) { TV.log("PiP preference unavailable"); }
     }
+    if (TV.onPref) TV.onPref(function (key) { if (key === "autoPip") syncAutoPip(); });
+    syncAutoPip();
     TV.pip = {
         supported: pipSupported,
+        sync: syncAutoPip,
         active: function () { return pipActive; },
-        enter: enterPiP,
         _onChange: function (on) {
             var was = pipActive;
             pipActive = !!on;
             if (document && document.body) document.body.classList.toggle("is-pip", pipActive);
-            if (pipActive) { hideBar(); hideSkipPill(); hideCast(); }
-            else if (was) { pipReturnedAt = Date.now(); }
+            if (pipActive && open) { hideBar(); hideSkipPill(); hideCast(); }
+            if (!pipActive && was) pipReturnedAt = Date.now();
         }
     };
 
@@ -1538,14 +1534,13 @@
         if (s) out.push("subs");
         out.push("audio");
         if (hasQuality()) out.push("quality");
-        if (pipSupported()) out.push("pip");
         out.push("picture", "info");
         return out;
     }
     function hasVodVersions() {
         return !!(vod && vod.item && ((TV.detail && TV.detail.hasVersions && TV.detail.hasVersions(vod)) || vod.item._sUrl || vod.item._imdb || (vod.item.versions && vod.item.versions.length > 1)));
     }
-    function vodIcons() { return ["restart", "subs", "audio"].concat(hasVodVersions() ? ["versions"] : [], hasQuality() ? ["quality"] : [], pipSupported() ? ["pip"] : [], ["picture", "info"]); }
+    function vodIcons() { return ["restart", "subs", "audio"].concat(hasVodVersions() ? ["versions"] : [], hasQuality() ? ["quality"] : [], ["picture", "info"]); }
     /* The live bar is made once per channel and patched: its text when the programme or the minutes change, the
        icons' focus as the remote moves (1.5.0.4 made the logo, the text and every icon again at each step and every
        15 s, every second in timeshift) */
@@ -2846,7 +2841,7 @@
         ok: function () {
             if (pop) { popOk(); return; }
             if (mode === "live") {
-                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k === "pip") { enterPiP(); return; } if (k) openPop(k); return; }
+                if (zone === "icons") { var k = liveIcons()[iconIndex]; if (k === "golive") { zone = "live"; iconIndex = 0; tsLive(); return; } if (k === "ts") { if (tsh && tsh.paused) tsResume(); else tsPause(); drawLive(); return; } if (k) openPop(k); return; }
                 if (tsh && tsh.paused && !root.classList.contains("has-list")) { tsResume(); return; }
                 if (root.classList.contains("has-list")) {
                     if (listMode === "cats") {
@@ -2879,7 +2874,6 @@
                 var ik = (vb && vb.kinds[iconIndex]) || "subs";
                 if (ik === "restart") { scrub = null; TV.player.seekTo(0); zone = "track"; drawVod(); show(); return; }
                 if (ik === "versions") { if (TV.detail && TV.detail.openVersionsForVod) TV.detail.openVersionsForVod(vod); return; }
-                if (ik === "pip") { enterPiP(); return; }
                 openPop(ik);
                 return;
             }
