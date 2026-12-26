@@ -757,7 +757,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void audioDelay(int ms) {
             Player.audioOffsetUs = Math.max(-2000, Math.min(2000, ms)) * 1000L;
         }
-        @JavascriptInterface public void suspend() { if (player != null) player.suspend(); }
+        @JavascriptInterface public void suspend() { runOnUiThread(() -> { if (player != null) player.suspend(); }); }
         /* js/crash.js: what Android knows about the last stop without warning, then "answered" */
         /* js/core.js TV.SMALL: { total, free (MB), small, heap } */
         @JavascriptInterface public String memory() { return Crash.memoryJson(MainActivity.this); }
@@ -771,7 +771,7 @@ public class MainActivity extends Activity {
             if ("page".equals(kind)) runOnUiThread(() -> { WebView w = web; if (w != null) w.loadUrl("chrome://crash"); });
             else new Thread(() -> { throw new IllegalStateException("APL TV crash test (development build)"); }, "crash-test").start();
         }
-        @JavascriptInterface public void restore() { if (player != null) player.restore(); }
+        @JavascriptInterface public void restore() { runOnUiThread(() -> { if (visible && player != null) player.restore(); }); }
         /* fork: hand off a video ExoPlayer cannot decode to an external Android player (VLC, Nova, MX, Just Player, Kodi…) with optional OpenSubtitles URL */
         @JavascriptInterface public boolean openExternal(String url, String title) { return openExternal(url, title, ""); }
         @JavascriptInterface public boolean openExternal(String url, String title, String subUrl) {
@@ -1496,13 +1496,10 @@ public class MainActivity extends Activity {
         super.onStop();
         visible = false;
         VodTrace.log("LIFECYCLE", "onStop pip=" + inPip);
-        // Keep active playback running while in PiP; suspend cleanly when PiP is dismissed or on normal backgrounding.
-        boolean stillInPip = android.os.Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
-        if (!stillInPip) {
-            inPip = false;
-            mvStopAllNow();
-            if (player != null) player.suspend();
-        }
+        // A visible PiP window is STARTED. On dismissal Android can deliver
+        // onStop before the PiP exit callback, while the pinned flag is still true.
+        mvStopAllNow();
+        if (player != null) player.suspend();
     }
     @Override protected void onStart() { super.onStart(); visible = true; VodTrace.log("LIFECYCLE", "onStart"); if (pageWanted) newPage(); if (player != null) player.restore(); }
     /* Android says memory is short: the guides the helper keeps go first (the page already has what it asked) */

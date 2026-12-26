@@ -18,6 +18,7 @@ with private titles, identifiers, addresses, playlists or credentials.
 - [ ] Navigate away from a detail sheet using each bottom tab. Check back, side swipe, focus after rotation, paste, and a single-row swipe versus a fling.
 - [ ] Check seek thumb against elapsed time and progress, drag and rotate, chapter text and preview. Test PiP entry, return and permission denial.
 - [ ] With Picture-in-Picture allowed in Android and enabled by default under Playback & Video, play a full-screen movie and swipe Home without tapping PiP. Verify that the floating video advances, pause/resume works, and expansion restores playback. Repeat with both playback engines and with Live TV in the channel browser and full screen. Check portrait and landscape. Only the video should fill the floating window.
+- [ ] Start another media app, then play a movie or channel in Aura. Check that only Aura is audible. Expand PiP and verify continuous playback. Start the other app during PiP and confirm Aura pauses without retrying. Resume Aura, tap the system × in PiP and check that sound stops and audio focus is released, including while buffering.
 - [ ] Swipe Home when paused, after closing a video, during Multiview and with Android PiP permission denied. Confirm no automatic window appears. Turn Picture-in-Picture off and restart the app. Check that Home leaves no floating window. Turn it back on and repeat. Neither player should have a PiP button.
 - [ ] Check foreground service progress on Wi-Fi, blocked background data on cellular and recovery on returning to Wi-Fi.
 

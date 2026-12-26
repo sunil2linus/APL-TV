@@ -9,6 +9,7 @@ import android.view.View;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
 
+import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
@@ -56,7 +57,7 @@ final class Player {
     private volatile String bypassReason = "";
     private WebView web;
     private String url = null;
-    private boolean prepared = false, wantPlay = false, suspended = false, wasPlaying = false;
+    private boolean prepared = false, wantPlay = false, suspended = false;
     private volatile double durationMs = 0, positionMs = 0;
     private volatile String tracksJson = "[]", currentJson = "[]", statsJson = "{}", videoJson = "{}";
     private volatile long statsWanted = 0;
@@ -912,6 +913,8 @@ final class Player {
             .setTargetBufferBytes(bufferBytes).build();
         meter = new DefaultBandwidthMeter.Builder(act).build();
         exo = new ExoPlayer.Builder(act, new SyncedRenderers(act).setEnableDecoderFallback(true).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
+            // Only the main player owns audio focus. Multiview tiles are silent.
+            .setAudioAttributes(AudioAttributes.DEFAULT, !suspended)
             .setTrackSelector(selector)
             .setBandwidthMeter(meter)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
@@ -964,6 +967,15 @@ final class Player {
                 if (source == exo && events.containsAny(androidx.media3.common.Player.EVENT_IS_PLAYING_CHANGED,
                         androidx.media3.common.Player.EVENT_VIDEO_SIZE_CHANGED)) pipChanged.run();
             }
+            @Override public void onPlayWhenReadyChanged(boolean play, int reason) {
+                if (!play && reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) {
+                    wantPlay = false;
+                    event("focuslost", null);
+                }
+            }
+            @Override public void onPlaybackSuppressionReasonChanged(int reason) {
+                event("focussuppressed", reason == androidx.media3.common.Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS ? "true" : "false");
+            }
             @Override public void onPlaybackStateChanged(int s) {
                 if (s == androidx.media3.common.Player.STATE_BUFFERING) event("buffering", "true");
                 else if (s == androidx.media3.common.Player.STATE_READY) {
@@ -974,7 +986,7 @@ final class Player {
                         prepared = true;
                         readyMonoMs = android.os.SystemClock.elapsedRealtime();
                         VodTrace.log("EXO", "t+" + elapsedMs() + "ms ready vdec=" + activeVideoDecoder + " display=" + displayBrief());
-                        exo.setPlayWhenReady(wantPlay);
+                        applyPlayback();
                         event("prepared", null);
                     }
                     event("buffering", "false");
@@ -1008,7 +1020,7 @@ final class Player {
                     else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
                     if (resumePos > 0) exo.setMediaItem(b.build(), resumePos);
                     else exo.setMediaItem(b.build());
-                    exo.setPlayWhenReady(wantPlay);
+                    applyPlayback();
                     exo.prepare();
                     return;
                 }
@@ -1021,7 +1033,7 @@ final class Player {
                     if (isDvProfile7(failed) && !usesP7BaseLayer(failed)) {
                         dvP7Failed = true;
                         VodTrace.log("EXO", "t+" + elapsedMs() + "ms native P7 failed; retry with HDR10 base layer");
-                        exo.setPlayWhenReady(wantPlay);
+                        applyPlayback();
                         exo.prepare();   // the same item, where it was
                         return;
                     }
@@ -1166,7 +1178,7 @@ final class Player {
         else if (l.contains(".mpd")) b.setMimeType(MimeTypes.APPLICATION_MPD);
         exo.setMediaItem(b.build());
         if (resumePos > 0) exo.seekTo(resumePos);
-        exo.setPlayWhenReady(resumePlay);
+        applyPlayback();
         exo.prepare();
     }
 
@@ -1294,12 +1306,17 @@ final class Player {
             long startAt = initialStartMs;
             if (startAt > 0L) exo.setMediaItem(b.build(), startAt);
             else exo.setMediaItem(b.build());
-            exo.setPlayWhenReady(wantPlay);
+            applyPlayback();
             exo.prepare();
         });
     }
-    void play() { ui.post(() -> { wantPlay = true; if (exo != null) exo.setPlayWhenReady(true); }); }
-    void pause() { ui.post(() -> { wantPlay = false; if (exo != null) exo.setPlayWhenReady(false); }); }
+    // Keep the requested state separate from visibility. A late prepare,
+    // decoder retry or web callback must never restart a hidden player.
+    private void applyPlayback() {
+        if (exo != null) exo.setPlayWhenReady(wantPlay && !suspended);
+    }
+    void play() { ui.post(() -> { wantPlay = true; applyPlayback(); }); }
+    void pause() { ui.post(() -> { wantPlay = false; applyPlayback(); }); }
     void stop() { ui.post(() -> { traceOutput("stop"); wantPlay = false; if (exo != null) exo.stop(); }); }
     void close() {
         ui.post(() -> {
@@ -1596,8 +1613,20 @@ final class Player {
     }
 
     /* The app in the background: the picture waits (a channel starts again live when it comes back) */
-    void suspend() { ui.post(() -> { if (exo == null || suspended) return; suspended = true; wasPlaying = exo.getPlayWhenReady(); exo.setPlayWhenReady(false); }); }
-    void restore() { ui.post(() -> { if (exo == null || !suspended) return; suspended = false; if (wasPlaying) exo.setPlayWhenReady(true); }); }
+    // Called on the main thread. ExoPlayer can retain focus on a short pause.
+    // Give it up when the activity actually leaves the screen.
+    void suspend() {
+        if (suspended) return;
+        suspended = true;
+        applyPlayback();
+        if (exo != null) exo.setAudioAttributes(AudioAttributes.DEFAULT, false);
+    }
+    void restore() {
+        if (!suspended) return;
+        suspended = false;
+        if (exo != null) exo.setAudioAttributes(AudioAttributes.DEFAULT, true);
+        applyPlayback();
+    }
     void release() {
         ui.removeCallbacks(ticker);
         resetSurfaceAfr();

@@ -15,7 +15,40 @@ assert.ok(manifest.includes('android:resizeableActivity="true"'), "AndroidManife
 assert.ok(mainAct.includes("public boolean supportsPiP()"), "MainActivity exposes supportsPiP()");
 assert.ok(mainAct.includes("public void setAutoPiPEnabled(boolean enabled)"), "Android accepts saved PiP preference");
 assert.ok(mainAct.includes("onPictureInPictureModeChanged"), "MainActivity handles onPictureInPictureModeChanged");
-assert.ok(mainAct.includes("isInPictureInPictureMode()"), "MainActivity onStop preserves playback while in PiP and suspends when dismissed");
+// Closing PiP can dispatch onStop while Android still reports pinned mode.
+const stopBody = mainAct.slice(mainAct.indexOf("protected void onStop()"), mainAct.indexOf("protected void onStart()"));
+assert.doesNotMatch(stopBody, /isInPictureInPictureMode|if\s*\([^)]*inPip/);
+assert.match(stopBody, /player\.suspend\(\)/);
+assert.match(mainAct, /if \(visible && player != null\) player\.restore\(\)/);
+assert.match(player, /setAudioAttributes\(AudioAttributes\.DEFAULT, !suspended\)/);
+assert.match(player, /void suspend\(\)[^}]*suspended = true;[^}]*applyPlayback\(\);[^}]*setAudioAttributes\(AudioAttributes\.DEFAULT, false\)/);
+assert.deepEqual(player.match(/exo\.setPlayWhenReady\(.+?\);/g), ["exo.setPlayWhenReady(wantPlay && !suspended);"]);
+assert.match(player, /PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS\)[^}]*wantPlay = false;[^}]*event\("focuslost"/);
+assert.doesNotMatch(mainAct, /ep\.setAudioAttributes\(/, "Silent Multiview tiles must not claim focus");
+
+// Run the Android bridge with a simulated second player taking audio focus.
+const host = { APLAndroid: { open() {}, play() {}, pause() {}, close() {} } };
+require("node:vm").runInNewContext(fs.readFileSync(path.join(__dirname, "../app/js/android.js"), "utf8"), { window: host });
+const av = host.webapis.avplay;
+av.open("test");
+av.play();
+host.__aplEvent("focussuppressed", true);
+assert.equal(av.getState(), "PAUSED");
+host.__aplEvent("focussuppressed", false);
+assert.equal(av.getState(), "PLAYING");
+host.__aplEvent("focussuppressed", true);
+av.pause();
+host.__aplEvent("focussuppressed", false);
+assert.equal(av.getState(), "PAUSED", "User pause survives a transient interruption");
+av.play();
+host.__aplEvent("focuslost");
+assert.equal(av.getState(), "PAUSED");
+av.open("second");
+host.__aplEvent("focuslost");
+host.__aplEvent("prepared");
+assert.equal(av.getState(), "PAUSED", "Late ready cannot undo permanent focus loss");
+av.play();
+assert.equal(av.getState(), "PLAYING");
 assert.ok(mainAct.includes("unregisterReceiver(pipReceiver)"), "MainActivity unregisters PiP broadcast receiver in onDestroy");
 assert.ok(coreSrc.includes("autoPip: true"), "Automatic PiP starts enabled");
 assert.ok(osdSrc.includes("TV.pip = {"), "osd.js exposes TV.pip controller");

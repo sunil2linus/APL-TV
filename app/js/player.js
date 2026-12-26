@@ -207,6 +207,8 @@
                player said the video was paused or seeking, which the check below leaves alone (#30). Never after
                a pause of yours. */
             var now = Date.now();
+            // An Android media interruption isn't a stalled stream.
+            if (TV.ANDROID && state() === "PAUSED") { bufAt = 0; tickAt = now; return; }
             bufAt = buffering ? bufAt || now : 0;
             if (bufAt && !userPaused && now - Math.max(bufAt, tickAt) > (cur.opts.live ? 15000 : 30000)) {
                 reconnect("spinner for " + Math.round((now - bufAt) / 1000) + " s");
@@ -385,7 +387,7 @@
             + (wantSdr ? (" sdr4k=" + (wantSdr4k ? 1 : 0) + " sdrGamut=" + sdrGamut + " sdrWide=" + (wantSdrWide ? 1 : 0) + " sdrWcg=" + (wantSdrWcgWin ? 1 : 0)) : ""));
         watchStall();
         watchdog = setTimeout(function () {
-            if (cur && cur.token === my && !started && !userPaused) {
+            if (cur && cur.token === my && !started && !userPaused && !(TV.ANDROID && state() === "PAUSED")) {
                 TV.log("start timeout");
                 vodTrace("PLAYER", "t+" + (Date.now() - openAt) + "ms start_timeout engine=" + (wantSdr ? "exo_sdr" : "exo"));
                 if (!opts.live) probeLink(url, opts);
@@ -505,6 +507,8 @@
                     delete opts._compareTracks;
                 }
                 emit("onReady");                                   // audio tracks and subtitles are known now
+                // Audio focus can be lost while preparing. Don't take it back on ready.
+                if (TV.ANDROID && av.getState() === "PAUSED") return;
                 try { av.play(); emit("onPlaying"); } catch (e) { fail("play: " + e.message); }
             }, function (err) {
                 if (!cur || cur.token !== my) return;
@@ -864,7 +868,7 @@
     var hiddenAt = 0, aliveAt = Date.now(), backAt = 0;
     function backLive(gap) {
         backAt = Date.now();
-        if (!TV.ANDROID || !cur || !cur.opts.live || cur.opts.onHide) return false;
+        if (!TV.ANDROID || !cur || !cur.opts.live || cur.opts.onHide || state() === "PAUSED") return false;
         TV.log("back after " + Math.round(gap / 1000) + " s: the channel starts again live");
         open(cur.url, cur.opts, true);
         return true;

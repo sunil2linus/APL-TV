@@ -27,15 +27,21 @@
     };
 
     /* ---------- the player, as AVPlay ---------- */
-    var listener = {}, state = "NONE", onPrepared = null, onPrepareFail = null, seekCbs = {}, seekId = 0;
+    var listener = {}, state = "NONE", focusSuppressed = false, onPrepared = null, onPrepareFail = null, seekCbs = {}, seekId = 0;
     function call(name, a, b) { var f = listener && listener[name]; if (f) { try { f(a, b); } catch (e) { if (global.TV && TV.log) TV.log("player event " + name + ": " + e.message); } } }
 
     global.__aplEvent = function (name, a) {
         switch (name) {
             case "prepared":
-                state = state === "PLAYING" ? "PLAYING" : "READY";
+                if (state !== "PLAYING" && state !== "PAUSED") state = "READY";
                 if (onPrepared) { var ok = onPrepared; onPrepared = onPrepareFail = null; ok(); }
                 break;
+            // Permanent loss requires explicit play. Temporary interruptions
+            // are resumed by ExoPlayer unless the user pauses in the meantime.
+            case "focuslost":
+                if (state !== "NONE") state = "PAUSED";
+                break;
+            case "focussuppressed": focusSuppressed = !!a; break;
             case "buffering": call(a ? "onbufferingstart" : "onbufferingcomplete"); break;
             case "time": call("oncurrentplaytime", a); break;
             case "ended": call("onstreamcompleted"); break;
@@ -59,7 +65,7 @@
 
     var avplay = {
         open: function (url) {
-            state = "IDLE"; onPrepared = onPrepareFail = null;
+            focusSuppressed = false; state = "IDLE"; onPrepared = onPrepareFail = null;
             // Re-evaluate when switching between a single stream and Multiview.
             if (global.TV && TV.pip && TV.pip.sync) TV.pip.sync();
             B.open(String(url));
@@ -70,7 +76,7 @@
         pause: function () { state = "PAUSED"; B.pause(); },
         stop: function () { state = "IDLE"; B.stop(); },
         close: function () { state = "NONE"; listener = {}; onPrepared = onPrepareFail = null; B.close(); },
-        getState: function () { return state; },
+        getState: function () { return focusSuppressed && state === "PLAYING" ? "PAUSED" : state; },
         getDuration: function () { return B.duration(); },
         seekTo: function (ms, ok, fail) {
             var id = ++seekId;
