@@ -287,6 +287,15 @@ body.is-mobile .detail__btns .btn--versions { width: 248px; min-width: 248px; ma
 .osd--vod .osd__seek { display: block; }
 .osd--vod .osd__seek .bar { height: 10px; }
 .osd__bar.is-scrubbing .pv__titles, .osd__bar.is-touch-seeking .pv__titles { visibility: hidden; }
+.osd.is-swipe-seeking .osd__shade,
+.osd.is-swipe-seeking .osd__clock,
+.osd.is-swipe-seeking .osd__cast,
+.osd.is-swipe-seeking .osd__skippill,
+.osd.is-swipe-seeking .pv__top,
+.osd.is-swipe-seeking .pv__tabs,
+.osd.is-swipe-seeking .pv__pp,
+.osd.is-swipe-seeking .pv__end { visibility: hidden !important; opacity: 0 !important; }
+.osd.is-swipe-seeking .osd__bar { pointer-events: none !important; }
 .pv__times { display: flex; align-items: center; gap: 14px; margin-top: 14px; font-size: 24px; font-weight: 600; color: rgba(255,255,255,0.88); font-variant-numeric: tabular-nums; }
 .pv__pp { display: flex; color: #fff; }
 .pv__end { margin-left: auto; color: rgba(255,255,255,0.6); font-weight: 500; }

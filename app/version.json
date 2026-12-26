@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.123",
+ "version": "1.5.0.124",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.123 shows Versions in one unified highest-to-lowest quality list with OD, IO, and IPTV source badges instead of grouping by source.",
+ "notes": "Aura TV 1.5.0.124 replaces mobile double-tap seeking with VLC-style speed-sensitive and chained horizontal swipe-to-seek, a minimal seek-only HUD, and stricter brightness/volume axis locking.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"

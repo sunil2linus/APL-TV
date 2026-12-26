@@ -93,7 +93,7 @@
     }
 
     /* The bar stays while you use it (buttons, a menu, the cursor, paused) */
-    function busy() { return root.classList.contains("has-list") || !!scrub || !!pop || zone !== (mode === "live" ? "live" : "track") || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
+    function busy() { return root.classList.contains("has-list") || !!scrub || !!swipeSeek || !!pop || zone !== (mode === "live" ? "live" : "track") || (vod && TV.player.state() === "PAUSED") || !!(tsh && tsh.paused) || tsTarget !== null; }
     function show(ms) {
         root.classList.add("is-shown");
         positionSkip();
@@ -160,7 +160,7 @@
     }
     function scheduleCastOnPause() {
         hideCast();
-        if (!open || mode !== "vod" || !vod || !vod.item || pipActive || scrub || touchSeek || pop || rateOpen || TV.pref("castOnPause") === false) return;
+        if (!open || mode !== "vod" || !vod || !vod.item || pipActive || scrub || touchSeek || swipeSeek || pop || rateOpen || TV.pref("castOnPause") === false) return;
         if (!TV.meta || !TV.meta.enabled || !TV.meta.enabled()) return;
         var myVod = vod, myGen = ++castGen;
         castTimer = setTimeout(function () {
@@ -233,7 +233,7 @@
         clearSkipPill();
         rateOpen = false;
         if (rateEl) { rateEl.classList.remove("is-on"); rateEl.innerHTML = ""; }
-        scrub = null; touchSeek = null; closePop(true);
+        scrub = null; touchSeek = null; cancelSwipeSeek(true); closePop(true);
         root.className = "osd";
         document.body.classList.remove("is-fullscreen");
         try { if (TV.ANDROID && global.APLAndroid && global.APLAndroid.setFullscreen) global.APLAndroid.setFullscreen(false); } catch (e) {}
@@ -1521,7 +1521,7 @@
             var was = pipActive;
             pipActive = !!on;
             if (document && document.body) document.body.classList.toggle("is-pip", pipActive);
-            if (pipActive && open) { hideBar(); hideSkipPill(); hideCast(); }
+            if (pipActive && open) { cancelSwipeSeek(true); hideBar(); hideSkipPill(); hideCast(); }
             if (!pipActive && was) pipReturnedAt = Date.now();
         }
     };
@@ -1896,7 +1896,7 @@
         }, function () {});
     }
     function checkSkipPill() {
-        if (pipActive || (pipReturnedAt && Date.now() - pipReturnedAt < 3000) || skipPosition === null || !open || mode !== "vod" || !vod || !skipSegs.length || TV.pref("skipIntro") === false || scrub || touchSeek || pop || rateOpen || nextShown || (bufPill && bufPill.classList.contains("is-on"))) {
+        if (pipActive || (pipReturnedAt && Date.now() - pipReturnedAt < 3000) || skipPosition === null || !open || mode !== "vod" || !vod || !skipSegs.length || TV.pref("skipIntro") === false || scrub || touchSeek || swipeSeek || pop || rateOpen || nextShown || (bufPill && bufPill.classList.contains("is-on"))) {
             if (skipCur) hideSkipPill();
             return;
         }
@@ -2269,7 +2269,7 @@
     }
 
     /* The bar, built once per video; a press only changes what moved */
-    var vb = null, touchSeek = null;
+    var vb = null, touchSeek = null, swipeSeek = null;
     function vodTabs() {
         var t = [];
         if (vod.ep) {
@@ -2375,27 +2375,28 @@
         });
     }
     function drawTimeline() {
-        // A finger previews one position for the time, white bar and dot. Remote scrubbing
-        // keeps the played portion visible and shows the proposed jump as a separate range.
-        var dur = touchSeek ? touchSeek.duration : TV.player.duration();
-        var now = touchSeek ? touchSeek.target : TV.player.position();
+        // A finger on the seekbar previews one position; VLC horizontal swipe-seek and remote
+        // scrubbing keep the starting position visible and highlight the proposed jump range.
+        var dur = swipeSeek ? swipeSeek.duration : (touchSeek ? touchSeek.duration : TV.player.duration());
+        var now = touchSeek ? touchSeek.target : (swipeSeek ? swipeSeek.base : TV.player.position());
         var nowPct = dur ? TV.clamp(now / dur, 0, 1) * 100 : 0;
-        var pos = scrub ? scrub.target : now;
-        var pct = scrub && dur ? TV.clamp(pos / dur, 0, 1) * 100 : nowPct;
+        var pos = scrub ? scrub.target : (swipeSeek ? swipeSeek.target : now);
+        var pct = (scrub || swipeSeek) && dur ? TV.clamp(pos / dur, 0, 1) * 100 : nowPct;
         put("now", TV.duration(pos), function (t) { vb.now.textContent = t; });
         put("left", "-" + TV.duration(Math.max(0, dur - pos)), function (t) { vb.left.textContent = t; });
         put("end", dur ? T("ends at {t}", { t: TV.hhmm(Date.now() + (dur - pos) * 1000) }) : "", function (t) { vb.end.textContent = t; });
         put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
         put("dot", pct.toFixed(2), function (w) { vb.dot.style.left = w + "%"; });
-        put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
+        put("scrub", !!(scrub || swipeSeek), function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
         put("tseek", !!touchSeek, function (on) { bar.classList.toggle("is-touch-seeking", on); vb.seek.classList.toggle("is-touch-seeking", on); });
         renderChapterMarks(dur);
-        var previewPos = scrub ? scrub.target : (touchSeek ? touchSeek.target : null);
+        var previewPos = scrub ? scrub.target : (swipeSeek ? swipeSeek.target : (touchSeek ? touchSeek.target : null));
         if (previewPos !== null) {
-            if (scrub) {
-                var d = Math.round(scrub.target - now);
+            if (scrub || swipeSeek) {
+                var target = scrub ? scrub.target : swipeSeek.target;
+                var d = Math.round(target - now);
                 vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
-                vb.bt.textContent = TV.duration(scrub.target);
+                vb.bt.textContent = TV.duration(target);
                 vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
             } else {
                 vb.bt.textContent = TV.duration(touchSeek.target);
@@ -2412,6 +2413,71 @@
             if (vb.bchap) vb.bchap.textContent = "";
             if (vb.trick) vb.trick.style.display = "none";
         }
+    }
+    function cancelSwipeSeek(silent) {
+        if (!swipeSeek) return;
+        clearTimeout(swipeSeek.timer);
+        var wasShown = swipeSeek.wasShown;
+        swipeSeek = null;
+        if (root) root.classList.remove("is-swipe-seeking");
+        if (!silent && open && mode === "vod") {
+            drawVod();
+            if (!wasShown && TV.player.state() !== "PAUSED") hideBar(); else show();
+        }
+    }
+    function commitSwipeSeek() {
+        if (!swipeSeek) return;
+        clearTimeout(swipeSeek.timer);
+        var s = swipeSeek;
+        swipeSeek = null;
+        if (root) root.classList.remove("is-swipe-seeking");
+        if (!open || mode !== "vod") return;
+        if (Math.abs(s.target - s.base) >= 0.5) {
+            lastSeekAt = Date.now();
+            TV.player.seekTo(TV.clamp(s.target, 0, Math.max(0, s.duration - 2)));
+        }
+        drawVod();
+        if (!s.wasShown && TV.player.state() !== "PAUSED") hideBar(); else show();
+    }
+    function swipeSeekStart() {
+        if (!open || mode !== "vod" || scrub || touchSeek || pop || rateOpen) return null;
+        if (!vb || vb.root.parentNode !== bar) buildVodBar();
+        if (swipeSeek) {
+            clearTimeout(swipeSeek.timer);
+            swipeSeek.timer = null;
+            return { base: swipeSeek.base, target: swipeSeek.target, duration: swipeSeek.duration };
+        }
+        var dur = TV.player.duration();
+        if (!dur) return null;
+        var base = TV.player.position();
+        var wasShown = root.classList.contains("is-shown");
+        swipeSeek = { base: base, target: base, duration: dur, wasShown: wasShown, timer: null };
+        hideCast();
+        hideSkipPill();
+        root.classList.add("is-swipe-seeking");
+        drawVod();
+        show(0);
+        return { base: base, target: base, duration: dur };
+    }
+    function swipeSeekMove(deltaSec) {
+        if (!swipeSeek || !open || mode !== "vod") return;
+        clearTimeout(swipeSeek.timer);
+        swipeSeek.timer = null;
+        swipeSeek.target = TV.clamp(swipeSeek.target + deltaSec, 0, Math.max(0, swipeSeek.duration - 2));
+        drawTimeline();
+    }
+    function swipeSeekPauseCommit() {
+        if (!swipeSeek) return;
+        clearTimeout(swipeSeek.timer);
+        swipeSeek.timer = null;
+    }
+    function swipeSeekEnd(cancelled, delayMs) {
+        if (!swipeSeek) return;
+        clearTimeout(swipeSeek.timer);
+        swipeSeek.timer = null;
+        if (cancelled) { cancelSwipeSeek(false); return; }
+        if (!delayMs || delayMs <= 0) { commitSwipeSeek(); return; }
+        swipeSeek.timer = setTimeout(commitSwipeSeek, delayMs);
     }
     function previewTouchSeek(ratio) {
         if (!open || mode !== "vod" || !vb || scrub) return;
@@ -2826,6 +2892,7 @@
             case K.PREV: if (vod && vod.prev) goEpisode(vod.prev); return;
         }
         if (TV.isBack(code)) {
+            if (swipeSeek) { cancelSwipeSeek(false); return; }
             if (scrub) { cancelSeek(); return; }
             if (skipCur && !shown) { skipDismissed[skipCur.kind] = 1; hideSkipPill(); return; }
             if (shown && TV.player.state() !== "PAUSED") { hideBar(); return; }
@@ -2896,7 +2963,7 @@
             }
             drawVod(); show(TV.player.state() === "PAUSED" ? 0 : 1500);
         },
-        canHold: function () { return !root.classList.contains("has-list") && !scrub && !pop && (zone === "track" || zone === "live"); },
+        canHold: function () { return !root.classList.contains("has-list") && !scrub && !swipeSeek && !pop && (zone === "track" || zone === "live"); },
         longOk: function () { if (mode === "live") liveMenu(); else vodMenu(); }
     };
 
@@ -2943,9 +3010,11 @@
         openList: function () { if (open && mode === "live" && !root.classList.contains("has-list")) openList(); },
         closeList: function () { if (open && root.classList.contains("has-list")) closeList(); },
         previewTouchSeek: previewTouchSeek, endTouchSeek: endTouchSeek,
+        swipeSeekStart: swipeSeekStart, swipeSeekMove: swipeSeekMove, swipeSeekPauseCommit: swipeSeekPauseCommit, swipeSeekEnd: swipeSeekEnd,
+        swipeSeeking: function () { return !!swipeSeek; },
         touchBack: function () {
             if (!open || TV.topNav() !== screen) return false;
-            if (pop || scrub || rateOpen || zone === "next" || root.classList.contains("has-list")) {
+            if (swipeSeek || pop || scrub || rateOpen || zone === "next" || root.classList.contains("has-list")) {
                 screen.key(K.RETURN);
             } else finish();
             return true;
