@@ -121,6 +121,13 @@ public class MainActivity extends Activity {
 
         this.stage = stage;
         player = new Player(this, stage, this::updateAutoPip);
+        videoDimmer = new View(this);
+        videoDimmer.setBackgroundColor(Color.BLACK);
+        videoDimmer.setClickable(false);
+        videoDimmer.setFocusable(false);
+        videoDimmer.setAlpha(0f);
+        videoDimmer.setVisibility(View.GONE);
+        stage.addView(videoDimmer, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         web = makePage();
         stage.addView(web, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitWebView());
@@ -234,14 +241,55 @@ public class MainActivity extends Activity {
             : WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
     }
 
+    private float desiredHdrHeadroom(float brightness, boolean nativeHdr) {
+        if (!nativeHdr || brightness < 0f || brightness >= 0.99f) return 0f;
+        if (brightness <= 0.5f) return 1f;
+        float maxRatio = 4f;
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                android.view.Display d = getWindowManager() != null ? getWindowManager().getDefaultDisplay() : null;
+                if (d != null && d.isHdrSdrRatioAvailable()) {
+                    maxRatio = Math.max(1f, d.getHighestHdrSdrRatio());
+                }
+            } catch (Throwable ignored) {}
+        }
+        float t = (brightness - 0.5f) / 0.49f;
+        return 1f + (maxRatio - 1f) * t * t;
+    }
+
+    private float hdrDimAlpha(float brightness, boolean nativeHdr) {
+        if (!nativeHdr || brightness < 0f || brightness >= 0.99f) return 0f;
+        return Math.max(0f, Math.min(0.85f, (float) Math.pow(1f - brightness, 1.15) * 0.84f));
+    }
+
+    private void applyVideoDimmer(float brightness, boolean nativeHdr) {
+        if (videoDimmer == null) return;
+        float dim = hdrDimAlpha(brightness, nativeHdr);
+        if (dim > 0.005f) {
+            if (videoDimmer.getVisibility() != View.VISIBLE) videoDimmer.setVisibility(View.VISIBLE);
+            if (videoDimmer.getAlpha() != dim) videoDimmer.setAlpha(dim);
+        } else {
+            if (videoDimmer.getAlpha() != 0f) videoDimmer.setAlpha(0f);
+            if (videoDimmer.getVisibility() != View.GONE) videoDimmer.setVisibility(View.GONE);
+        }
+    }
+
     private void applyWindowBrightness() {
         try {
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             float want = effectiveWindowBrightness();
-            if (lp.screenBrightness != want) {
-                lp.screenBrightness = want;
-                getWindow().setAttributes(lp);
+            boolean nativeHdr = want >= 0f && player != null && player.isNativeHdr();
+            boolean changed = lp.screenBrightness != want;
+            if (changed) lp.screenBrightness = want;
+            if (Build.VERSION.SDK_INT >= 35) {
+                float headroom = desiredHdrHeadroom(want, nativeHdr);
+                if (lp.getDesiredHdrHeadroom() != headroom) {
+                    lp.setDesiredHdrHeadroom(headroom);
+                    changed = true;
+                }
             }
+            if (changed) getWindow().setAttributes(lp);
+            applyVideoDimmer(want, nativeHdr);
         } catch (Throwable ignored) {}
     }
 
@@ -251,6 +299,11 @@ public class MainActivity extends Activity {
             boolean wantFs = !isMobileMode() || videoFullscreen;
             WindowManager.LayoutParams lp = getWindow().getAttributes();
             lp.screenBrightness = effectiveWindowBrightness();
+            boolean nativeHdr = lp.screenBrightness >= 0f && player != null && player.isNativeHdr();
+            if (Build.VERSION.SDK_INT >= 35) {
+                lp.setDesiredHdrHeadroom(desiredHdrHeadroom(lp.screenBrightness, nativeHdr));
+            }
+            applyVideoDimmer(lp.screenBrightness, nativeHdr);
             if (wantFs) {
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
                 if (Build.VERSION.SDK_INT >= 30) {
@@ -311,6 +364,7 @@ public class MainActivity extends Activity {
 
     private static final String PAGE = "file:///android_asset/app/index.html";
     private FrameLayout stage;
+    private View videoDimmer;
     private volatile float windowBrightness = -1f;
     private volatile boolean videoFullscreen = false;
     private volatile boolean lastWifi = true;
@@ -1359,7 +1413,9 @@ public class MainActivity extends Activity {
     }
 
     private void updateAutoPip() {
-        if (Build.VERSION.SDK_INT < 31 || isFinishing() || isDestroyed()) return;
+        if (isFinishing() || isDestroyed()) return;
+        applyWindowBrightness();
+        if (Build.VERSION.SDK_INT < 31) return;
         androidx.media3.common.VideoSize video = autoPipVideo();
         if (video == null && !autoPipArmed) return;
         try {

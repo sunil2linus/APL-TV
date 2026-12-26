@@ -83,4 +83,10 @@ assert.match(mainAct, /onResume\(\)\s*\{[\s\S]*?resumed = true;\s*applyWindowBri
 assert.match(mainAct, /public void setBrightness\(float level\)[\s\S]*?windowBrightness = clamped;\s*runOnUiThread\(MainActivity\.this::applyWindowBrightness\);/);
 assert.match(mainAct, /public void resetBrightness\(\)\s*\{\s*windowBrightness = -1f;\s*runOnUiThread\(MainActivity\.this::applyWindowBrightness\);/);
 
+// Native HDR/DV playback dims the video layer itself (below WebView UI/subtitles) and caps HDR headroom on API 35+.
+assert.match(player, /boolean isNativeHdr\(\)[\s\S]*?if \(sdrOutput != null && sdrOutput\.configured\) return false;/);
+assert.match(mainAct, /private View videoDimmer;/);
+assert.match(mainAct, /lp\.setDesiredHdrHeadroom\(/);
+assert.match(mainAct, /applyVideoDimmer\(want, nativeHdr\)/);
+
 console.log("ALL v110 MOBILE PIP CHECKS PASS");

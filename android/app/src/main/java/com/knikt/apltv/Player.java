@@ -338,6 +338,19 @@ final class Player {
         return g != null && g.configured && g.usesRgb() ? g.session : 0;
     }
 
+    boolean isNativeHdr() {
+        if (exo == null) return false;
+        if (sdrOutput != null && sdrOutput.configured) return false;
+        Format v = exo.getVideoFormat();
+        if (v == null) return false;
+        boolean isDv = MimeTypes.VIDEO_DOLBY_VISION.equals(v.sampleMimeType)
+            || (v.codecs != null && v.codecs.matches("(?i)^dv(h|a)[e1v].*"));
+        if (isDv) return true;
+        return v.colorInfo != null
+            && (v.colorInfo.colorTransfer == C.COLOR_TRANSFER_ST2084
+                || v.colorInfo.colorTransfer == C.COLOR_TRANSFER_HLG);
+    }
+
     boolean adjustTone(int session, String values) {
         SdrOutput g = sdrOutput;
         if (g == null || session != g.session || !g.configured || !g.usesRgb()) return false;

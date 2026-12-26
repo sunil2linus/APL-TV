@@ -1,8 +1,8 @@
 {
- "version": "1.5.0.121",
+ "version": "1.5.0.122",
  "loader": 1,
  "reinstall": "1.0.1",
- "notes": "Aura TV 1.5.0.121 enables live SDR picture controls (gamma, midtones, shadows, brightness) on mobile and fixes Fill the Screen picture size in experimental ExoPlayer SDR.",
+ "notes": "Aura TV 1.5.0.122 makes mobile brightness swipe dim native HDR and Dolby Vision video smoothly and stops brightness/volume gestures while scrolling Versions or player menus.",
  "platforms": {
   "tizen": {
    "reinstall": "1.0.1"
@@ -12,7 +12,7 @@
   },
   "android": {
    "reinstall": "1.0.3",
-   "package": "1.5.0.121",
+   "package": "1.5.0.122",
    "apkUrl": "https://github.com/sunil2linus/Aura-TV/releases/download/aura-tv-latest/aura-tv-android.apk",
    "off": true
   },

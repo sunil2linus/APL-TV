@@ -691,8 +691,10 @@
                 touchAxis = activeScroller ? "x" : "none";
             } else {
                 var osdEl = TV.$("osd");
-                var osdFs = isFs && osdEl && osdEl.classList.contains("is-on") && !osdEl.classList.contains("has-list");
-                var inOsdUi = osdFs && ((osdEl.classList.contains("is-shown") && closest(e.target, ".osd__bar")) || closest(e.target, ".osd__pop.is-on, .osd__nextcard.is-on"));
+                var menuOpen = !!(TV.$("menu") && TV.$("menu").classList.contains("is-open"));
+                var alertOpen = !!(TV.$("alert") && TV.$("alert").classList.contains("is-open"));
+                var osdFs = isFs && !menuOpen && !alertOpen && osdEl && osdEl.classList.contains("is-on") && !osdEl.classList.contains("has-list") && osdEl.contains(e.target);
+                var inOsdUi = osdFs && ((osdEl.classList.contains("is-shown") && closest(e.target, ".osd__bar")) || closest(e.target, ".osd__pop.is-on, .osd__nextcard.is-on, .osd__err.is-on, .osd__rate.is-on"));
                 if (osdFs && !inOsdUi) {
                     var vw = (document.documentElement && document.documentElement.clientWidth) || 1280;
                     if (touchStartX < vw * 0.45) {
