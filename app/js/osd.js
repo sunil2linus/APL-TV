@@ -1507,7 +1507,6 @@
     }
     function enterPiP() {
         if (!pipSupported() || !open) return false;
-        hideCast();
         var s = TV.player && TV.player.stats ? (TV.player.stats() || {}) : {};
         var w = s.w || 16, h = s.h || 9;
         var ok = false;
@@ -1515,7 +1514,7 @@
             if (global.APLAndroid && global.APLAndroid.enterPiP) ok = !!global.APLAndroid.enterPiP(w, h);
             else if (global.APLIos && global.APLIos.enterPiP) ok = !!global.APLIos.enterPiP(w, h);
         } catch (e) { ok = false; }
-        if (ok) hideBar();
+        // Keep OSD controls and cast visible until native confirms entry via TV.pip._onChange(true).
         return ok;
     }
     TV.pip = {
@@ -2299,8 +2298,20 @@
         vb.sub.textContent = vod.sub || "";
         vb.age.innerHTML = vod.age || "";
     }
-    var trickGen = 0, trickCache = Object.create(null), trickOrder = [], TRICK_MAX = 24;
+    var trickGen = 0, trickCache = Object.create(null), trickOrder = [], TRICK_MAX = 24, lastBubblePct = 0;
     function clearTrickCache() { trickGen++; trickCache = Object.create(null); trickOrder = []; }
+    function positionBubble(pct) {
+        if (!vb || !vb.bubble) return;
+        lastBubblePct = pct;
+        var barW = vb.seek ? vb.seek.clientWidth : 0;
+        var bubW = vb.bubble.offsetWidth || 0;
+        var clamped = pct;
+        if (barW > 0 && bubW > 0) {
+            var halfPct = Math.min(50, (bubW / 2 / barW) * 100);
+            clamped = TV.clamp(pct, halfPct, 100 - halfPct);
+        }
+        vb.bubble.style.left = clamped + "%";
+    }
     function chapterAt(list, sec) {
         if (!Array.isArray(list) || !list.length) return null;
         var hit = null;
@@ -2340,6 +2351,7 @@
         if (trickCache[url]) {
             vb.trick.src = url;
             vb.trick.style.display = "block";
+            positionBubble(lastBubblePct);
             return;
         }
         var img = new Image();
@@ -2350,8 +2362,9 @@
             while (trickOrder.length > TRICK_MAX) delete trickCache[trickOrder.shift()];
             vb.trick.src = url;
             vb.trick.style.display = "block";
+            positionBubble(lastBubblePct);
         };
-        img.onerror = function () { if (myGen === trickGen && vb && vb.trick) vb.trick.style.display = "none"; };
+        img.onerror = function () { if (myGen === trickGen && vb && vb.trick) { vb.trick.style.display = "none"; positionBubble(lastBubblePct); } };
         img.src = url;
     }
     function put(key, val, fn) { if (vb.last[key] !== val) { vb.last[key] = val; fn(val); } }
@@ -2380,20 +2393,27 @@
         put("fill", nowPct.toFixed(2), function (w) { vb.fill.style.width = w + "%"; });
         put("dot", pct.toFixed(2), function (w) { vb.dot.style.left = w + "%"; });
         put("scrub", !!scrub, function (on) { bar.classList.toggle("is-scrubbing", on); vb.seek.classList.toggle("is-scrubbing", on); });
+        put("tseek", !!touchSeek, function (on) { bar.classList.toggle("is-touch-seeking", on); vb.seek.classList.toggle("is-touch-seeking", on); });
         renderChapterMarks(dur);
         var previewPos = scrub ? scrub.target : (touchSeek ? touchSeek.target : null);
         if (previewPos !== null) {
             if (scrub) {
                 var d = Math.round(scrub.target - now);
                 vb.range.style.left = Math.min(pct, nowPct) + "%"; vb.range.style.width = Math.abs(pct - nowPct) + "%";
-                vb.bubble.style.left = pct + "%";
                 vb.bt.textContent = TV.duration(scrub.target);
                 vb.bd.textContent = (d >= 0 ? "+" : "−") + TV.duration(Math.abs(d));
+            } else {
+                vb.bt.textContent = TV.duration(touchSeek.target);
+                vb.bd.textContent = "";
             }
             var chap = chapterAt(vod && vod.chapters, previewPos);
             if (vb.bchap) vb.bchap.textContent = chap && chap.title ? chap.title : "";
+            positionBubble(pct);
             loadTrickFrame(previewPos);
         } else {
+            trickGen++;
+            if (vb.bt) vb.bt.textContent = "";
+            if (vb.bd) vb.bd.textContent = "";
             if (vb.bchap) vb.bchap.textContent = "";
             if (vb.trick) vb.trick.style.display = "none";
         }

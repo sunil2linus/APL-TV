@@ -282,8 +282,9 @@
         return cloneConfig(currentCfg);
     }
     function saveCfg(cfg) {
-        currentCfg = normalizeConfig(cfg);
-        TV.save("auraHomeConfig", currentCfg);
+        var next = normalizeConfig(cfg);
+        if (TV.save("auraHomeConfig", next) === false) return null;
+        currentCfg = next;
         var snap = cloneConfig(currentCfg);
         cfgListeners.forEach(function (fn) { try { fn(snap); } catch (e) {} });
         return cloneConfig(currentCfg);
@@ -2406,11 +2407,17 @@
                 if (def && def.traktRow) {
                     return (TV.trakt && TV.trakt.moreRow) ? TV.trakt.moreRow(def.traktRow) : Promise.resolve(false);
                 }
+                if (def && def.mdblistRow) {
+                    return (TV.mdblist && TV.mdblist.moreRow) ? TV.mdblist.moreRow(def.mdblistRow) : Promise.resolve(false);
+                }
                 return fetchMore(def.feeds);
             },
             items: function (def) {
                 if (def && def.traktRow) {
                     return Promise.resolve((TV.trakt && TV.trakt.allRowItems) ? TV.trakt.allRowItems(def.traktRow) : []);
+                }
+                if (def && def.mdblistRow) {
+                    return Promise.resolve((TV.mdblist && TV.mdblist.allRowItems) ? TV.mdblist.allRowItems(def.mdblistRow) : []);
                 }
                 return Promise.all(def.feeds.map(function (k) {
                     var f = byKey[k];

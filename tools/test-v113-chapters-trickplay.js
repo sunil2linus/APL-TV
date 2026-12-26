@@ -12,7 +12,10 @@ assert.ok(osdSrc.includes("function renderChapterMarks(dur)"), "osd.js renders c
 assert.ok(osdSrc.includes("function loadTrickFrame(sec)"), "osd.js loads trickplay frames on demand");
 assert.ok(osdSrc.includes("TRICK_MAX = 24"), "trickplay cache is bounded");
 assert.ok(osdSrc.includes("clearTrickCache()"), "trickplay cache & in-flight requests cleared on close");
+assert.ok(osdSrc.includes("is-touch-seeking"), "osd.js toggles touch-seeking class for bubble visibility");
+assert.ok(osdSrc.includes("function positionBubble(pct)"), "osd.js clamps seek preview bubble inside timeline bounds");
 assert.ok(tv2Css.includes(".osd__chmark") && tv2Css.includes(".osd__trick"), "tv2.css styles chapter marks and trickplay preview");
+assert.ok(tv2Css.includes(".osd__seek.is-touch-seeking .osd__bubble"), "tv2.css shows seek bubble during touch drag");
 
 // Exercise chapterAt() directly
 const cStart = osdSrc.indexOf("    function chapterAt(list, sec)");

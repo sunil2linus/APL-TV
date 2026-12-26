@@ -181,12 +181,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         lastViewportKey = key
 
         let vp: [String: Any] = [
-            "w": w, "h": h, "mobile": mob, "tv": false,
+            "w": w, "h": h, "logicalWidth": w, "mobile": mob, "tv": false,
             "insets": ["t": it, "b": ib, "l": il, "r": ir]
         ]
         let insJson = "{\"t\":\(it),\"b\":\(ib),\"l\":\(il),\"r\":\(ir)}"
         bridge?.pushSync(["isMobile": mob, "viewportInfo": VodTrace.jsonString(vp)])
-        webView?.evaluateJavaScript("window.__aplViewport&&__aplViewport(\(w),\(h),\(mob),\(insJson))", completionHandler: nil)
+        webView?.evaluateJavaScript("window.__aplViewport&&__aplViewport(\(w),\(h),\(mob),\(insJson),\(w))", completionHandler: nil)
     }
 
     // MARK: - WKNavigationDelegate & WKUIDelegate

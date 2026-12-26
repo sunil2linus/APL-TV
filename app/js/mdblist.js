@@ -182,9 +182,10 @@
     }
 
     function allRowItems(rowCfg) {
-        var rid = rowCfg && (rowCfg.rowId || ("mdblist_" + rowCfg.listId));
+        if (!rowCfg || isKids()) return [];
+        var rid = rowCfg.rowId || ("mdblist_" + rowCfg.listId);
         var st = rid && rowState[rid];
-        return (st && st.items) ? st.items.slice() : [];
+        return (st && Array.isArray(st.items)) ? applyPolicy(st.items, rowCfg) : [];
     }
 
     if (TV.profiles && TV.profiles.onChange) {

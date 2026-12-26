@@ -21,6 +21,8 @@ assert.ok(osdSrc.includes("TV.pip = {"), "osd.js exposes TV.pip controller");
 assert.ok(osdSrc.includes('pipSupported() ? ["pip"] : []'), "VOD icons gate PiP behind pipSupported()");
 assert.ok(osdSrc.includes('if (pipSupported()) out.push("pip")'), "Live icons gate PiP behind pipSupported()");
 assert.ok(osdSrc.includes("pipReturnedAt && Date.now() - pipReturnedAt < 3000"), "Skip Intro suppressed briefly after PiP return");
+assert.ok(mainAct.includes("boolean entered = enterPictureInPictureMode(b.build());"), "MainActivity inspects enterPictureInPictureMode return value");
+assert.ok(mainAct.includes("TV.pip._onChange(false)"), "MainActivity notifies JS on PiP denial or error");
 assert.ok(tv2Css.includes("body.is-pip .osd__bar"), "tv2.css hides Aura controls in PiP mode");
 
 console.log("ALL v110 MOBILE PIP CHECKS PASS");

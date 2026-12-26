@@ -162,56 +162,94 @@
         };
     }
 
+    function cloneJson(v) {
+        return (v === undefined || v === null) ? v : JSON.parse(JSON.stringify(v));
+    }
+
     function applyImport(snap) {
         if (!snap || snap.format !== FORMAT || !Array.isArray(snap.sources) || !Array.isArray(snap.profiles)) {
             return { ok: false, error: "Invalid snapshot" };
         }
-        // Capture reversible rollback backup across ALL modified stores before writing
-        var prevProfiles = (TV.profiles && TV.profiles.list ? TV.profiles.list() : (TV.load ? TV.load("profiles", []) : [])) || [];
+        // Capture detached snapshots across ALL modified stores before writing
+        var prevSources = cloneJson((TV.load ? TV.load("sources", []) : []) || []);
+        var prevProfiles = cloneJson((TV.profiles && TV.profiles.list ? TV.profiles.list() : (TV.load ? TV.load("profiles", []) : [])) || []);
+        var prevHome = TV.homeConfig && TV.homeConfig.get ? cloneJson(TV.homeConfig.get()) : null;
+        var dirty = { sources: false, profiles: false, home: false };
         lastBackup = {
-            sources: TV.load ? TV.load("sources", []) : [],
-            profiles: JSON.parse(JSON.stringify(prevProfiles)),
-            home: TV.homeConfig && TV.homeConfig.get ? TV.homeConfig.get() : null
+            sources: prevSources,
+            profiles: prevProfiles,
+            home: prevHome,
+            dirty: dirty
         };
         try {
-            var cur = (TV.load ? TV.load("sources", []) : []) || [];
+            var nextSources = cloneJson(prevSources);
             var byId = Object.create(null);
-            cur.forEach(function (s) { byId[s.id] = s; });
+            nextSources.forEach(function (s) { if (s && s.id) byId[s.id] = 1; });
             snap.sources.forEach(function (inc) {
-                if (!inc || !inc.id) return;
-                if (!byId[inc.id]) cur.push(inc);
+                if (!inc || !inc.id || byId[inc.id]) return;
+                byId[inc.id] = 1;
+                nextSources.push(cloneJson(inc));
             });
-            if (TV.save) TV.save("sources", cur);
+            if (TV.save) {
+                if (TV.save("sources", nextSources) === false) throw new Error("Failed to save sources");
+                dirty.sources = true;
+            }
             if (TV.profiles && TV.profiles.restoreProfiles) {
-                TV.profiles.restoreProfiles(snap.profiles);
+                if (TV.profiles.restoreProfiles(cloneJson(snap.profiles)) === false) throw new Error("Failed to save profiles");
+                dirty.profiles = true;
             } else if (TV.save) {
-                var pCur = prevProfiles.slice(), pIds = Object.create(null);
-                pCur.forEach(function (p) { pIds[p.id] = 1; });
+                var pCur = cloneJson(prevProfiles), pIds = Object.create(null);
+                pCur.forEach(function (p) { if (p && p.id) pIds[p.id] = 1; });
                 snap.profiles.forEach(function (p) {
-                    if (p && p.id && !pIds[p.id]) { pIds[p.id] = 1; pCur.push({ id: String(p.id), name: String(p.name || "Profile"), color: String(p.color || ""), kids: !!p.kids }); }
+                    if (p && p.id && !pIds[p.id]) {
+                        pIds[p.id] = 1;
+                        pCur.push({ id: String(p.id), name: String(p.name || "Profile"), color: String(p.color || ""), kids: !!p.kids });
+                    }
                 });
-                TV.save("profiles", pCur);
+                if (TV.save("profiles", pCur) === false) throw new Error("Failed to save profiles");
+                dirty.profiles = true;
             }
             if (snap.homeConfig && snap.homeConfig.active && TV.homeConfig && TV.homeConfig.save) {
-                TV.homeConfig.save(snap.homeConfig.active);
+                var hcSaved = TV.homeConfig.save(cloneJson(snap.homeConfig.active));
+                if (hcSaved === false || hcSaved === null) throw new Error("Failed to save home configuration");
+                dirty.home = true;
             }
             return { ok: true, reversible: true };
         } catch (e) {
-            rollbackLastImport();
-            return { ok: false, error: (e && e.message) || "Import failed" };
+            var rolled = rollbackLastImport();
+            return { ok: false, error: (e && e.message) || "Import failed", rolledBack: rolled, recoverable: !rolled && !!lastBackup };
         }
     }
 
     function rollbackLastImport() {
         if (!lastBackup) return false;
-        if (TV.save) TV.save("sources", lastBackup.sources);
-        if (lastBackup.profiles) {
-            if (TV.profiles && TV.profiles.replaceProfiles) TV.profiles.replaceProfiles(lastBackup.profiles);
-            else if (TV.save) TV.save("profiles", lastBackup.profiles);
+        var b = lastBackup;
+        var d = b.dirty || { sources: true, profiles: true, home: true };
+        var ok = true;
+        if (d.sources && TV.save) {
+            try {
+                if (TV.save("sources", cloneJson(b.sources)) === false) ok = false;
+                else d.sources = false;
+            } catch (e) { ok = false; }
         }
-        if (lastBackup.home && TV.homeConfig && TV.homeConfig.save) TV.homeConfig.save(lastBackup.home);
-        lastBackup = null;
-        return true;
+        if (d.profiles && b.profiles) {
+            try {
+                var pOk = true;
+                if (TV.profiles && TV.profiles.replaceProfiles) pOk = TV.profiles.replaceProfiles(cloneJson(b.profiles)) !== false;
+                else if (TV.save) pOk = TV.save("profiles", cloneJson(b.profiles)) !== false;
+                if (!pOk) ok = false;
+                else d.profiles = false;
+            } catch (e) { ok = false; }
+        }
+        if (d.home && b.home && TV.homeConfig && TV.homeConfig.save) {
+            try {
+                var hcRolled = TV.homeConfig.save(cloneJson(b.home));
+                if (hcRolled === false || hcRolled === null) ok = false;
+                else d.home = false;
+            } catch (e) { ok = false; }
+        }
+        if (ok) lastBackup = null; // Keep recoverable snapshot if rollback itself failed
+        return ok;
     }
 
     function checkHttps(url) {

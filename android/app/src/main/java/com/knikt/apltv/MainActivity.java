@@ -163,10 +163,17 @@ public class MainActivity extends Activity {
         return !isTvDevice();
     }
 
+    private int logicalWidthDp(int sw) {
+        float density = getResources().getDisplayMetrics().density;
+        if (density <= 0f) density = 1f;
+        return Math.max(1, Math.round(sw / density));
+    }
+
     private void notifyViewport(int sw, int sh) {
         if (web == null || sw <= 0 || sh <= 0) return;
         final boolean mob = isMobileMode();
-        final String js = "window.__aplViewport&&__aplViewport(" + sw + "," + sh + "," + mob + ")";
+        final int lw = logicalWidthDp(sw);
+        final String js = "window.__aplViewport&&__aplViewport(" + sw + "," + sh + "," + mob + ",null," + lw + ")";
         web.evaluateJavascript(js, null);
     }
 
@@ -801,7 +808,8 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String viewportInfo() {
             int sw = stage != null ? stage.getWidth() : getResources().getDisplayMetrics().widthPixels;
             int sh = stage != null ? stage.getHeight() : getResources().getDisplayMetrics().heightPixels;
-            return "{\"w\":" + sw + ",\"h\":" + sh + ",\"mobile\":" + isMobileMode() + ",\"tv\":" + isTvDevice() + "}";
+            int lw = logicalWidthDp(sw);
+            return "{\"w\":" + sw + ",\"h\":" + sh + ",\"logicalWidth\":" + lw + ",\"mobile\":" + isMobileMode() + ",\"tv\":" + isTvDevice() + "}";
         }
         @JavascriptInterface public void setDisplayMode(String mode) {
             String norm = "tv".equals(mode) || "mobile".equals(mode) ? mode : "auto";
@@ -1360,9 +1368,20 @@ public class MainActivity extends Activity {
                     : android.app.PendingIntent.FLAG_UPDATE_CURRENT);
             android.graphics.drawable.Icon ic = android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_media_play);
             b.setActions(java.util.Collections.singletonList(new android.app.RemoteAction(ic, "Play/Pause", "Play or Pause", pi)));
-            enterPictureInPictureMode(b.build());
+            boolean entered = enterPictureInPictureMode(b.build());
+            if (!entered) {
+                inPip = false;
+                VodTrace.log("PIP", "enterPiP denied");
+                if (web != null) {
+                    web.evaluateJavascript("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(false)", null);
+                }
+            }
         } catch (Throwable t) {
+            inPip = false;
             VodTrace.log("PIP", "enterPiP failed: " + t.getMessage());
+            if (web != null) {
+                web.evaluateJavascript("window.TV&&TV.pip&&TV.pip._onChange&&TV.pip._onChange(false)", null);
+            }
         }
     }
 

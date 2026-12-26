@@ -128,11 +128,11 @@
     };
     TV.save = function (key, value) {
         key = TV.storeKey(key);
-        memo[key] = value;
         var raw;
         try { raw = JSON.stringify(value); } catch (e) { TV.log("save failed " + key + ": " + e.message); return false; }
         try {
             global.localStorage.setItem(PFX + key, raw);
+            memo[key] = value;
             return true;
         } catch (e) {
             // QuotaExceededError: evict rebuildable caches and retry once so user settings/resume/favorites survive
@@ -150,6 +150,7 @@
                 }
                 if (drop.length) {
                     ls.setItem(PFX + key, raw);
+                    memo[key] = value;
                     TV.log("save recovered " + key + " (evicted " + drop.length + " cache entries)");
                     return true;
                 }

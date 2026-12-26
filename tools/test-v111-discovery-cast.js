@@ -59,11 +59,14 @@ const homeSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "homevod
     assert.equal(row.items.length, 1, "matched playable Matrix kept and duplicate removed");
     assert.equal(row.items[0].id, "src1|m1", "matched to local catalog item");
 
-    // 0-match availableOnly strictly returns empty array (never leaks unmatched titles)
+    // 0-match availableOnly strictly returns empty array across rowData AND allRowItems (never leaks unmatched titles)
     const origHttp = TV.http;
     TV.http = () => Promise.resolve({ status: 200, text: JSON.stringify([{ id: 99999, imdb_id: "tt0000000", title: "Unmatched Only" }]) });
-    const zeroRow = await win.TV.mdblist.rowData({ rowId: "mdblist_zero", listId: "99", availableOnly: true }, false);
+    const zeroRowCfg = { rowId: "mdblist_zero", listId: "99", availableOnly: true };
+    const zeroRow = await win.TV.mdblist.rowData(zeroRowCfg, false);
     assert.equal(zeroRow.items.length, 0, "availableOnly returns 0 items when zero titles match");
+    assert.equal(win.TV.mdblist.allRowItems(zeroRowCfg).length, 0, "allRowItems honors availableOnly: true");
+    assert.equal(win.TV.mdblist.allRowItems({ rowId: "mdblist_zero", listId: "99", availableOnly: false }).length, 1, "allRowItems returns unmatched items when availableOnly: false");
     TV.http = origHttp;
 
     // Offline fallback retains last-good IDB cache
@@ -76,11 +79,13 @@ const homeSrc = fs.readFileSync(path.join(__dirname, "..", "app", "js", "homevod
     kids = true;
     assert.equal((await win.TV.mdblist.popularLists()).length, 0);
     assert.equal(await win.TV.mdblist.rowData({ rowId: "mdblist_42", listId: "42" }, false), null);
-    console.log("OK   MDBList popular lists, dedup, local match, offline fallback & Kids lockout passed");
+    assert.equal(win.TV.mdblist.allRowItems({ rowId: "mdblist_42", listId: "42", availableOnly: false }).length, 0, "allRowItems locked out in Kids profile");
+    console.log("OK   MDBList popular lists, dedup, local match, offline fallback, allRowItems policy & Kids lockout passed");
 
     // 2. Home integration & Cast on Pause checks
     assert.ok(homeSrc.includes('c.kind === "mdblist"'), "homevod.js supports mdblist rows");
     assert.ok(homeSrc.includes("makeMdblistHomeRow"), "homevod.js builds MDBList rows isolated from Trakt");
+    assert.ok(homeSrc.includes("if (def && def.mdblistRow)") && homeSrc.includes("TV.mdblist.allRowItems(def.mdblistRow)"), "homevod.js handles mdblistRow in See All items & pagination");
     assert.ok(osdSrc.includes("function scheduleCastOnPause()"), "osd.js implements Cast on Pause");
     assert.ok(osdSrc.includes('"Series Cast"') && osdSrc.includes('"Episode Cast"'), "Cast on Pause clearly labels Episode vs Series fallback");
     assert.ok(osdSrc.includes("pipActive || scrub || touchSeek"), "Cast on Pause skips PiP, scrub, and touchSeek");

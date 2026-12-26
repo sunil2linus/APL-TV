@@ -1430,10 +1430,13 @@
             html.style.setProperty("--sar", ins ? Math.round((+ins.r || 0) * scale) + "px" : "0px");
             if (isPort && sw > 0) {
                 var lw = (logicalWidth && logicalWidth > 0) ? logicalWidth : sw;
-                // Android MainActivity may pass physical stage pixels (e.g. 1080x2400 on a 3x 360dp phone).
-                if (!(logicalWidth && logicalWidth > 0) && lw >= 720) {
-                    var dpr = (global.devicePixelRatio && global.devicePixelRatio > 1) ? global.devicePixelRatio : Math.max(1, Math.round(lw / 360));
-                    lw = Math.round(lw / dpr);
+                // iOS (MainViewController.swift) always sends Apple points; Android (MainActivity.java) sends
+                // physical pixels plus logicalWidth in dp. When logicalWidth is omitted on non-iOS, convert by DPR
+                // (or fall back to physical-phone density when DPR is 1 on a >=1080px phone stage).
+                if (!(logicalWidth && logicalWidth > 0) && !TV.IOS) {
+                    var dpr = (global.devicePixelRatio && global.devicePixelRatio > 1) ? global.devicePixelRatio : 1;
+                    if (dpr > 1) lw = Math.round(lw / dpr);
+                    else if (lw >= 1080) lw = Math.round(lw / Math.max(1, Math.round(lw / 360)));
                 }
                 var pTxt = Math.max(23, Math.ceil(13 * 720 / lw));
                 var pTap = Math.max(80, Math.ceil((TV.IOS ? 44 : 48) * 720 / lw));
@@ -1716,7 +1719,7 @@
     try {
         if (global.APLAndroid && global.APLAndroid.viewportInfo) {
             var vp = JSON.parse(global.APLAndroid.viewportInfo() || "{}");
-            if (vp && vp.w > 0 && vp.h > 0) applyViewport(vp.w, vp.h, !!vp.mobile, vp.insets || null);
+            if (vp && vp.w > 0 && vp.h > 0) applyViewport(vp.w, vp.h, !!vp.mobile, vp.insets || null, vp.logicalWidth || 0);
         }
     } catch (e) {}
 })(window);

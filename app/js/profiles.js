@@ -42,7 +42,7 @@
 
     function byId(id) { for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i]; return null; }
     function active() { return byId(activeId) || list[0]; }
-    function saveList() { TV.save("profiles", list); }
+    function saveList() { return TV.save("profiles", list) !== false; }
 
     /* The storage key of the profile watching (core.js calls it for every TV.load / TV.save / TV.drop) */
     function profileKey(base) { return activeId === "default" ? base : "p:" + activeId + ":" + base; }
@@ -336,27 +336,35 @@
 
     function restoreProfiles(incoming) {
         if (!Array.isArray(incoming)) return false;
+        var next = list.map(function (p) { return Object.assign({}, p); });
+        var seen = Object.create(null);
+        next.forEach(function (p) { seen[p.id] = 1; });
         var changed = false;
         incoming.forEach(function (inc) {
             if (!inc || typeof inc !== "object" || !inc.id) return;
             var id = String(inc.id).trim();
-            if (!id || byId(id)) return;
-            list.push({
+            if (!id || seen[id]) return;
+            seen[id] = 1;
+            next.push({
                 id: id,
                 name: String(inc.name || "Profile").trim().slice(0, 20) || "Profile",
-                color: String(inc.color || COLORS[list.length % COLORS.length]),
-                kids: !!inc.kids
+                color: /^#[0-9a-f]{6}$/i.test(inc.color || "") ? inc.color : COLORS[next.length % COLORS.length],
+                kids: id !== "default" && !!inc.kids,
+                pin: ""
             });
             changed = true;
         });
-        if (changed) saveList();
-        return changed;
+        if (!changed) return true;
+        if (TV.save("profiles", next) === false) return false;
+        list = next;
+        return true;
     }
     function replaceProfiles(snap) {
         if (!Array.isArray(snap) || !snap.length) return false;
-        list = snap.map(function (p) { return Object.assign({}, p); });
+        var next = snap.map(function (p) { return Object.assign({}, p); });
+        if (TV.save("profiles", next) === false) return false;
+        list = next;
         if (!byId(activeId)) activeId = list[0].id;
-        saveList();
         markHtml();
         return true;
     }
