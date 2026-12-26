@@ -31,7 +31,7 @@ def run(name, commands):
     env = dict(os.environ, PYTHONUTF8="1", APP=str(ROOT / "app"))
     if os.name == "nt" and "QA_BROWSER" not in env:
         if any((Path(env[k]) / "Google/Chrome/Application/chrome.exe").exists()
-               for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA") if k in env):
+               for k in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA") if k in env):
             env["QA_BROWSER"] = "chrome"
     if name.startswith("t-"):
         with socket.socket() as port:
